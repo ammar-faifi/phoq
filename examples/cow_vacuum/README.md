@@ -91,12 +91,14 @@ on an idle core, half of it for the second sub-bin.
 
 1. Bob reduces each pair to one event, inside his click window: D_T in T_0 or T_1, or D_M0 or D_M1
    in the pair's second slot. If several clicked he takes one at random, the paper's squashing rule.
+   With `all_open`, he first drops the events of every pair that begins while one of his detectors
+   may still be in its hold-off, and announces those pairs (below).
    He announces the pairs with a data-line event, but not the slot, and the monitoring events with
    their detector. He also announces the monitoring clicks at the boundaries, the pairs' first
    slots, except beside a data-line event, where such a click would say something about that bit.
 2. Alice flags the data-line events on decoys, which leave the key, discloses her bits at a random
-   10 % of the rest, and publishes the gains: per state she sent, the events at D_M0 and D_M1. She
-   also publishes the boundary clicks where both pulses were sent.
+   10 % of the rest, and publishes the gains: per state she sent, the events at D_M0 and D_M1 over
+   the pairs Bob kept. She also publishes the boundary clicks where both pulses were sent.
 3. Bob answers with his bits at the sample. Both laptops show the same tally: $E_p^u$ with its
    counting error and its three parts, $E_b$, the sifted bits, the rare counts, and V inside the
    pairs and at the boundaries, neither of which is in the bound.
@@ -144,6 +146,46 @@ Eq. (7) is a formula evaluated on counted gains, not a proven bound. And its det
 memory: with a hold-off, a click depends on Bob's earlier clicks, and Eq. (7) is again only evaluated.
 `theory()` follows the jitter across the windows' edges (`spills`), and `tests/test_cow_vacuum.py`
 checks it against runs with and without the click window, at 200 and 500 ps.
+
+**All three detectors open.** Each detector's hold-off blinds that detector alone, so a pair can
+begin with D_T blind and the monitoring line open: on this bench D_T is blind in 20 % of the slots,
+D_M0 in 8 % and D_M1 in 3 %. Weier et al. (New J. Phys. 13, 073024, 2011) turned such a difference
+into an attack on BB84 with passive basis choice. Dim pulses, sent just before the signal and
+outside Bob's time window, can leave all of his detectors but one in their hold-off through the
+signal, so the detector left tells Eve the bit while Bob's error rate barely changes. Their
+countermeasure is to use only the events in which all detectors were active.
+`COWParams(all_open=True)` applies it to whole pairs, since a pair is what gives an event here: Bob
+drops a pair's events when one of his three detectors may still be in its hold-off as the pair
+begins (`blind_pairs`).
+
+Bob tells that from his time stamps and the hold-off he sets, `dead_time`, where Weier et al.
+suggest monitoring each detector's state through its bias voltage. Every click counts, read or not,
+because the blinding pulses arrive outside the time window, where Bob reads nothing. A click drops
+the 20,000 pairs after its own. That is the hold-off in whole slots, one slot more than
+`theory()`'s, because where in its slot the click fell and the timing jitter can move its stamp by
+up to a slot, then in whole pairs, so that a click in either slot drops the same pairs. The click's
+own pair stays, since its hold-off begins inside it, although that detector is blind for the rest
+of the pair. So whether a pair is kept depends only on clicks before it, never on what Alice sent
+in it. A session's first 20,001 pairs are dropped too, since Bob cannot see a click from before the
+session.
+
+Bob announces the pairs he dropped, as runs, and Alice divides each state's events by the pairs of
+that state he kept. In a kept pair all three detectors are open, so the gains are those of a bench
+with no hold-off, and so is the bound: $E_p^u$ = 0.553 at μ = 4·10⁻⁴, as with `dead_time=0`, against
+0.557 without the rule, and as with no hold-off it is lowest at μ = 3.9·10⁻⁴. The cost is in the
+key: Bob keeps 72 % of the pairs, the product of the three open fractions, so $Q$ falls from
+8.35·10⁻⁶ to 7.45·10⁻⁶ per bit pair sent, or 1.04·10⁻⁵ per bit pair kept. The runs show which pairs
+follow a click, never in which slot it fell. After a click on D_T they run one pair longer, so that
+a monitoring click at the next boundary, which depends on that pair's bit, cannot lengthen a run.
+The rule drops events only: the boundary clicks, which stay out of the bound, are announced as
+before.
+
+With the ID281's 30 ns hold-off (`detector="idq/id281-standard-1550"`, `dead_time=30e-9`), 99.9 % of
+the pairs find all three detectors open, and $E_p^u$ stays at 0.179. The rule is off by default. It
+removes the difference between the lines but not the memory: which pairs Bob drops still depends on
+his earlier clicks. Counting the gains over the pairs kept takes that selection as fair, since it
+cannot depend on what Alice sent in a pair. That is this package's reading, and Eq. (7) is still
+only evaluated.
 
 **Which setting is wrong.** The expected reading of the default bench at μ = 4·10⁻⁴, and what one
 wrong setting does to it:

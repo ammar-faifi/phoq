@@ -321,6 +321,23 @@ Each reference below was compared with the phoq code it covers (October–Novemb
     [its section](examples/cow_vacuum/README.md).
   - `tests/test_cow_vacuum.py` repeats all of this. Not modeled: the zero-error attack or any other
     attack on this variant, and finite-key effects.
+- *H. Weier, H. Krauss, M. Rau, M. Fürst, S. Nauerth and H. Weinfurter, "Quantum eavesdropping
+  without interception: an attack exploiting the dead time of single photon detectors", New J.
+  Phys. 13, 073024 (2011), arXiv:1101.5289.*
+  - The attack: dim pulses just before the signal, outside Bob's time window, can keep all of his
+    detectors but one in their dead time through the signal, and Eve reads the bit from the one
+    left. It needs each detector to be blind on its own, after its own clicks, whether Bob reads
+    them or not. phoq's `SinglePhotonDetector` holds off the same way, and the tagger carries each
+    detector's hold-off from one record to the next.
+  - The countermeasure, using only the events in which all detectors were active:
+    `COWParams(all_open=True)` in `examples/cow_vacuum`, applied to whole pairs. Bob reads his
+    detectors' state from his time stamps and the hold-off he sets, where the paper suggests
+    monitoring their bias voltage, and counts the clicks outside his windows too, where the
+    blinding pulses arrive. He announces the pairs he dropped, and the gains count only those he
+    kept. On that bench $E_p^u$ then reads 0.553, as with no hold-off, from 72 % of the pairs,
+    against 0.557 without the rule; see [its section](examples/cow_vacuum/README.md).
+  - `tests/test_cow_vacuum.py` checks the rule. Not modeled: the attack itself and the paper's
+    four-detector BB84 receiver.
 - *R. Mueller, C. De Lazzari, F. Chirici, I. Vagniluca, L. K. Oxenløwe, S. Forchhammer, A. Zavatta
   and D. Bacco, "Performance of Cascade and LDPC codes for information reconciliation on industrial
   quantum key distribution systems", IET Quantum Commun. 6, e70003 (2025),

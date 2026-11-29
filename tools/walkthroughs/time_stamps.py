@@ -44,14 +44,19 @@ def capture() -> dict:
     runner = Runner(setup, seed=SEED)
     im, awg, tagger, det = (setup[n] for n in ("ALICE-IM", "ALICE-AWG", "TAGGER", "DT"))
     # as run() does: Alice draws and sends a block, the tagger records it, Bob reads it
+    until = max(c.veto_pairs(p))
     for block in range(BLOCK + 1):
         kind = c.draw(runner.rng, tagger.slots // c.BINS_PER_PAIR, p)
         awg.set_pattern("ch1", im.voltage_for(c.carving(c.occupied(kind))), 2 * p.rate)
         batch = runner.acquire("TAGGER")
         batch.seq = block  # the lab's session numbers each batch by its block
         clicked = c.read_tagger(batch, batch.seq, p)
+        blind, until = c.blind_pairs(batch, batch.seq, p, until)
         state = copy.deepcopy(runner.rng.bit_generator.state)
-        event, multi = c.events(clicked, runner.rng)
+        event, multi = c.events(c.without(clicked, blind), runner.rng)
+
+    # no hold-off on this bench, so without() hands events() the reading as it is
+    assert not blind.any()
 
     # Bob.measure: read_tagger(batch, batch.seq, self.params), t0 = 0
     t0 = 0.0
@@ -137,6 +142,8 @@ def capture() -> dict:
             "dcr": det.dark_count_rate,
             "jitter": det.timing_jitter,
             "sub_bins": tagger.oversample,
+            "all_open": p.all_open,
+            "dropped": int(np.count_nonzero(blind)),
             "flagged": {ch: int(f.sum()) for ch, f in flags.items()},
             "ev": {
                 name: int(np.count_nonzero(event == v))

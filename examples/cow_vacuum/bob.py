@@ -1,10 +1,11 @@
 """Bob: the receiver. His tap sends t_B of the light to the data detector D_T, whose
 time of arrival is the bit, and the rest through a one-slot delay-line interferometer to
 D_M0 and D_M1. He folds his time tagger's stamps onto Alice's slots, reduces each pair
-to one event, announces the pairs with a data-line event, the monitoring events with
-their detector and the clicks at the boundaries between pairs ([#1]), and answers
-Alice's sifting with his bits at her sample ([#3]). Bob needs no basis choice and no
-modulator: his tap is the basis choice.
+to one event (with ``all_open``, none in a pair that begins while one of his detectors
+may still be in its hold-off), announces the pairs with a data-line event, the
+monitoring events with their detector, the clicks at the boundaries between pairs and
+the pairs he dropped ([#1]), and answers Alice's sifting with his bits at her sample
+([#3]). Bob needs no basis choice and no modulator: his tap is the basis choice.
 """
 
 from __future__ import annotations
@@ -18,11 +19,15 @@ from .common import (
     Topic,
     account,
     announcements,
+    blind_pairs,
     boundary_clicks,
     describe,
     events,
     read_tagger,
     readouts,
+    spans_of,
+    veto_pairs,
+    without,
 )
 
 
@@ -45,17 +50,22 @@ class Bob(Party):
         self.blocks: dict[int, dict] = {}
         self.tally = Tally()
         self.key: list[np.ndarray] = []
+        self.until = max(veto_pairs(self.params))
+        """The pair, counted from the session's start, up to which his clicks so far
+        drop pairs (``blind_pairs``)."""
         print(
             f"receiver up · data line t_B={self.params.t_b}: second slot → 0, first → 1"
             f" · monitoring DLI one slot ({self.params.slot * 1e9:.2f} ns) unbalanced,"
             " read in each pair's second slot"
             + (" · click window half a slot" if self.params.click_window else "")
+            + (" · pairs kept with all three open" if self.params.all_open else "")
         )
 
     # ---- physical layer --------------------------------------------------------------
     def measure(self, batch) -> None:
         clicked = read_tagger(batch, batch.seq, self.params)
-        event, multi = events(clicked, self.rng)
+        blind, self.until = blind_pairs(batch, batch.seq, self.params, self.until)
+        event, multi = events(without(clicked, blind), self.rng)
         idx, bits, mon, det = announcements(event)
         edge0, edge1 = boundary_clicks(clicked, event)
         self.blocks[batch.seq] = dict(idx=idx, bits=bits, pairs=event.size, multi=multi)
@@ -69,11 +79,17 @@ class Bob(Party):
             edge0=edge0.astype(np.int32),
             edge1=edge1.astype(np.int32),
             multi=multi,
+            dropped=spans_of(blind),
+        )
+        dropped = (
+            f" · {np.count_nonzero(blind):,} pairs dropped, a detector blind"
+            if self.params.all_open
+            else ""
         )
         print(
             f"block {batch.seq}: {idx.size:,} data-line events · D_M0"
             f" {np.count_nonzero(det == 0):,} D_M1 {np.count_nonzero(det == 1):,} ·"
-            f" {multi} with several clicks → announced in {size / 1e3:.1f} kB"
+            f" {multi} with several clicks{dropped} → announced in {size / 1e3:.1f} kB"
         )
 
     # ---- classical channel -----------------------------------------------------------

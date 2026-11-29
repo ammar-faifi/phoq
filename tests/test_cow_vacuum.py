@@ -251,10 +251,14 @@ def test_one_event_per_pair():
     idx, bits, mon, det = cv.announcements(event)
     assert idx.tolist() == [0, 1] and bits.tolist() == [0, 1]
     assert mon.tolist() == [2, 3] and det.tolist() == [0, 1]
-    table = cv.monitor_table(np.array([0, 1, 2, 3, 0, 0]), mon, det)
-    assert table[cv.DECOY1].tolist() == [1, 0, 1]
-    assert table[cv.DECOY2].tolist() == [0, 1, 1]
-    assert table[cv.BIT0].tolist() == [0, 0, 3]
+    kind = np.array([0, 1, 2, 3, 0, 0])
+    table = cv.monitor_table(kind, mon, det)
+    assert table[cv.DECOY1].tolist() == [1, 0, 1, 1]
+    assert table[cv.DECOY2].tolist() == [0, 1, 1, 1]
+    assert table[cv.BIT0].tolist() == [0, 0, 3, 3]
+    # pairs Bob announced as dropped leave the pairs kept, not the pairs sent
+    dropped = np.array([False] * 4 + [True] * 2)
+    assert cv.monitor_table(kind, mon, det, dropped)[cv.BIT0].tolist() == [0, 0, 3, 1]
 
 
 def test_boundary_clicks_stay_away_from_the_key():
@@ -313,12 +317,94 @@ def test_several_clicks_give_one_at_random():
     )
 
 
+class Stamps:
+    """A tagger's batch as Bob reads it: its duration and each channel's stamps."""
+
+    def __init__(self, slots, tau, **stamps):
+        self.duration = slots * tau
+        """One block [s]."""
+
+        self.stamps = stamps
+        """Time stamps [s] per channel, slot n's pulse centered on n·τ."""
+
+    def timestamps(self, ch):
+        return np.asarray(self.stamps.get(ch, ()), dtype=float)
+
+
+def test_all_open_drops_the_pairs_a_blind_detector_would_miss():
+    """A hold-off of three slots, which Bob takes as two pairs after a click's own, and
+    hand-placed clicks. Under all_open every click, read or not, drops those pairs, one
+    more after D_T, on all three detectors and into the next block. Bob announces them,
+    and Alice's gains divide by the pairs left."""
+    tau = 1e-9
+    p = cv.COWParams(dead_time=3 * tau, all_open=True)
+    assert cv.veto_pairs(p) == (3, 2)
+    # D_M0 in slot 3, pair 1's monitoring window; D_T in slot 4, pair 2's T_1, after it;
+    # D_T in slot 12, pair 6's T_1, alone; D_M1 in the dark half of slot 21, outside the
+    # click window; D_T in slot 23, pair 11's T_0, after it; D_T in slot 39, pair 19's
+    # T_0, the block's last
+    stamps = Stamps(
+        40,
+        tau,
+        **{
+            cv.DT: tau * np.array([4.0, 12.0, 23.0, 39.0]),
+            cv.DM0: [3 * tau],
+            cv.DM1: [21.5 * tau],
+        },
+    )
+    blind, until = cv.blind_pairs(stamps, 0, p, 0)
+    assert np.flatnonzero(blind).tolist() == [2, 3, 4, 5, 7, 8, 9, 11, 12, 13, 14]
+    assert until == 23  # the last click's pairs run on into the next block
+    clicked = {
+        ch: cv.slot_clicks(stamps.timestamps(ch), 0.0, 40, tau)
+        for ch in (cv.DT, cv.DM0, cv.DM1)
+    }
+
+    def found(event):
+        return {k: e for k, e in enumerate(event.tolist()) if e != cv.NONE}
+
+    rng = np.random.default_rng(1)
+    # a T_1 blinds D_T for its pair's second slot, yet the pair began open and stays
+    kept = found(cv.events(cv.without(clicked, blind), rng)[0])
+    assert kept == {1: cv.M0, 6: cv.T1, 19: cv.T0}
+    assert found(cv.events(clicked, rng)[0]) == kept | {2: cv.T1, 11: cv.T0}
+    # Bob announces the runs, and Alice's table divides by the pairs left
+    spans = cv.spans_of(blind)
+    assert spans.tolist() == [[2, 6], [7, 10], [11, 15]]
+    assert np.array_equal(cv.flags_of(spans, 20), blind)
+    table = cv.monitor_table(np.zeros(20, dtype=np.int8), [], [], blind)
+    assert table[cv.BIT0, 2:].tolist() == [20, 9]
+    # a monitoring click at the boundary after a bit depends on that bit, and leaves
+    # what Bob announces as it was: the bit's own click already drops those pairs
+    after_bit = Stamps(40, tau, **{cv.DT: [12 * tau], cv.DM0: [14 * tau]})
+    alone = Stamps(40, tau, **{cv.DT: [12 * tau]})
+    for told in (after_bit, alone):
+        flags = cv.blind_pairs(told, 0, p, 0)[0]
+        assert cv.spans_of(flags).tolist() == [[7, 10]]
+    # the next block begins with the pairs that last click drops, and so does a
+    # session, since Bob cannot see a click from before it
+    quiet = Stamps(40, tau)
+    assert np.flatnonzero(cv.blind_pairs(quiet, 1, p, until)[0]).tolist() == [0, 1, 2]
+    start = max(cv.veto_pairs(p))
+    assert np.flatnonzero(cv.blind_pairs(quiet, 0, p, start)[0]).tolist() == [0, 1, 2]
+    # off, or with no hold-off, nothing is dropped
+    for q in (
+        cv.COWParams(dead_time=3 * tau),
+        cv.COWParams(dead_time=0.0, all_open=True),
+    ):
+        assert cv.veto_pairs(q) == (0, 0)
+        flags, carried = cv.blind_pairs(stamps, 0, q, 7)
+        assert flags.size == 20 and not flags.any() and carried == 7
+        assert cv.spans_of(flags).size == 0
+    assert cv.without(clicked, np.zeros(20, dtype=bool)) is clicked
+
+
 # ---- counted against expected --------------------------------------------------------
 def assert_gains_match(tally, expected, sigmas=4.0):
     for s, want in zip(cv.STATES, expected):
-        sent = tally.monitor[s, 2]
+        kept = tally.monitor[s, 3]
         for d in (0, 1):
-            n, mean = tally.monitor[s, d], sent * want[d]
+            n, mean = tally.monitor[s, d], kept * want[d]
             assert abs(n - mean) <= sigmas * math.sqrt(mean) + 1, (s, d, n, mean)
 
 
@@ -412,6 +498,38 @@ def test_the_default_operating_point():
     assert th["coherence"] == pytest.approx(math.exp(-math.pi * 1e6 / 1e9))
     assert th["sifted / pair"] == pytest.approx(th["Q"] / 2)
     assert th["open"] == pytest.approx([0.803, 0.922, 0.968], abs=0.001)
+
+
+def test_what_all_open_costs():
+    """The package README's figures. Counted over the pairs kept, the gains are those of a
+    bench with no hold-off, and so is the bound; the cost is in the key. At the ID281's
+    30 ns hold-off there is next to nothing to drop."""
+    P = cv.COWParams
+    base, kept, free = (
+        cv.theory(cv.build(p), p) for p in (P(), P(all_open=True), P(dead_time=0.0))
+    )
+    assert kept["kept"] == pytest.approx(0.717, abs=0.001)
+    assert kept["kept"] == pytest.approx(math.prod(base["open"]), rel=1e-3)
+    assert kept["gains"] == free["gains"]
+    assert kept["E_p^u"] == free["E_p^u"] == pytest.approx(0.553, abs=0.001)
+    assert kept["Q"] == pytest.approx(kept["kept"] * free["Q"])
+    assert kept["Q"] == pytest.approx(7.45e-6, rel=0.01)
+    assert free["Q"] == pytest.approx(1.04e-5, rel=0.01)  # per bit pair kept
+    assert kept["E_b"] == pytest.approx(base["E_b"], abs=1e-4)
+    assert kept["V at boundaries"] == base["V at boundaries"]
+    # the lowest bound lies where it lies with no hold-off
+    lowest = cv.best_mu(cv.build(P(all_open=True)), P(all_open=True))
+    free_mu = cv.best_mu(cv.build(P(dead_time=0.0)), P(dead_time=0.0))
+    assert lowest == pytest.approx(free_mu)
+    assert lowest == pytest.approx(3.9e-4, rel=0.02)
+    snspd = dict(detector="idq/id281-standard-1550", dead_time=30e-9)
+    off, on = (
+        cv.theory(cv.build(p), p)
+        for p in (cv.COWParams(**snspd), cv.COWParams(**snspd, all_open=True))
+    )
+    assert on["kept"] > 0.998
+    assert on["E_p^u"] == pytest.approx(off["E_p^u"], abs=1e-3)
+    assert on["E_p^u"] == pytest.approx(0.179, abs=0.001)
 
 
 def with_detectors(setup, **values):
@@ -653,7 +771,7 @@ def test_the_hold_off_counts_as_expected():
     assert th["open"][0] < th["open"][1] < th["open"][2] < 0.7
     runner = Runner(setup, seed=11)
     im, awg, tagger = setup["ALICE-IM"], setup["ALICE-AWG"], setup["TAGGER"]
-    clicks, monitor, blocks = np.zeros(3), np.zeros((4, 3), dtype=np.int64), 8
+    clicks, monitor, blocks = np.zeros(3), np.zeros((4, 4), dtype=np.int64), 8
     for block in range(blocks):
         kind = cv.draw(runner.rng, tagger.slots // cv.BINS_PER_PAIR, p)
         awg.set_pattern(
@@ -674,6 +792,72 @@ def test_the_hold_off_counts_as_expected():
     assert_gains_match(tally, th["gains"])
 
 
+# μ = 0.5 and a 100 ns hold-off: more than half of the pairs find a detector blind, and
+# the open fractions differ (0.58, 0.81 and 0.93), so the rule moves every gain
+BLINDING = cv.COWParams(mu=0.5, dead_time=100e-9, all_open=True)
+
+
+def test_all_open_counts_as_expected():
+    """Where the rule bites. Bob keeps the share of pairs the theory expects, and they
+    read its gains, those of a bench with no hold-off, its sifted bits and E_b, with both
+    bits alike: the rule settles a pair before it begins."""
+    res = cv.run(BLINDING, blocks=8, seed=11)
+    t, e = res.tally, res.expected
+    assert 0.4 < e["kept"] < 0.5
+    assert res.kept == pytest.approx(e["kept"], rel=0.02)
+    # Alice's gains divide by the pairs Bob kept
+    assert t.monitor[:, 3].sum() == t.pairs - res.dropped
+    assert_gains_match(t, e["gains"])
+    sifted = t.pairs * e["sifted / pair"]
+    assert abs(t.sifted - sifted) < 4 * math.sqrt(sifted)
+    wrong = t.sifted * e["E_b"]
+    assert abs(res.e_b * t.sifted - wrong) < 4 * math.sqrt(wrong) + 1
+    ones = res.alice_key.mean()
+    assert abs(ones - 0.5) < 4 * math.sqrt(0.25 / res.alice_key.size)
+    assert "all three detectors open" in res.summary()
+
+
+def test_bob_announces_no_pair_a_blind_detector_would_miss():
+    """Bob's station under all_open, in this process: nothing he announces lies in a pair
+    that begins in a hold-off, the session's first among them, he announces those pairs,
+    and his record of the hold-offs runs on from one block to the next."""
+    p = BLINDING
+    setup = cv.build(p, 40_000)
+    runner = Runner(setup, seed=5)
+    sent = []
+
+    class Net:
+        """The classical channel, keeping what Bob sends."""
+
+        stats = {"bytes_out": 0, "bytes_in": 0}
+
+        def send(self, to, topic, **payload):
+            sent.append(payload)
+            return 0
+
+    bob = cv.Bob(None, Net(), np.random.default_rng(1), lambda readouts: None)
+    bob.params = p
+    bob.setup()
+    im, awg, tagger = setup["ALICE-IM"], setup["ALICE-AWG"], setup["TAGGER"]
+    until = max(cv.veto_pairs(p))
+    for block in range(3):
+        kind = cv.draw(runner.rng, tagger.slots // cv.BINS_PER_PAIR, p)
+        awg.set_pattern(
+            "ch1", im.voltage_for(cv.carving(cv.occupied(kind))), 2 * p.rate
+        )
+        batch = runner.acquire("TAGGER")
+        batch.seq = block
+        blind, until = cv.blind_pairs(batch, block, p, until)
+        bob.measure(batch)
+        announced = np.concatenate([sent[-1]["idx"], sent[-1]["mon"]])
+        assert announced.size and not blind[announced].any()
+        assert 0 < np.count_nonzero(blind) < blind.size
+        assert np.array_equal(cv.flags_of(sent[-1]["dropped"], blind.size), blind)
+        assert bob.until == until
+        if block == 0:
+            assert blind[: max(cv.veto_pairs(p))].all()
+
+
 # ---- the counting error --------------------------------------------------------------
 def test_counting_error_follows_the_spread():
     p = cv.COWParams()
@@ -684,11 +868,12 @@ def test_counting_error_follows_the_spread():
         sent = {s: int(200_000 * blocks * share[s]) for s in cv.STATES}
         readings, errors = [], []
         for _ in range(300):
-            m = np.zeros((4, 3), dtype=np.int64)
+            m = np.zeros((4, 4), dtype=np.int64)
             for s, g in zip(cv.STATES, th["gains"]):
                 m[s] = [
                     rng.poisson(sent[s] * g[0]),
                     rng.poisson(sent[s] * g[1]),
+                    sent[s],
                     sent[s],
                 ]
             readings.append(cv.phase_error(p.mu, cv.gains_of(m)))
@@ -699,7 +884,12 @@ def test_counting_error_follows_the_spread():
         assert np.median(errors) > 0.8 * np.std(readings)
     # no counts at all on the rare gains: still an error bar, not a clean reading
     m = np.array(
-        [[100, 90, 80_000], [100, 90, 80_000], [400, 0, 20_000], [0, 0, 20_000]]
+        [
+            [100, 90, 80_000, 80_000],
+            [100, 90, 80_000, 80_000],
+            [400, 0, 20_000, 20_000],
+            [0, 0, 20_000, 20_000],
+        ]
     )
     assert cv.counting_error(m, 1e-3) > 0.01
 

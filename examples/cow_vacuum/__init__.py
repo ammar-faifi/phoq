@@ -74,17 +74,21 @@ from .common import (
     account,
     announcements,
     best_mu,
+    blind_pairs,
     boundary_clicks,
     boundary_counts,
     build,
     calibrate,
     carving,
+    click_rates,
     counting_error,
     describe,
     draw,
     events,
+    flags_of,
     gains_of,
     jitter_spill,
+    kept_share,
     monitor_table,
     occupied,
     one_event,
@@ -94,9 +98,12 @@ from .common import (
     read_tagger,
     readouts,
     slot_clicks,
+    spans_of,
     spills,
     theory,
+    veto_pairs,
     windows,
+    without,
 )
 
 PARTIES = [Alice, Bob]
@@ -134,18 +141,22 @@ __all__ = [
     "account",
     "announcements",
     "best_mu",
+    "blind_pairs",
     "bound",
     "boundary_clicks",
     "boundary_counts",
     "build",
     "calibrate",
     "carving",
+    "click_rates",
     "counting_error",
     "describe",
     "draw",
     "events",
+    "flags_of",
     "gains_of",
     "jitter_spill",
+    "kept_share",
     "monitor_table",
     "occupied",
     "one_event",
@@ -158,10 +169,13 @@ __all__ = [
     "readouts",
     "run",
     "slot_clicks",
+    "spans_of",
     "spills",
     "terms",
     "theory",
+    "veto_pairs",
     "windows",
+    "without",
 ]
 
 
@@ -172,6 +186,17 @@ class COWResult:
     expected: dict
     alice_key: np.ndarray
     bob_key: np.ndarray
+    dropped: int = 0
+    """Pairs Bob dropped under ``all_open``, a detector blind as they began."""
+
+    @property
+    def kept(self) -> float:
+        """Under ``all_open``, the share of the pairs Bob kept after the session's first
+        ``max(veto_pairs(p))``, in which he keeps none: what ``theory()``'s ``"kept"``
+        expects."""
+        first = max(veto_pairs(self.params))
+        rest = self.tally.pairs - first
+        return 1 - (self.dropped - first) / rest if rest > 0 else float("nan")
 
     @property
     def e_b(self) -> float:
@@ -216,6 +241,15 @@ class COWResult:
                     f" {e['V at boundaries']:.4f}, not in the bound)"
                 ),
             ]
+            + (
+                [
+                    f"pairs kept with all three detectors open, after the session's"
+                    f" first {max(veto_pairs(p)):,}: {self.kept:.3f}"
+                    f" (expected {e['kept']:.3f})"
+                ]
+                if p.all_open
+                else []
+            )
         )
 
 
@@ -232,14 +266,18 @@ def run(
     setup = setup or build(p, slots)
     runner = Runner(setup, seed=seed)
     im, awg, tagger = setup["ALICE-IM"], setup["ALICE-AWG"], setup["TAGGER"]
-    tally, alice_key, bob_key = Tally(), [], []
+    tally, alice_key, bob_key, dropped = Tally(), [], [], 0
     # the run is the session: Alice's first pulse is where the tagger's clock stands
     t0 = tagger.position / tagger.bin_rate
+    until = max(veto_pairs(p))
     for block in range(blocks):
         kind = draw(runner.rng, tagger.slots // BINS_PER_PAIR, p)
         awg.set_pattern("ch1", im.voltage_for(carving(occupied(kind))), 2 * p.rate)
-        clicked = read_tagger(runner.acquire("TAGGER"), block, p, t0)
-        event, multi = events(clicked, runner.rng)
+        batch = runner.acquire("TAGGER")
+        clicked = read_tagger(batch, block, p, t0)
+        blind, until = blind_pairs(batch, block, p, until, t0)
+        dropped += int(np.count_nonzero(blind))
+        event, multi = events(without(clicked, blind), runner.rng)
         idx, bits, mon, det = announcements(event)
         sent = kind[idx]
         decoy = sent >= DECOY1
@@ -252,7 +290,7 @@ def run(
             keep,
             sent[keep],
             bits[keep],
-            monitor_table(kind, mon, det),
+            monitor_table(kind, mon, det, flags_of(spans_of(blind), kind.size)),
             boundary_counts(kind, *boundary_clicks(clicked, event)),
         )
         alice_key.append(sent[keep].astype(np.int8))
@@ -263,4 +301,5 @@ def run(
         theory(setup, p),
         np.concatenate(alice_key),
         np.concatenate(bob_key),
+        dropped,
     )

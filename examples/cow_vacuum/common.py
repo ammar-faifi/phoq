@@ -57,7 +57,7 @@ from phoq.instruments import PhotonCounter
 from phoq.modulators import IntensityModulator
 from phoq.passive import Attenuator, Coupler, FiberSpool, OpticalDelayLine, PhaseShifter
 from phoq.sources import Laser
-from phoq.timing import clicked_slots
+from phoq.timing import clicked_slots, fold
 from phoq.units import GAUSS_FWHM, fmt_si, photon_energy
 
 from . import bound
@@ -95,8 +95,8 @@ class Topic:
 
     DETECT = "detect"
     """Bob → Alice: the pairs with a data-line event (not which slot), the
-    pairs with a monitoring event and their detector, and the clicks at
-    the boundaries between pairs."""
+    pairs with a monitoring event and their detector, the clicks at the
+    boundaries between pairs and, under ``all_open``, the pairs he dropped."""
 
     SIFT = "sift"
     """Alice → Bob: which data-line events are decoys, a sample of her bits, the
@@ -134,6 +134,14 @@ class COWParams:
 
     dead_time: float = 40e-6
     """The SPADs' hold-off for the preset's PDE and dark counts; the paper has none."""
+
+    all_open: bool = False
+    """Bob keeps a pair's events only if all three of his detectors are out of their
+    hold-off as the pair begins (``blind_pairs``), the countermeasure Weier et al., New
+    J. Phys. 13, 073024 (2011), give to an attack that blinds some detectors with their
+    dead time. He announces the pairs he drops, and the gains count only the pairs he
+    kept, so they read as with no hold-off. Off, each detector's hold-off scales its own
+    windows alone."""
 
     click_window: bool = True
     """Bob reads the half of a slot with the pulse, not all of it."""
@@ -406,6 +414,82 @@ def read_tagger(batch, block: int, p: COWParams, t0: float = 0.0) -> dict:
     }
 
 
+def veto_pairs(p: COWParams) -> tuple[int, int]:
+    """Under ``all_open``, the pairs after a click's own in which Bob takes its detector
+    as blind: (after a click on D_T, after one on D_M0 or D_M1). It is the hold-off he
+    sets, ``dead_time``, rounded up to whole slots, one slot more than ``theory()``'s
+    ``hold``, because where in its slot a click fell and the timing jitter can move its
+    stamp by up to a slot; then up to whole pairs, so that a click in either slot of a
+    pair drops the same pairs and the runs Bob announces cannot tell which slot it was
+    in. A click on D_T drops one more, so that a monitoring click at the next boundary,
+    which depends on that pair's bit, cannot lengthen a run. (0, 0) without the rule or
+    a hold-off."""
+    if not p.all_open or p.dead_time <= 0:
+        return 0, 0
+    pairs = math.ceil(math.ceil(p.dead_time / p.slot - 1e-9) / 2)
+    return pairs + 1, pairs
+
+
+def blind_pairs(
+    batch, block: int, p: COWParams, until: int, t0: float = 0.0
+) -> tuple[np.ndarray, int]:
+    """Under ``all_open``, the pairs of block ``block`` that begin while one of Bob's
+    detectors may still be in its hold-off. Every click, read or not, drops the
+    ``veto_pairs(p)`` pairs after its own, from all of its time stamps folded as
+    ``read_tagger`` folds them. The click's own pair stays, since its hold-off begins
+    inside it, so a flag depends only on clicks before the pair, never on what Alice
+    sent in it. ``until`` is the pair, counted from the session's start, up to which the
+    blocks before drop pairs; a session starts at ``max(veto_pairs(p))``, because Bob
+    cannot see a click from before it. Returns (one flag per pair, ``until`` for the next
+    block); without the rule, no flag and ``until`` as it came."""
+    slots = round(batch.duration / p.slot)
+    pairs = slots // 2
+    after_t, after_m = veto_pairs(p)
+    if not after_m:
+        return np.zeros(pairs, dtype=bool), until
+    first = block * pairs
+    start = t0 + block * slots * p.slot + p.slot / 4
+    # +1 where a click's run of dropped pairs begins, −1 after it ends
+    marks = np.zeros(pairs + 1, dtype=np.int64)
+    end = until
+    for ch, after in ((DT, after_t), (DM0, after_m), (DM1, after_m)):
+        j = fold(batch.timestamps(ch), start, p.slot)[0] // 2
+        np.add.at(marks, np.clip(j + 1, 0, pairs), 1)
+        np.add.at(marks, np.clip(j + 1 + after, 0, pairs), -1)
+        if j.size:
+            end = max(end, first + int(j.max()) + 1 + after)
+    flags = np.cumsum(marks[:-1]) > 0
+    flags[: max(0, min(pairs, until - first))] = True
+    return flags, end
+
+
+def without(clicked: dict, pairs: np.ndarray) -> dict:
+    """``clicked`` with both slots of each flagged pair cleared, on every channel."""
+    if not pairs.any():
+        return clicked
+    gone = np.repeat(pairs, 2)
+    return {ch: c & ~gone for ch, c in clicked.items()}
+
+
+def spans_of(flags: np.ndarray) -> np.ndarray:
+    """The runs of flagged pairs, as rows [first, last + 1): what Bob announces of the
+    pairs he dropped under ``all_open``, so that Alice counts the gains over those he
+    kept."""
+    edges = np.diff(np.concatenate([[0], np.asarray(flags, dtype=np.int8), [0]]))
+    return np.stack(
+        [np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)], axis=1
+    ).astype(np.int32)
+
+
+def flags_of(spans: np.ndarray, pairs: int) -> np.ndarray:
+    """The flags over ``pairs`` pairs whose runs ``spans_of`` gave."""
+    s = np.asarray(spans, dtype=np.int64).reshape(-1, 2)
+    marks = np.zeros(pairs + 1, dtype=np.int64)
+    np.add.at(marks, s[:, 0], 1)
+    np.add.at(marks, s[:, 1], -1)
+    return np.cumsum(marks[:-1]) > 0
+
+
 def events(clicked: dict, rng: np.random.Generator) -> tuple[np.ndarray, int]:
     """One event per pair from its four windows: D_T in T_0 or T_1, D_M0 or D_M1 in the
     pair's second slot, ``clicked`` holding each channel's slots as ``read_tagger``
@@ -437,13 +521,22 @@ def announcements(event: np.ndarray) -> tuple:
     )
 
 
-def monitor_table(kind: np.ndarray, pairs: np.ndarray, detector: np.ndarray):
-    """Per state sent: [D_M0 events, D_M1 events, pairs sent]."""
-    out = np.zeros((len(STATES), 3), dtype=np.int64)
+def monitor_table(
+    kind: np.ndarray,
+    pairs: np.ndarray,
+    detector: np.ndarray,
+    dropped: np.ndarray | None = None,
+):
+    """Per state sent: [D_M0 events, D_M1 events, pairs sent, pairs kept]. The pairs kept
+    leave out those Bob announced as dropped (one flag per pair, ``flags_of``), and are
+    what the gains divide by."""
+    out = np.zeros((len(STATES), 4), dtype=np.int64)
     sent = kind[np.asarray(pairs, dtype=np.int64)]
     for d in (0, 1):
         out[:, d] = np.bincount(sent[np.asarray(detector) == d], minlength=len(STATES))
     out[:, 2] = np.bincount(kind, minlength=len(STATES))
+    kept = kind if dropped is None else kind[~np.asarray(dropped, dtype=bool)]
+    out[:, 3] = np.bincount(kept, minlength=len(STATES))
     return out
 
 
@@ -481,9 +574,9 @@ def contrast(n0: float, n1: float) -> float:
 
 
 def gains_of(monitor: np.ndarray) -> Gains:
-    """The gains counted in a monitor table."""
+    """The gains counted in a monitor table: events per pair kept."""
     m = np.asarray(monitor, dtype=float)
-    return Gains(*(tuple(m[s, :2] / max(m[s, 2], 1.0)) for s in STATES))
+    return Gains(*(tuple(m[s, :2] / max(m[s, 3], 1.0)) for s in STATES))
 
 
 def counting_error(monitor: np.ndarray, mu: float) -> float:
@@ -531,8 +624,10 @@ class Tally:
     """Sifted bits not disclosed."""
 
     monitor: np.ndarray = field(
-        default_factory=lambda: np.zeros((len(STATES), 3), dtype=np.int64)
+        default_factory=lambda: np.zeros((len(STATES), 4), dtype=np.int64)
     )
+    """Per state: D_M0 and D_M1 events, pairs sent and pairs kept (``monitor_table``)."""
+
     boundary: np.ndarray = field(default_factory=lambda: np.zeros(2, dtype=np.int64))
     """Clicks at D_M0, D_M1 at the boundaries where both pulses were sent."""
 
@@ -639,6 +734,7 @@ def readouts(t: Tally, p: COWParams, net_stats: dict | None = None) -> dict:
         "sifted bits": t.sifted,
         "key bits": t.key_bits,
         "pairs sent": t.pairs,
+        "pairs kept": int(m[:, 3].sum()),
         "data-line events": t.detected,
         "decoys removed": t.decoys,
         "Q": t.q,
@@ -798,7 +894,7 @@ def windows(
     return out
 
 
-def open_fractions(
+def click_rates(
     mu: float,
     tau: float,
     ports: tuple[Port, Port],
@@ -806,14 +902,11 @@ def open_fractions(
     coherence: float,
     p_d: float,
     shares: tuple[float, float, float, float],
-    hold: int,
 ) -> list[float]:
-    """The share of the slots in which D_T, D_M0 and D_M1 are out of their hold-off, of
-    ``hold`` slots after a click: 1/(1 + p̄·hold), with p̄ a detector's clicks per slot
-    if it were never blind. Every click counts, read or not, whatever the click window: a
-    monitoring detector's other slot holds a pair's first pulse and the second of the
-    pair before, which meet at the DLI like any two. So the constructive port is blind
-    more often."""
+    """p̄ of D_T, D_M0 and D_M1: a detector's clicks per slot if it were never blind.
+    Every click counts, read or not, whatever the click window: a monitoring detector's
+    other slot holds a pair's first pulse and the second of the pair before, which meet
+    at the DLI like any two. So the constructive port clicks more often."""
     args = (mu, tau, ports, leak, coherence, p_d)
     first = shares[BIT1] + shares[DECOY1]
     second = shares[BIT0] + shares[DECOY1]
@@ -826,13 +919,44 @@ def open_fractions(
         for a, b in PULSES
     ]
     return [
-        1 / (1 + hold * x)
-        for x in (
-            sum(w * (c[T0] + c[T1]) for w, c in read) / 2,
-            sum(w * c[M0] for w, c in read + other) / 2,
-            sum(w * c[M1] for w, c in read + other) / 2,
-        )
+        sum(w * (c[T0] + c[T1]) for w, c in read) / 2,
+        sum(w * c[M0] for w, c in read + other) / 2,
+        sum(w * c[M1] for w, c in read + other) / 2,
     ]
+
+
+def open_fractions(
+    mu: float,
+    tau: float,
+    ports: tuple[Port, Port],
+    leak: float,
+    coherence: float,
+    p_d: float,
+    shares: tuple[float, float, float, float],
+    hold: int,
+) -> list[float]:
+    """The share of the slots in which D_T, D_M0 and D_M1 are out of their hold-off, of
+    ``hold`` slots after a click: 1/(1 + p̄·hold), with p̄ from ``click_rates``. The
+    constructive port is blind more often."""
+    rates = click_rates(mu, tau, ports, leak, coherence, p_d, shares)
+    return [1 / (1 + hold * x) for x in rates]
+
+
+def kept_share(rates: list[float], hold: int) -> float:
+    """Under ``all_open``, the share of the pairs Bob keeps, those that begin with all
+    three detectors open as he counts them (``veto_pairs``), for detectors clicking
+    ``rates`` per slot with a hold-off of ``hold`` slots. A click drops the
+    ⌈(hold + 1)/2⌉ pairs after its own, one more after D_T. Those 2K slots outlast the
+    hold-off by m = 2K − hold, in which the detector may click again, so it leaves
+    (1 − p̄)^m of its 1/(1 + p̄·hold) open slots to the next pair (the age of a renewal
+    process). The detectors click independently, so the share is the product."""
+    if hold <= 0:
+        return 1.0
+    pairs = math.ceil((hold + 1) / 2)
+    out = 1.0
+    for x, more in zip(rates, (1, 0, 0)):
+        out *= (1 - x) ** (2 * (pairs + more) - hold) / (1 + x * hold)
+    return out
 
 
 def one_event(clicks: list[float]) -> list[float]:
@@ -859,6 +983,7 @@ def pair_gains(
     hold: int = 0,
     click_window: bool = False,
     spill: tuple[Spill, Spill, Spill] = NO_SPILL,
+    all_open: bool = False,
 ) -> tuple[Gains, float, float]:
     """(Gains, Q, E_b) of a bench: ``tau`` detected photons on the data line per photon
     at the fiber input, ``ports`` the two monitoring detectors, ``leak`` the modulator's
@@ -866,9 +991,19 @@ def pair_gains(
     and ``hold`` what ``open_fractions`` needs, and ``click_window`` and ``spill`` as in
     ``windows``. The hold-off spans thousands of pairs, so a pair finds a detector open
     whatever Alice sent it; the jitter moves clicks, not their number, so it leaves the
-    hold-off as it is."""
+    hold-off as it is.
+
+    ``all_open`` is the rule of ``COWParams``: Bob keeps a pair only where all three
+    detectors are open as it begins, ``kept_share`` of them. In a kept pair every window
+    clicks as with no hold-off, so the gains, counted over the pairs kept, are those of a
+    bench without one, and Q, per bit pair sent, takes the share. A click in a pair's
+    first slot also blinds its detector for the pair's second slot; this leaves that
+    out, as the open fractions already do without the rule."""
     args = (mu, tau, ports, leak, coherence, p_d)
     t, m0, m1 = open_fractions(*args, shares, hold)
+    kept, opens = 1.0, (t, t, m0, m1)
+    if all_open:
+        kept, opens = kept_share(click_rates(*args, shares), hold), (1.0,) * 4
     # the pair before's second pulse is sent, and the next pair's first
     before, after = shares[BIT0] + shares[DECOY1], shares[BIT1] + shares[DECOY1]
     e0, e1, e_a, e_v = (
@@ -877,7 +1012,7 @@ def pair_gains(
                 c * o
                 for c, o in zip(
                     windows(first, second, *args, click_window, spill, before, after),
-                    (t, t, m0, m1),
+                    opens,
                 )
             ]
         )
@@ -887,7 +1022,8 @@ def pair_gains(
     gains = Gains(
         (e0[M0], e0[M1]), (e1[M0], e1[M1]), (e_a[M0], e_a[M1]), (e_v[M0], e_v[M1])
     )
-    return gains, right + wrong, wrong / (right + wrong)
+    # over the pairs kept, Q is per bit pair kept: per bit pair sent it takes the share
+    return gains, kept * (right + wrong), wrong / (right + wrong)
 
 
 def monitoring_port(setup: Setup, detector: str, per_watt: float) -> Port:
@@ -908,7 +1044,9 @@ def theory(setup: Setup, p: COWParams) -> dict:
     the trace too. The laser's phase walk over one slot keeps a fringe contrast
     e^{−πΔντ}. The detectors' timing jitter moves a share of each half slot's clicks
     across its edges (``spills``). ``windows``, ``open_fractions`` and ``one_event`` turn
-    these into the gains, and Eq. (7) into E_p^u.
+    these into the gains, and Eq. (7) into E_p^u. With ``all_open``, Bob keeps only the
+    pairs that begin with all three detectors open, a share ``"kept"`` of them
+    (``kept_share``).
     """
     net, alice, im, spd = (
         trace(setup),
@@ -926,7 +1064,9 @@ def theory(setup: Setup, p: COWParams) -> dict:
     hold = max(0, spd.dead_bins(p.slot) - 1)
     args = (tau, ports, leak, coherence, p_d)
     spill = spills(setup, p)
-    g, q, e_b = pair_gains(p.mu, *args, p.probabilities, hold, p.click_window, spill)
+    g, q, e_b = pair_gains(
+        p.mu, *args, p.probabilities, hold, p.click_window, spill, p.all_open
+    )
     opened = open_fractions(p.mu, *args, p.probabilities, hold)
     shares = p.probabilities
     before, after = shares[BIT0] + shares[DECOY1], shares[BIT1] + shares[DECOY1]
@@ -940,6 +1080,11 @@ def theory(setup: Setup, p: COWParams) -> dict:
         "hold": hold,
         "spill": spill,
         "open": opened,
+        "kept": (
+            kept_share(click_rates(p.mu, *args, p.probabilities), hold)
+            if p.all_open
+            else 1.0
+        ),
         "gains": g,
         "Q": q,
         "E_b": e_b,
@@ -967,5 +1112,6 @@ def best_mu(setup: Setup, p: COWParams) -> float:
             th["hold"],
             p.click_window,
             th["spill"],
+            p.all_open,
         )
     )[0]

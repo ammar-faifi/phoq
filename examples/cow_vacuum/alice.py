@@ -4,12 +4,12 @@ intensity modulator's AWG, and leads the sifting once Bob has announced his even
 Per block, on the classical channel:
 
     [#1] Bob's ``detect`` arrives: the pairs with a data-line event (not in which slot),
-         the pairs with a monitoring event and their detector, and the clicks at the
-         boundaries between pairs
+         the pairs with a monitoring event and their detector, the clicks at the
+         boundaries between pairs and, under ``all_open``, the pairs he dropped
     → [#2] she flags the data-line events that were decoys, discloses a random sample of
            her bits at the others for E_b, and counts the monitoring events per state
-           she sent, the gains of Eq. (7), and the boundary clicks where both pulses were
-           sent (``sift``)
+           she sent over the pairs Bob kept, the gains of Eq. (7), and the boundary
+           clicks where both pulses were sent (``sift``)
     → [#3] Bob's ``errors`` returns his bits at the sample → both tally the block.
 
 Error correction and privacy amplification are not implemented: the result is the sifted
@@ -35,6 +35,7 @@ from .common import (
     carving,
     describe,
     draw,
+    flags_of,
     monitor_table,
     occupied,
     readouts,
@@ -92,7 +93,8 @@ class Alice(Party):
         decoy = sent >= DECOY1
         kept = np.flatnonzero(~decoy)  # positions among Bob's data-line events
         sample = kept[self.rng.random(kept.size) < self.params.sample_fraction]
-        monitor = monitor_table(kind, msg.mon, msg.det)
+        dropped = flags_of(msg.dropped, kind.size)  # none unless all_open
+        monitor = monitor_table(kind, msg.mon, msg.det, dropped)
         boundary = boundary_counts(kind, msg.edge0, msg.edge1)
         # her bit at every event (meaningless at decoys)
         bits = sent.astype(np.int8)
