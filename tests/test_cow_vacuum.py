@@ -605,6 +605,44 @@ def test_what_the_real_bench_costs():
     assert far < near / 2
 
 
+def test_mu_zero_takes_best_mu():
+    """``mu = 0`` stands for best_mu's μ on the bench the other fields build: build()
+    sets Alice's VOA for it, theory() and run() use it, and so does each party, from its
+    own COWParams."""
+    snspd = dict(detector="idq/id281-standard-1550", dead_time=30e-9)
+    auto = cv.COWParams(mu=0.0, **snspd)
+    best = cv.best_mu(cv.build(auto), auto)
+    # this bench has key, so best_mu finds the peak of Eq. (6)
+    assert best == pytest.approx(1.34e-3, rel=0.01)
+    fixed = cv.COWParams(mu=best, **snspd)
+    setup = cv.build(auto)
+    assert setup["ALICE-VOA"].attenuation_db == pytest.approx(
+        cv.build(fixed)["ALICE-VOA"].attenuation_db
+    )
+    th, want = cv.theory(setup, auto), cv.theory(cv.build(fixed), fixed)
+    assert th["mu"] == pytest.approx(best)
+    assert th["E_p^u"] == pytest.approx(want["E_p^u"])
+    assert th["Q"] == pytest.approx(want["Q"])
+    assert cv.run(auto, blocks=1, slots=20_000, seed=1).params.mu == pytest.approx(best)
+    # on the default bench, with no key at any μ: the lowest bound, by the default μ
+    lowest = cv.with_mu(cv.COWParams(mu=0.0)).mu
+    assert lowest == pytest.approx(cv.COWParams().mu, rel=0.1)
+
+    class Net:
+        """A classical channel that drops what it is given."""
+
+        stats = {"bytes_out": 0, "bytes_in": 0}
+
+        def send(self, to, topic, **payload):
+            return 0
+
+    for station in (cv.Alice, cv.Bob):
+        party = station(None, Net(), np.random.default_rng(1), lambda readouts: None)
+        party.params = auto
+        party.setup()
+        assert party.params.mu == pytest.approx(best)
+
+
 def test_the_lossless_model_is_the_papers():
     """pair_gains with all of the light in the window is Appendix A, but for the rule
     for several clicks, which matters little at small μ."""

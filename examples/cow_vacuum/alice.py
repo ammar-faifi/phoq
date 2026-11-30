@@ -39,6 +39,7 @@ from .common import (
     monitor_table,
     occupied,
     readouts,
+    with_mu,
 )
 
 
@@ -50,14 +51,16 @@ class Alice(Party):
     """Public parameters, agreed in advance."""
 
     def setup(self) -> None:
-        p = self.params
+        chosen = not self.params.mu
+        # μ = 0: best_mu's μ, which Bob finds from the same fields
+        self.params = p = with_mu(self.params)
         self.blocks: dict[int, dict] = {}
         self.tally = Tally()
         self.key: list[np.ndarray] = []
         print(
-            f"transmitter up · CW laser carved at {p.rate / 1e6:.0f} MHz · μ={p.mu} ·"
-            f" decoys |α,α⟩ {p.decoy1}, |0,0⟩ {p.decoy2} · {p.distance / 1e3:.0f} km to"
-            " BOB"
+            f"transmitter up · CW laser carved at {p.rate / 1e6:.0f} MHz ·"
+            f" μ={p.mu:.3g}{' (best_mu)' if chosen else ''} · decoys |α,α⟩ {p.decoy1},"
+            f" |0,0⟩ {p.decoy2} · {p.distance / 1e3:.0f} km to BOB"
         )
 
     # ---- physical layer --------------------------------------------------------------

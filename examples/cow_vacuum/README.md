@@ -61,7 +61,11 @@ less (100 ps at 7 V). The paper's simulation has 80 %, $p_d$ = 10⁻⁸, no hold
 gives no clock rate, decoy shares or μ. Here the clock is 1 GHz, each of the four states takes 25 %
 of the pairs and μ = 4·10⁻⁴, near where $E_p^u$ is lowest on this bench and 1,250 times below
 `examples/cow`'s.
-Another distance, modulator or detector needs its own: `best_mu(setup, p)` finds it.
+Another distance, modulator or detector needs its own: `best_mu(setup, p)` finds it, and
+`COWParams(mu=0)` takes it. `build()` then sets Alice's VOA for it, and `theory()`, `run()` and
+both parties use it (`with_mu`). `best_mu` looks for the peak of Eq. (6), with the paper's f = 1.1
+and the $E_b$ that `theory()` expects. With no key at any μ, as on this bench, it takes the μ of the
+lowest $E_p^u$, 3.7·10⁻⁴ here; with the ID281 and its 30 ns hold-off it is 1.34·10⁻³.
 
 Bob reads his tagger as a bench does, from a time stamp per click. He folds the stamps onto Alice's
 slots (`phoq.timing.fold`), which tells him each click's slot and where in the slot it fell, so his

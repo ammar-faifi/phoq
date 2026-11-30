@@ -43,7 +43,7 @@ them inside their owner's process.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import NamedTuple
 
 import numpy as np
@@ -111,9 +111,11 @@ class COWParams:
     rate: float = 1e9
     """Pulse clock: one slot τ = 1 ns, 500 million pairs a second."""
 
-    mu: float = 4e-4
+    mu: float = 0
     """Photons per non-empty pulse into the fiber: where
-    E_p^u is lowest on this bench."""
+    E_p^u is lowest on this bench. 0 stands for ``best_mu``'s μ on the bench the other
+    fields build (``with_mu``): where Eq. (6) peaks, with the paper's f = 1.1 and the
+    E_b ``theory()`` expects, or with no key at any μ, where E_p^u is lowest."""
 
     decoy1: float = 0.25
     """Fraction of |α⟩|α⟩ pairs."""
@@ -285,11 +287,16 @@ def build(p: COWParams | None = None, slots: int = 1_000_000) -> Setup:
 
 # ---- calibration: what a bench needs before a run ------------------------------------
 def calibrate(setup: Setup, p: COWParams) -> None:
-    calibrate_mu(setup, p)
+    """With ``mu = 0``, Alice's VOA comes last, set for ``best_mu``'s μ on the bench the
+    other steps leave: that μ does not depend on the VOA."""
+    if p.mu:
+        calibrate_mu(setup, p)
     balance_delay(setup, p)
     balance_arms(setup)
     lock(setup)
     align_tagger(setup)
+    if not p.mu:
+        calibrate_mu(setup, with_mu(p, setup))
 
 
 def path_power(net, detector, source) -> float:
@@ -1046,24 +1053,13 @@ def theory(setup: Setup, p: COWParams) -> dict:
     across its edges (``spills``). ``windows``, ``open_fractions`` and ``one_event`` turn
     these into the gains, and Eq. (7) into E_p^u. With ``all_open``, Bob keeps only the
     pairs that begin with all three detectors open, a share ``"kept"`` of them
-    (``kept_share``).
+    (``kept_share``). With ``mu = 0`` the figures are for ``best_mu``'s μ, which
+    ``"mu"`` gives.
     """
-    net, alice, im, spd = (
-        trace(setup),
-        setup["ALICE-LD"],
-        setup["ALICE-IM"],
-        setup["DT"],
-    )
-    # photons at the fiber input per watt of traced power
-    per_watt = 1 / net.port_power[FIBER_INPUT]
-    tau = spd.efficiency_at(alice.wavelength) * per_watt * path_power(net, spd, alice)
-    ports = tuple(monitoring_port(setup, d, per_watt) for d in ("DM0", "DM1"))
-    leak = im.t_min / im.t_max
-    coherence = math.exp(-math.pi * alice.linewidth * p.slot)
-    p_d = -math.expm1(-spd.dark_count_rate * p.slot)
-    hold = max(0, spd.dead_bins(p.slot) - 1)
-    args = (tau, ports, leak, coherence, p_d)
-    spill = spills(setup, p)
+    p = with_mu(p, setup)
+    bench = _bench(setup, p)
+    args = tuple(bench[k] for k in ("tau", "ports", "leak", "coherence", "p_d"))
+    hold, spill = bench["hold"], bench["spill"]
     g, q, e_b = pair_gains(
         p.mu, *args, p.probabilities, hold, p.click_window, spill, p.all_open
     )
@@ -1072,13 +1068,8 @@ def theory(setup: Setup, p: COWParams) -> dict:
     before, after = shares[BIT0] + shares[DECOY1], shares[BIT1] + shares[DECOY1]
     both = windows(True, True, p.mu, *args, p.click_window, spill, before, after)
     return {
-        "tau": tau,
-        "ports": ports,
-        "leak": leak,
-        "coherence": coherence,
-        "p_d": p_d,
-        "hold": hold,
-        "spill": spill,
+        "mu": p.mu,
+        **bench,
         "open": opened,
         "kept": (
             kept_share(click_rates(p.mu, *args, p.probabilities), hold)
@@ -1096,22 +1087,53 @@ def theory(setup: Setup, p: COWParams) -> dict:
     }
 
 
+def _bench(setup: Setup, p: COWParams) -> dict:
+    """``theory()``'s figures of the calibrated hardware, none of which depends on μ:
+    ``pair_gains``' arguments from ``tau`` to ``p_d``, the slots a click holds its
+    detector off after its own (``hold``) and what the jitter does (``spill``)."""
+    net, alice, im, spd = (
+        trace(setup),
+        setup["ALICE-LD"],
+        setup["ALICE-IM"],
+        setup["DT"],
+    )
+    # photons at the fiber input per watt of traced power
+    per_watt = 1 / net.port_power[FIBER_INPUT]
+    tau = spd.efficiency_at(alice.wavelength) * per_watt * path_power(net, spd, alice)
+    return {
+        "tau": tau,
+        "ports": tuple(monitoring_port(setup, d, per_watt) for d in ("DM0", "DM1")),
+        "leak": im.t_min / im.t_max,
+        "coherence": math.exp(-math.pi * alice.linewidth * p.slot),
+        "p_d": -math.expm1(-spd.dark_count_rate * p.slot),
+        "hold": max(0, spd.dead_bins(p.slot) - 1),
+        "spill": spills(setup, p),
+    }
+
+
 def best_mu(setup: Setup, p: COWParams) -> float:
     """The μ that maximizes Eq. (6) on this calibrated bench, or with no key at any μ,
-    gives the lowest E_p^u. Another distance, modulator or detector needs its own."""
-    th = theory(setup, p)
+    gives the lowest E_p^u. Another distance, modulator or detector needs its own.
+    ``p.mu`` itself plays no part."""
+    b = _bench(setup, p)
+    args = tuple(b[k] for k in ("tau", "ports", "leak", "coherence", "p_d"))
     return bound.best_mu(
         lambda mu: pair_gains(
             mu,
-            th["tau"],
-            th["ports"],
-            th["leak"],
-            th["coherence"],
-            th["p_d"],
+            *args,
             p.probabilities,
-            th["hold"],
+            b["hold"],
             p.click_window,
-            th["spill"],
+            b["spill"],
             p.all_open,
         )
     )[0]
+
+
+def with_mu(p: COWParams, setup: Setup | None = None) -> COWParams:
+    """``p`` itself, or for ``mu = 0`` a copy with ``best_mu``'s μ on ``setup``, else on
+    the bench ``p`` builds. Alice and Bob each hold their own ``COWParams`` and find the
+    same μ from the same fields."""
+    if p.mu:
+        return p
+    return replace(p, mu=best_mu(build(p) if setup is None else setup, p))

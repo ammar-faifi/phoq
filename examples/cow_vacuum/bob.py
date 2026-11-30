@@ -27,6 +27,7 @@ from .common import (
     readouts,
     spans_of,
     veto_pairs,
+    with_mu,
     without,
 )
 
@@ -47,6 +48,8 @@ class Bob(Party):
     params = COWParams()
 
     def setup(self) -> None:
+        # μ = 0: best_mu's μ, which Alice finds from the same fields
+        self.params = with_mu(self.params)
         self.blocks: dict[int, dict] = {}
         self.tally = Tally()
         self.key: list[np.ndarray] = []

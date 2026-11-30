@@ -103,6 +103,7 @@ from .common import (
     theory,
     veto_pairs,
     windows,
+    with_mu,
     without,
 )
 
@@ -175,6 +176,7 @@ __all__ = [
     "theory",
     "veto_pairs",
     "windows",
+    "with_mu",
     "without",
 ]
 
@@ -216,7 +218,7 @@ class COWResult:
             [
                 (
                     f"COW with vacuum decoys over {p.distance / 1e3:.0f} km, μ ="
-                    f" {p.mu}, decoys {p.decoy1} + {p.decoy2}, t_B = {p.t_b},"
+                    f" {p.mu:.3g}, decoys {p.decoy1} + {p.decoy2}, t_B = {p.t_b},"
                     f" {t.pairs:,} pairs"
                     f" ({2 * t.pairs:,} slots at {p.rate / 1e6:.0f} MHz)"
                 ),
@@ -264,6 +266,7 @@ def run(
     records in one place; E_b is counted on the whole sifted key."""
     p = p or COWParams()
     setup = setup or build(p, slots)
+    p = with_mu(p, setup)
     runner = Runner(setup, seed=seed)
     im, awg, tagger = setup["ALICE-IM"], setup["ALICE-AWG"], setup["TAGGER"]
     tally, alice_key, bob_key, dropped = Tally(), [], [], 0
