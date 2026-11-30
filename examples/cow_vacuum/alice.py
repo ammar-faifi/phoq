@@ -39,7 +39,7 @@ from .common import (
     monitor_table,
     occupied,
     readouts,
-    with_mu,
+    with_best,
 )
 
 
@@ -52,8 +52,8 @@ class Alice(Party):
 
     def setup(self) -> None:
         chosen = not self.params.mu
-        # μ = 0: best_mu's μ, which Bob finds from the same fields
-        self.params = p = with_mu(self.params)
+        # t_b = 0, μ = 0: best_tap's and best_mu's, as Bob finds them
+        self.params = p = with_best(self.params)
         self.blocks: dict[int, dict] = {}
         self.tally = Tally()
         self.key: list[np.ndarray] = []

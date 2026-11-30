@@ -114,7 +114,7 @@ class COWParams:
     mu: float = 0
     """Photons per non-empty pulse into the fiber: where
     E_p^u is lowest on this bench. 0 stands for ``best_mu``'s μ on the bench the other
-    fields build (``with_mu``): where Eq. (6) peaks, with the paper's f = 1.1 and the
+    fields build (``with_best``): where Eq. (6) peaks, with the paper's f = 1.1 and the
     E_b ``theory()`` expects, or with no key at any μ, where E_p^u is lowest."""
 
     decoy1: float = 0.25
@@ -124,9 +124,11 @@ class COWParams:
     """Fraction of |0⟩|0⟩ pairs. At the defaults (decoy1 = decoy2 = 0.25) the
     four states are equally likely."""
 
-    t_b: float = 0.5
+    t_b: float = 0
     """Bob's tap to the data line (a standard
-    50/50 coupler; the paper's model: 0.47)."""
+    50/50 coupler; the paper's model: 0.47). 0 stands for ``best_tap``'s t_B on the
+    bench the other fields build, in whole percent, which ``build()`` puts in
+    (``with_best``)."""
 
     distance: float = 25e3
     """Alice–Bob fiber [m]."""
@@ -270,10 +272,13 @@ def receiver(setup: Setup, p: COWParams, slots: int) -> Coupler:
 
 def build(p: COWParams | None = None, slots: int = 1_000_000) -> Setup:
     """The hardware, calibrated: Alice's transmitter → fiber → Bob's receiver. ``slots``
-    time slots (``slots``/2 pairs) make one block."""
+    time slots (``slots``/2 pairs) make one block. With ``t_b = 0`` Bob's tap is
+    ``best_tap``'s."""
     p = p or COWParams()
     if slots % 2:
         raise ValueError("slots must be even: two per pair")
+    if not p.t_b:
+        p = replace(p, t_b=best_tap(p))
     setup = Setup("COW-QKD link, vacuum decoys")
     voa = transmitter(setup, p)
     tap = receiver(setup, p, slots)
@@ -296,7 +301,7 @@ def calibrate(setup: Setup, p: COWParams) -> None:
     lock(setup)
     align_tagger(setup)
     if not p.mu:
-        calibrate_mu(setup, with_mu(p, setup))
+        calibrate_mu(setup, with_best(p, setup))
 
 
 def path_power(net, detector, source) -> float:
@@ -1054,9 +1059,9 @@ def theory(setup: Setup, p: COWParams) -> dict:
     these into the gains, and Eq. (7) into E_p^u. With ``all_open``, Bob keeps only the
     pairs that begin with all three detectors open, a share ``"kept"`` of them
     (``kept_share``). With ``mu = 0`` the figures are for ``best_mu``'s μ, which
-    ``"mu"`` gives.
+    ``"mu"`` gives, and with ``t_b = 0`` for the tap ``setup`` has, ``"t_b"``.
     """
-    p = with_mu(p, setup)
+    p = with_best(p, setup)
     bench = _bench(setup, p)
     args = tuple(bench[k] for k in ("tau", "ports", "leak", "coherence", "p_d"))
     hold, spill = bench["hold"], bench["spill"]
@@ -1069,6 +1074,7 @@ def theory(setup: Setup, p: COWParams) -> dict:
     both = windows(True, True, p.mu, *args, p.click_window, spill, before, after)
     return {
         "mu": p.mu,
+        "t_b": p.t_b,
         **bench,
         "open": opened,
         "kept": (
@@ -1111,29 +1117,64 @@ def _bench(setup: Setup, p: COWParams) -> dict:
     }
 
 
+def _model(setup: Setup, p: COWParams):
+    """``pair_gains`` on this calibrated bench as a function of μ alone: μ → (Gains, Q,
+    E_b)."""
+    b = _bench(setup, p)
+    args = tuple(b[k] for k in ("tau", "ports", "leak", "coherence", "p_d"))
+    return lambda mu: pair_gains(
+        mu, *args, p.probabilities, b["hold"], p.click_window, b["spill"], p.all_open
+    )
+
+
 def best_mu(setup: Setup, p: COWParams) -> float:
     """The μ that maximizes Eq. (6) on this calibrated bench, or with no key at any μ,
     gives the lowest E_p^u. Another distance, modulator or detector needs its own.
     ``p.mu`` itself plays no part."""
-    b = _bench(setup, p)
-    args = tuple(b[k] for k in ("tau", "ports", "leak", "coherence", "p_d"))
-    return bound.best_mu(
-        lambda mu: pair_gains(
-            mu,
-            *args,
-            p.probabilities,
-            b["hold"],
-            p.click_window,
-            b["spill"],
-            p.all_open,
-        )
-    )[0]
+    return bound.best_mu(_model(setup, p))[0]
 
 
-def with_mu(p: COWParams, setup: Setup | None = None) -> COWParams:
-    """``p`` itself, or for ``mu = 0`` a copy with ``best_mu``'s μ on ``setup``, else on
-    the bench ``p`` builds. Alice and Bob each hold their own ``COWParams`` and find the
-    same μ from the same fields."""
-    if p.mu:
+def best_tap(p: COWParams) -> float:
+    """Bob's t_B, in whole percent, where Eq. (6) peaks on the bench the other fields
+    build: each tap at ``p.mu``, or for ``mu = 0`` at its own ``best_mu``. With no key
+    at any tap, the 50/50 coupler. ``p.t_b`` itself plays no part.
+
+    One bench, calibrated with a 50/50 tap, takes each coupler in turn: the tap changes
+    nothing the calibration sets. Every 5 % first, then every percent beside the best.
+    """
+    setup = build(replace(p, t_b=0.5))
+    tap = setup["BOB-TAP"]
+
+    def rate(percent: int) -> float:
+        tap.ratio = percent / 100
+        q = replace(p, t_b=tap.ratio)
+        model = _model(setup, q)
+        if q.mu:
+            g, gain, e_b = model(q.mu)
+            r = bound.key_rate(gain, bound.phase_error(q.mu, g), e_b)
+        else:
+            r = bound.best_mu(model)[1]
+        return r if math.isfinite(r) else -math.inf
+
+    rates = {k: rate(k) for k in range(5, 100, 5)}
+    top = max(rates, key=rates.get)
+    near = range(max(1, top - 4), min(99, top + 4) + 1)
+    rates |= {k: rate(k) for k in near if k not in rates}
+    best = max(rates, key=rates.get)
+    return best / 100 if rates[best] > 0 else 0.5
+
+
+def with_best(p: COWParams, setup: Setup | None = None) -> COWParams:
+    """``p`` itself, or a copy with ``t_b = 0`` and ``mu = 0`` settled: the tap
+    ``setup`` was built with (``build()`` puts ``best_tap``'s in), then ``best_mu``'s μ
+    on that bench. Without ``setup``, on the bench ``p`` builds. Alice and Bob each hold
+    their own ``COWParams`` and settle them alike."""
+    if p.t_b and p.mu:
         return p
-    return replace(p, mu=best_mu(build(p) if setup is None else setup, p))
+    if setup is None:
+        setup = build(p)
+    if not p.t_b:
+        p = replace(p, t_b=setup["BOB-TAP"].ratio)
+    if not p.mu:
+        p = replace(p, mu=best_mu(setup, p))
+    return p

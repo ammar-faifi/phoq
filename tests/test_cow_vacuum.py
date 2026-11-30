@@ -4,6 +4,7 @@ the theory, what wrong settings do to the bound, and the two parties sifting ove
 classical channel."""
 
 import math
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -17,12 +18,24 @@ from phoq.runner import Runner
 cv = load_protocol(Path(__file__).resolve().parents[1] / "examples" / "cow_vacuum")
 bound = cv.bound
 
+BENCH = dict(mu=4e-4, t_b=0.5)
+"""The README's bench: μ = 4·10⁻⁴ and a 50/50 tap, whatever ``COWParams``' defaults
+are (``mu = 0`` and ``t_b = 0`` pick them, see ``test_t_b_zero_takes_best_tap``)."""
+
+
+def bench(**fields):
+    """``COWParams`` on the README's bench, with ``fields`` changed."""
+    return cv.COWParams(**(BENCH | fields))
+
+
 # enough counts on every gain within a few blocks, which a hold-off would cap
-BRIGHT = cv.COWParams(mu=0.5, dead_time=0.0)
+BRIGHT = bench(mu=0.5, dead_time=0.0)
 # the detectors of the paper's simulation: η_d, p_d = 10⁻⁸ per window, no hold-off
 PAPER_DETECTORS = dict(
     efficiency=0.8, dark_count_rate=10.0, dead_time=0.0, timing_jitter=0.0
 )
+ID281 = dict(detector="idq/id281-standard-1550", dead_time=30e-9)
+"""IDQ's SNSPD at its 50 % recovery time, a bench with key."""
 POINTS = [
     (0.02, 0.8, 0.5, 1e-8),
     (0.2, 0.25, 0.3, 1e-6),
@@ -158,7 +171,7 @@ def test_the_papers_curves_end_where_it_shows(p_d, eta_d, e_a, active, read):
 
 # ---- the hardware --------------------------------------------------------------------
 def test_hardware_is_calibrated():
-    p = cv.COWParams()
+    p = bench()
     setup = cv.build(p)
     assert cv.pulse_photons(setup, p) == pytest.approx(p.mu, rel=1e-9)
     assert 0.0 < setup["ALICE-VOA"].attenuation_db < 80.0
@@ -188,7 +201,7 @@ def test_hardware_is_calibrated():
 @pytest.mark.parametrize("rate", [434e6, 2e9])
 def test_a_slot_beyond_the_delay_lines_travel_is_refused(rate):
     with pytest.raises(ValueError, match="BOB-ODL"):
-        cv.build(cv.COWParams(rate=rate))
+        cv.build(bench(rate=rate))
 
 
 def test_the_four_states():
@@ -197,7 +210,7 @@ def test_the_four_states():
     assert occ.tolist() == [0, 1, 1, 0, 1, 1, 0, 0]  # bit 0: |0⟩|α⟩, as the paper
     assert cv.carving(occ)[:4].tolist() == [0, 0, 1, 0]
     assert cv.params.probabilities == pytest.approx((0.25, 0.25, 0.25, 0.25))
-    p = cv.COWParams(decoy1=0.1, decoy2=0.2)
+    p = bench(decoy1=0.1, decoy2=0.2)
     assert p.probabilities == pytest.approx((0.35, 0.35, 0.1, 0.2))
     drawn = np.bincount(cv.draw(np.random.default_rng(0), 100_000, p), minlength=4)
     assert drawn / 100_000 == pytest.approx(p.probabilities, abs=0.01)
@@ -337,7 +350,7 @@ def test_all_open_drops_the_pairs_a_blind_detector_would_miss():
     more after D_T, on all three detectors and into the next block. Bob announces them,
     and Alice's gains divide by the pairs left."""
     tau = 1e-9
-    p = cv.COWParams(dead_time=3 * tau, all_open=True)
+    p = bench(dead_time=3 * tau, all_open=True)
     assert cv.veto_pairs(p) == (3, 2)
     # D_M0 in slot 3, pair 1's monitoring window; D_T in slot 4, pair 2's T_1, after it;
     # D_T in slot 12, pair 6's T_1, alone; D_M1 in the dark half of slot 21, outside the
@@ -389,8 +402,8 @@ def test_all_open_drops_the_pairs_a_blind_detector_would_miss():
     assert np.flatnonzero(cv.blind_pairs(quiet, 0, p, start)[0]).tolist() == [0, 1, 2]
     # off, or with no hold-off, nothing is dropped
     for q in (
-        cv.COWParams(dead_time=3 * tau),
-        cv.COWParams(dead_time=0.0, all_open=True),
+        bench(dead_time=3 * tau),
+        bench(dead_time=0.0, all_open=True),
     ):
         assert cv.veto_pairs(q) == (0, 0)
         flags, carried = cv.blind_pairs(stamps, 0, q, 7)
@@ -462,7 +475,7 @@ def test_a_wide_jitter_counts_as_expected(window):
     """500 ps FWHM: 17 % of a pulse's clicks beyond each end of its half slot. In the
     click window they are lost, and a few reach the neighboring windows; read whole, the
     early ones land in the slot before, the other bit's."""
-    p = cv.COWParams(mu=0.5, dead_time=0.0, click_window=window)
+    p = bench(mu=0.5, dead_time=0.0, click_window=window)
     setup = cv.build(p)
     for d in ("DT", "DM0", "DM1"):
         setup[d].timing_jitter = 500e-12
@@ -486,7 +499,7 @@ def test_the_default_link_reads_near_its_expected_bound():
 
 
 def test_the_default_operating_point():
-    p = cv.COWParams()
+    p = bench()
     th = cv.theory(cv.build(p), p)
     assert th["E_p^u"] == pytest.approx(0.557, abs=0.001)
     assert th["E_b"] == pytest.approx(0.0132, abs=1e-4)
@@ -504,7 +517,7 @@ def test_what_all_open_costs():
     """The package README's figures. Counted over the pairs kept, the gains are those of a
     bench with no hold-off, and so is the bound; the cost is in the key. At the ID281's
     30 ns hold-off there is next to nothing to drop."""
-    P = cv.COWParams
+    P = bench
     base, kept, free = (
         cv.theory(cv.build(p), p) for p in (P(), P(all_open=True), P(dead_time=0.0))
     )
@@ -525,7 +538,7 @@ def test_what_all_open_costs():
     snspd = dict(detector="idq/id281-standard-1550", dead_time=30e-9)
     off, on = (
         cv.theory(cv.build(p), p)
-        for p in (cv.COWParams(**snspd), cv.COWParams(**snspd, all_open=True))
+        for p in (bench(**snspd), bench(**snspd, all_open=True))
     )
     assert on["kept"] > 0.998
     assert on["E_p^u"] == pytest.approx(off["E_p^u"], abs=1e-3)
@@ -563,7 +576,7 @@ def cost_rows(paper, th):
 
 
 def test_what_the_real_bench_costs():
-    p = cv.COWParams()
+    p = bench()
     th = cv.theory(cv.build(p), p)
     paper = cv.theory(with_detectors(cv.build(p), **PAPER_DETECTORS), p)
     expected = [
@@ -600,21 +613,46 @@ def test_what_the_real_bench_costs():
     # with key to maximize, the best μ falls with the transmittance
     near, far = (
         cv.best_mu(with_detectors(cv.build(q), **PAPER_DETECTORS), q)
-        for q in (p, cv.COWParams(distance=50e3))
+        for q in (p, bench(distance=50e3))
     )
     assert far < near / 2
+
+
+class Dropped:
+    """A classical channel that drops what it is given."""
+
+    stats = {"bytes_out": 0, "bytes_in": 0}
+
+    def send(self, to, topic, **payload):
+        return 0
+
+
+def settled_by_parties(p):
+    """The COWParams Alice and Bob each settle from ``p`` in their setup()."""
+    out = []
+    for station in (cv.Alice, cv.Bob):
+        party = station(None, Dropped(), np.random.default_rng(1), lambda r: None)
+        party.params = p
+        party.setup()
+        out.append(party.params)
+    return out
+
+
+def rate_of(p):
+    """Eq. (6) per bit pair sent, from theory() on the bench ``p`` builds."""
+    th = cv.theory(cv.build(p), p)
+    return bound.key_rate(th["Q"], th["E_p^u"], th["E_b"])
 
 
 def test_mu_zero_takes_best_mu():
     """``mu = 0`` stands for best_mu's μ on the bench the other fields build: build()
     sets Alice's VOA for it, theory() and run() use it, and so does each party, from its
     own COWParams."""
-    snspd = dict(detector="idq/id281-standard-1550", dead_time=30e-9)
-    auto = cv.COWParams(mu=0.0, **snspd)
+    auto = bench(mu=0.0, t_b=0.5, **ID281)
     best = cv.best_mu(cv.build(auto), auto)
     # this bench has key, so best_mu finds the peak of Eq. (6)
     assert best == pytest.approx(1.34e-3, rel=0.01)
-    fixed = cv.COWParams(mu=best, **snspd)
+    fixed = bench(mu=best, t_b=0.5, **ID281)
     setup = cv.build(auto)
     assert setup["ALICE-VOA"].attenuation_db == pytest.approx(
         cv.build(fixed)["ALICE-VOA"].attenuation_db
@@ -624,23 +662,41 @@ def test_mu_zero_takes_best_mu():
     assert th["E_p^u"] == pytest.approx(want["E_p^u"])
     assert th["Q"] == pytest.approx(want["Q"])
     assert cv.run(auto, blocks=1, slots=20_000, seed=1).params.mu == pytest.approx(best)
-    # on the default bench, with no key at any μ: the lowest bound, by the default μ
-    lowest = cv.with_mu(cv.COWParams(mu=0.0)).mu
-    assert lowest == pytest.approx(cv.COWParams().mu, rel=0.1)
+    # on the PDM-IR bench, with no key at any μ: the lowest bound
+    lowest = cv.with_best(bench(mu=0.0, t_b=0.5)).mu
+    assert lowest == pytest.approx(3.71e-4, rel=0.01)
+    for q in settled_by_parties(auto):
+        assert q.mu == pytest.approx(best)
 
-    class Net:
-        """A classical channel that drops what it is given."""
 
-        stats = {"bytes_out": 0, "bytes_in": 0}
-
-        def send(self, to, topic, **payload):
-            return 0
-
-    for station in (cv.Alice, cv.Bob):
-        party = station(None, Net(), np.random.default_rng(1), lambda readouts: None)
-        party.params = auto
-        party.setup()
-        assert party.params.mu == pytest.approx(best)
+def test_t_b_zero_takes_best_tap():
+    """``t_b = 0`` stands for best_tap's t_B, in whole percent: build() puts that
+    coupler in, and theory(), run() and each party read it back before they settle μ.
+    Near the end of the link it gives the monitoring line more light."""
+    auto = bench(mu=0.0, t_b=0.0, **ID281)
+    setup = cv.build(auto)
+    assert setup["BOB-TAP"].ratio == 0.48
+    p = cv.with_best(auto, setup)
+    assert p.t_b == 0.48
+    assert p.mu == pytest.approx(cv.best_mu(setup, p))
+    th = cv.theory(setup, auto)
+    assert th["t_b"] == 0.48
+    assert th["mu"] == pytest.approx(p.mu)
+    assert cv.run(auto, blocks=1, slots=20_000, seed=1).params.t_b == 0.48
+    for q in settled_by_parties(auto):
+        assert q.t_b == 0.48
+        assert q.mu == pytest.approx(p.mu)
+    # each tap at its own best μ, 48 % beats the taps beside it and the 50/50 coupler
+    at = {t: rate_of(bench(mu=0.0, t_b=t, **ID281)) for t in (0.47, 0.49, 0.5)}
+    assert rate_of(p) > max(at.values())
+    # 75 km: a 50/50 tap gives no key, 27 % does
+    far = bench(mu=0.0, t_b=0.0, distance=75e3, **ID281)
+    assert cv.best_tap(far) == 0.27
+    assert rate_of(replace(far, t_b=0.5)) < 0 < rate_of(replace(far, t_b=0.27))
+    # μ held at 4·10⁻⁴: each tap at that μ
+    assert cv.best_tap(bench(mu=4e-4, t_b=0.0, **ID281)) == 0.63
+    # no key at any tap on the PDM-IR bench: the 50/50 coupler
+    assert cv.best_tap(bench(mu=0.0, t_b=0.0)) == 0.5
 
 
 def test_the_lossless_model_is_the_papers():
@@ -660,7 +716,7 @@ def test_the_lossless_model_is_the_papers():
 
 # ---- what wrong settings do to the bound ---------------------------------------------
 def expected(p=None, detune=0.0, **detectors):
-    p = p or cv.COWParams()
+    p = p or bench()
     setup = with_detectors(cv.build(p), **detectors)
     setup["BOB-PS"].phase = setup["BOB-PS"].phase + detune
     return cv.theory(setup, p)
@@ -673,18 +729,18 @@ def test_settings_show_in_the_terms_of_the_bound():
     assert off["E_p^u"] > base["E_p^u"] + 0.05
     assert off["terms"]["M1"] > base["terms"]["M1"] + 0.05
     # a broad laser: no phase shared between the pulses
-    broad = expected(cv.COWParams(linewidth=10e6))
+    broad = expected(bench(linewidth=10e6))
     assert broad["coherence"] < base["coherence"]
     assert broad["terms"]["M1"] > base["terms"]["M1"]
-    none = expected(cv.COWParams(linewidth=10e9))
+    none = expected(bench(linewidth=10e9))
     assert none["coherence"] < 1e-10
     assert none["E_p^u"] > 1
     # the modulator's leak: a tenth of its power takes far less than nine tenths of the
     # term away, since the leak adds to the pulses in amplitude; quiet detectors show it
-    quiet = cv.COWParams(mu=1e-3, dead_time=0.0)
+    quiet = bench(mu=1e-3, dead_time=0.0)
     leaky = expected(quiet, **PAPER_DETECTORS)
     clean = expected(
-        cv.COWParams(mu=1e-3, dead_time=0.0, extinction_db=40.0), **PAPER_DETECTORS
+        bench(mu=1e-3, dead_time=0.0, extinction_db=40.0), **PAPER_DETECTORS
     )
     assert leaky["terms"]["M0"] / 10 < clean["terms"]["M0"] < leaky["terms"]["M0"] / 2
     assert clean["E_p^u"] == pytest.approx(0.211, abs=0.002)
@@ -694,20 +750,20 @@ def test_settings_show_in_the_terms_of_the_bound():
     assert dark["terms"]["M1"] > base["terms"]["M1"] + 0.05
     assert expected(dark_count_rate=10.0)["E_p^u"] < 0.4
     # too high a μ for the transmittance
-    bright = expected(cv.COWParams(mu=2e-3))
+    bright = expected(bench(mu=2e-3))
     assert bright["terms"]["beta"] > 2 * base["terms"]["beta"]
-    far_too_bright = expected(cv.COWParams(mu=0.5))
+    far_too_bright = expected(bench(mu=0.5))
     assert far_too_bright["E_p^u"] > 1
     # the hold-off costs sifted key far more than it moves the bound
-    longer = expected(cv.COWParams(dead_time=100e-6))
-    free = expected(cv.COWParams(dead_time=0.0))
+    longer = expected(bench(dead_time=100e-6))
+    free = expected(bench(dead_time=0.0))
     assert longer["Q"] < base["Q"] < 0.85 * free["Q"]
     assert abs(longer["E_p^u"] - free["E_p^u"]) < 0.02
 
 
 def test_a_perfect_bench_leaves_only_beta():
     # the modulator at its limit, a laser of no width, quiet and sharp detectors
-    p = cv.COWParams(extinction_db=80.0, linewidth=0.0, dead_time=0.0)
+    p = bench(extinction_db=80.0, linewidth=0.0, dead_time=0.0)
     perfect = expected(p, dark_count_rate=0.0, timing_jitter=0.0)
     assert perfect["terms"]["M0"] == pytest.approx(0.0, abs=1e-3)
     assert perfect["terms"]["M1"] == pytest.approx(0.0, abs=1e-6)
@@ -717,9 +773,7 @@ def test_a_perfect_bench_leaves_only_beta():
 
 def test_what_the_click_window_buys():
     sharp = dict(timing_jitter=0.0)
-    window, whole = (
-        expected(cv.COWParams(click_window=w), **sharp) for w in (True, False)
-    )
+    window, whole = (expected(bench(click_window=w), **sharp) for w in (True, False))
     # half of the dark counts and of the leak: half of the data line's errors …
     assert window["E_b"] == pytest.approx(whole["E_b"] / 2, rel=0.05)
     # … with the light that matters all in the window
@@ -728,11 +782,11 @@ def test_what_the_click_window_buys():
     # a click outside it still starts the hold-off
     assert window["open"] == pytest.approx(whole["open"])
     # no window at the μ of that bench: the figures of the whole slot
-    p = cv.COWParams(mu=5e-4, click_window=False)
+    p = bench(mu=5e-4, click_window=False)
     assert expected(p, **sharp)["E_p^u"] == pytest.approx(0.623, abs=0.001)
     # with the detectors' 200 ps the window also drops the clicks the jitter moves into
     # the other bit's slot, and keeps 1 − 2 × 6.8 % of the signal
-    window, whole = (expected(cv.COWParams(click_window=w)) for w in (True, False))
+    window, whole = (expected(bench(click_window=w)) for w in (True, False))
     assert whole["E_b"] > 5 * window["E_b"]
     assert window["Q"] == pytest.approx(whole["Q"] * (1 - 2 * 0.0678), rel=0.03)
     assert window["E_p^u"] < whole["E_p^u"] - 0.1
@@ -752,7 +806,7 @@ def test_a_detuned_dli_counts_as_expected():
 def test_no_shared_phase_counts_as_expected():
     """A very broad laser: the pair's pulses no longer interfere, as with a
     gain-switched source, and the data line does not change."""
-    p = cv.COWParams(mu=0.5, dead_time=0.0, linewidth=10e9)
+    p = bench(mu=0.5, dead_time=0.0, linewidth=10e9)
     res = cv.run(p, blocks=6, seed=10)
     assert res.expected["V"] == pytest.approx(0.0, abs=1e-9)
     assert abs(res.tally.visibility) < 0.05
@@ -803,7 +857,7 @@ def test_the_hold_off_counts_as_expected():
     """Where it bites: a short hold-off at a high μ, so that every detector is blind most
     of the time and each block still holds hundreds of clicks. Each detector counts all
     its clicks, read or not, so D_M0 is blind more often than D_M1."""
-    p = cv.COWParams(mu=0.5, dead_time=1e-6)
+    p = bench(mu=0.5, dead_time=1e-6)
     setup = cv.build(p)
     th = cv.theory(setup, p)
     assert th["open"][0] < th["open"][1] < th["open"][2] < 0.7
@@ -832,7 +886,7 @@ def test_the_hold_off_counts_as_expected():
 
 # μ = 0.5 and a 100 ns hold-off: more than half of the pairs find a detector blind, and
 # the open fractions differ (0.58, 0.81 and 0.93), so the rule moves every gain
-BLINDING = cv.COWParams(mu=0.5, dead_time=100e-9, all_open=True)
+BLINDING = bench(mu=0.5, dead_time=100e-9, all_open=True)
 
 
 def test_all_open_counts_as_expected():
@@ -898,7 +952,7 @@ def test_bob_announces_no_pair_a_blind_detector_would_miss():
 
 # ---- the counting error --------------------------------------------------------------
 def test_counting_error_follows_the_spread():
-    p = cv.COWParams()
+    p = bench()
     th = cv.theory(cv.build(p), p)
     rng = np.random.default_rng(3)
     share = dict(zip(cv.STATES, p.probabilities))
@@ -937,7 +991,7 @@ def test_no_monitoring_clicks_read_nan():
     assert math.isnan(t.phase_error(1e-3)) and math.isnan(t.counting_error(1e-3))
     assert math.isnan(t.e_b) and math.isnan(t.q) and math.isnan(t.visibility)
     assert math.isnan(t.boundary_visibility)
-    assert math.isnan(cv.readouts(t, cv.COWParams())["E_p^u"])
+    assert math.isnan(cv.readouts(t, bench())["E_p^u"])
 
 
 # ---- the two parties -----------------------------------------------------------------

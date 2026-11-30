@@ -3,13 +3,13 @@
     uv run phoq run examples/cow_vacuum/settings.py                      # the table
     uv run phoq run examples/cow_vacuum/settings.py --plot settings.png  # and a figure
 
-Each row is the expected reading of ``theory()`` on the default bench with one setting
-changed, the way ``tests/test_cow_vacuum.py`` changes it: a field of ``COWParams``, a
-value set on all three detectors, or Bob's DLI turned off its fringe. The table is the
-one in the package's README. The figure stacks E_p^u from the three parts of
-``bound.terms``, then gives each part a panel of its own, all on one scale, with the
-default dashed: μ moves ``beta`` far more than any fault does, and the hardware's faults
-show in ``M0`` and ``M1``.
+Each row is the expected reading of ``theory()`` on the README's bench (``BENCH``: μ =
+4·10⁻⁴, a 50/50 tap) with one setting changed, the way ``tests/test_cow_vacuum.py``
+changes it: a field of ``COWParams``, a value set on all three detectors, or Bob's DLI
+turned off its fringe. The table is the one in the package's README. The figure stacks
+E_p^u from the three parts of ``bound.terms``, then gives each part a panel of its own,
+all on one scale, with the default dashed: μ moves ``beta`` far more than any fault
+does, and the hardware's faults show in ``M0`` and ``M1``.
 """
 
 from __future__ import annotations
@@ -21,25 +21,34 @@ from pathlib import Path
 from phoq.parties import load_protocol
 
 cv = load_protocol(Path(__file__).resolve().parent)
-P = cv.COWParams
+
+BENCH = dict(mu=4e-4, t_b=0.5)
+"""The README's bench: μ = 4·10⁻⁴ and a 50/50 tap, whatever ``COWParams``' defaults
+are."""
+
+
+def bench(**fields):
+    """``COWParams`` on the README's bench, with ``fields`` changed."""
+    return cv.COWParams(**(BENCH | fields))
+
 
 SETTINGS = [
-    ("Default", P(), 0.0, {}),
-    ("No click window", P(click_window=False), 0.0, {}),
-    ("μ = 2·10⁻³", P(mu=2e-3), 0.0, {}),
-    ("40 dB modulator", P(extinction_db=40.0), 0.0, {}),
-    ("25 dB modulator", P(extinction_db=25.0), 0.0, {}),
-    ("DLI 30° off its fringe", P(), math.radians(30), {}),
-    ("10 MHz laser", P(linewidth=10e6), 0.0, {}),
-    ("No phase shared between pulses", P(linewidth=10e9), 0.0, {}),
+    ("Default", bench(), 0.0, {}),
+    ("No click window", bench(click_window=False), 0.0, {}),
+    ("μ = 2·10⁻³", bench(mu=2e-3), 0.0, {}),
+    ("40 dB modulator", bench(extinction_db=40.0), 0.0, {}),
+    ("25 dB modulator", bench(extinction_db=25.0), 0.0, {}),
+    ("DLI 30° off its fringe", bench(), math.radians(30), {}),
+    ("10 MHz laser", bench(linewidth=10e6), 0.0, {}),
+    ("No phase shared between pulses", bench(linewidth=10e9), 0.0, {}),
     (
         "Dark counts at 600 Hz, the datasheet's maximum",
-        P(),
+        bench(),
         0.0,
         dict(dark_count_rate=600.0),
     ),
-    ("Hold-off of 100 µs, the datasheet's", P(dead_time=100e-6), 0.0, {}),
-    ("No timing jitter", P(), 0.0, dict(timing_jitter=0.0)),
+    ("Hold-off of 100 µs, the datasheet's", bench(dead_time=100e-6), 0.0, {}),
+    ("No timing jitter", bench(), 0.0, dict(timing_jitter=0.0)),
 ]
 """(row, COWParams, DLI off its fringe [rad], values set on D_T, D_M0 and D_M1)."""
 

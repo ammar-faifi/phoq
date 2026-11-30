@@ -63,9 +63,14 @@ of the pairs and μ = 4·10⁻⁴, near where $E_p^u$ is lowest on this bench an
 `examples/cow`'s.
 Another distance, modulator or detector needs its own: `best_mu(setup, p)` finds it, and
 `COWParams(mu=0)` takes it. `build()` then sets Alice's VOA for it, and `theory()`, `run()` and
-both parties use it (`with_mu`). `best_mu` looks for the peak of Eq. (6), with the paper's f = 1.1
+both parties use it (`with_best`). `best_mu` looks for the peak of Eq. (6), with the paper's f = 1.1
 and the $E_b$ that `theory()` expects. With no key at any μ, as on this bench, it takes the μ of the
 lowest $E_p^u$, 3.7·10⁻⁴ here; with the ID281 and its 30 ns hold-off it is 1.34·10⁻³.
+`COWParams(t_b=0)` picks Bob's tap the same way (`best_tap`), in whole percent, and `build()` puts
+that coupler in: where Eq. (6) peaks, each tap at `mu`, or at its own best μ when `mu=0` too. With
+no key at any tap, as on this bench, it keeps the 50/50 coupler. With the ID281 it takes 48 % at
+25 km and 27 % at 75 km, where a 50/50 tap gives no key; at μ = 4·10⁻⁴ held fixed, 63 % at 25 km.
+
 
 Bob reads his tagger as a bench does, from a time stamp per click. He folds the stamps onto Alice's
 slots (`phoq.timing.fold`), which tells him each click's slot and where in the slot it fell, so his

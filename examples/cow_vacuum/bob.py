@@ -27,7 +27,7 @@ from .common import (
     readouts,
     spans_of,
     veto_pairs,
-    with_mu,
+    with_best,
     without,
 )
 
@@ -48,8 +48,9 @@ class Bob(Party):
     params = COWParams()
 
     def setup(self) -> None:
-        # μ = 0: best_mu's μ, which Alice finds from the same fields
-        self.params = with_mu(self.params)
+        tapped = not self.params.t_b
+        # t_b = 0, μ = 0: best_tap's and best_mu's, as Alice finds them
+        self.params = with_best(self.params)
         self.blocks: dict[int, dict] = {}
         self.tally = Tally()
         self.key: list[np.ndarray] = []
@@ -57,7 +58,9 @@ class Bob(Party):
         """The pair, counted from the session's start, up to which his clicks so far
         drop pairs (``blind_pairs``)."""
         print(
-            f"receiver up · data line t_B={self.params.t_b}: second slot → 0, first → 1"
+            f"receiver up · data line t_B={self.params.t_b:g}"
+            + (" (best_tap)" if tapped else "")
+            + ": second slot → 0, first → 1"
             f" · monitoring DLI one slot ({self.params.slot * 1e9:.2f} ns) unbalanced,"
             " read in each pair's second slot"
             + (" · click window half a slot" if self.params.click_window else "")

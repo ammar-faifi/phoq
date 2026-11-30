@@ -306,7 +306,7 @@ def test_scope_sees_the_click_pulses_at_their_jittered_times():
 def bright_stamps(sub: int = 8, jitter: float = 0.0, rise: float = 0.0):
     """One block of the bright COW-vacuum bench: D_T's clicks' bins and their phases in
     their slots."""
-    p = cv.COWParams(mu=0.5, dead_time=0.0)
+    p = cv.COWParams(mu=0.5, dead_time=0.0, t_b=0.5)
     slots = 400_000
     s = cv.build(p, slots)
     s["TAGGER"].oversample = sub
