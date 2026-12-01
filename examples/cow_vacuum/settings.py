@@ -3,13 +3,14 @@
     uv run phoq run examples/cow_vacuum/settings.py                      # the table
     uv run phoq run examples/cow_vacuum/settings.py --plot settings.png  # and a figure
 
-Each row is the expected reading of ``theory()`` on the README's bench (``BENCH``: μ =
-4·10⁻⁴, a 50/50 tap) with one setting changed, the way ``tests/test_cow_vacuum.py``
-changes it: a field of ``COWParams``, a value set on all three detectors, or Bob's DLI
-turned off its fringe. The table is the one in the package's README. The figure stacks
-E_p^u from the three parts of ``bound.terms``, then gives each part a panel of its own,
-all on one scale, with the default dashed: μ moves ``beta`` far more than any fault
-does, and the hardware's faults show in ``M0`` and ``M1``.
+Each row is the expected reading of ``theory()`` on the README's bench (``BENCH``: 5 km,
+μ = 7.21·10⁻⁴, a 29 % tap) with one setting changed, the way
+``tests/test_cow_vacuum.py`` changes it: a field of ``COWParams``, a value set on all
+three detectors, or Bob's DLI turned off its fringe. The table is the one in the
+package's README. The figure stacks E_p^u from the three parts of ``bound.terms``, then
+gives each part a panel of its own, all on one scale, with the default dashed: μ moves
+``beta`` far more than any fault does, and the hardware's faults show in ``M0`` and
+``M1``.
 """
 
 from __future__ import annotations
@@ -22,9 +23,9 @@ from phoq.parties import load_protocol
 
 cv = load_protocol(Path(__file__).resolve().parent)
 
-BENCH = dict(mu=4e-4, t_b=0.5)
-"""The README's bench: μ = 4·10⁻⁴ and a 50/50 tap, whatever ``COWParams``' defaults
-are."""
+BENCH = dict(distance=5e3, mu=7.21e-4, t_b=0.29)
+"""The README's bench: the μ and the tap ``COWParams()`` picks over its 5 km, held
+fixed, so that a row with one field changed keeps them."""
 
 
 def bench(**fields):
@@ -117,7 +118,7 @@ def plot(rows: list[dict], path: str) -> None:
         left = [a + b for a, b in zip(left, part)]
     whole.axvline(0.5, color=muted, lw=1, ls=(0, (4, 3)), zorder=2)
     whole.text(0.51, -0.75, "½: no key beyond", color=muted, fontsize=9, va="center")
-    whole.set_xlim(0, 1.15)
+    whole.set_xlim(0, 0.95)
     whole.set_title(r"$E_p^u$ = beta + M0 + M1", loc="left", color=text, fontsize=11)
     whole.set_xlabel(r"$E_p^u$", color=muted)
 
@@ -126,7 +127,7 @@ def plot(rows: list[dict], path: str) -> None:
         ax.barh(y, [r[key] for r in rows], color=color, **bar)
         ax.axvline(rows[0][key], color=muted, lw=1, ls=(0, (4, 3)), zorder=4)
         ax.text(rows[0][key], -0.75, " default", color=muted, fontsize=9, va="center")
-        ax.set_xlim(0, 0.66)
+        ax.set_xlim(0, 0.5)
         ax.set_title(title, loc="left", color=text, fontsize=11)
         ax.set_xlabel(r"part of $E_p^u$", color=muted)
 
@@ -147,8 +148,9 @@ def plot(rows: list[dict], path: str) -> None:
         labelcolor=text,
     )
     fig.suptitle(
-        "COW with vacuum decoys, 25 km: what one wrong setting does to the bound\n"
-        "expected readings from theory(), μ = 4·10⁻⁴ unless the row says otherwise",
+        "COW with vacuum decoys, 5 km: what one wrong setting does to the bound\n"
+        "expected readings from theory(), μ = 7.2·10⁻⁴ and a 29 % tap unless the row"
+        " says otherwise",
         x=0.01,
         ha="left",
         color=text,

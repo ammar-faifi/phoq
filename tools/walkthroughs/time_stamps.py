@@ -18,7 +18,7 @@ from phoq.runner import Runner
 ROOT = Path(__file__).resolve().parents[2]
 SEED = 3
 SLOTS = 20_000
-"""One block: 20 µs, a couple of hundred clicks to draw."""
+"""One block: 20 µs, about four hundred clicks to draw."""
 
 BLOCK = 1
 """The second block, so that its offset shows in start."""
@@ -39,7 +39,8 @@ STATES = ("bit 0", "bit 1", "decoy 1", "decoy 2")
 
 def capture() -> dict:
     c = import_source(ROOT / "examples" / "cow_vacuum").common
-    p = c.COWParams(mu=0.5, dead_time=0.0)  # the tests' bright setup
+    # the tests' bright setup: their bench, 5 km and a 29 % tap, at μ = 0.5, no hold-off
+    p = c.COWParams(distance=5e3, mu=0.5, t_b=0.29, dead_time=0.0)
     setup = c.build(p, SLOTS)
     runner = Runner(setup, seed=SEED)
     im, awg, tagger, det = (setup[n] for n in ("ALICE-IM", "ALICE-AWG", "TAGGER", "DT"))

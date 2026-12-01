@@ -334,8 +334,8 @@ Each reference below was compared with the phoq code it covers (October–Novemb
     detectors' state from his time stamps and the hold-off he sets, where the paper suggests
     monitoring their bias voltage, and counts the clicks outside his windows too, where the
     blinding pulses arrive. He announces the pairs he dropped, and the gains count only those he
-    kept. On that bench $E_p^u$ then reads 0.553, as with no hold-off, from 72 % of the pairs,
-    against 0.557 without the rule; see [its section](examples/cow_vacuum/README.md).
+    kept. On that bench $E_p^u$ then reads 0.304, as with no hold-off, from 37 % of the pairs,
+    against 0.310 without the rule; see [its section](examples/cow_vacuum/README.md).
   - `tests/test_cow_vacuum.py` checks the rule. Not modeled: the attack itself and the paper's
     four-detector BB84 receiver.
 - *R. Mueller, C. De Lazzari, F. Chirici, I. Vagniluca, L. K. Oxenløwe, S. Forchhammer, A. Zavatta

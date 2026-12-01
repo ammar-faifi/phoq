@@ -112,10 +112,10 @@ class COWParams:
     """Pulse clock: one slot τ = 1 ns, 500 million pairs a second."""
 
     mu: float = 0
-    """Photons per non-empty pulse into the fiber: where
-    E_p^u is lowest on this bench. 0 stands for ``best_mu``'s μ on the bench the other
-    fields build (``with_best``): where Eq. (6) peaks, with the paper's f = 1.1 and the
-    E_b ``theory()`` expects, or with no key at any μ, where E_p^u is lowest."""
+    """Photons per non-empty pulse into the fiber. 0, the default, stands for
+    ``best_mu``'s μ on the bench the other fields build (``with_best``): where Eq. (6)
+    peaks, with the paper's f = 1.1 and the E_b ``theory()`` expects, or with no key at
+    any μ, where E_p^u is lowest. On the default bench, 7.2·10⁻⁴."""
 
     decoy1: float = 0.25
     """Fraction of |α⟩|α⟩ pairs."""
@@ -125,12 +125,12 @@ class COWParams:
     four states are equally likely."""
 
     t_b: float = 0
-    """Bob's tap to the data line (a standard
-    50/50 coupler; the paper's model: 0.47). 0 stands for ``best_tap``'s t_B on the
-    bench the other fields build, in whole percent, which ``build()`` puts in
-    (``with_best``)."""
+    """Bob's tap to the data line (the paper's model: 0.47). 0, the default, stands for
+    ``best_tap``'s t_B on the bench the other fields build, in whole percent, which
+    ``build()`` puts in (``with_best``): 0.29 on the default bench, and a standard 50/50
+    coupler where no tap gives a key."""
 
-    distance: float = 25e3
+    distance: float = 5e3
     """Alice–Bob fiber [m]."""
 
     detector: str = "mpd/pdm-ir"

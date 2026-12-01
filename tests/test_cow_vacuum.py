@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from scipy.optimize import minimize_scalar
 
 from phoq.engine import trace
 from phoq.modulators import PhaseModulator
@@ -18,9 +19,10 @@ from phoq.runner import Runner
 cv = load_protocol(Path(__file__).resolve().parents[1] / "examples" / "cow_vacuum")
 bound = cv.bound
 
-BENCH = dict(mu=4e-4, t_b=0.5)
-"""The README's bench: μ = 4·10⁻⁴ and a 50/50 tap, whatever ``COWParams``' defaults
-are (``mu = 0`` and ``t_b = 0`` pick them, see ``test_t_b_zero_takes_best_tap``)."""
+BENCH = dict(distance=5e3, mu=7.21e-4, t_b=0.29)
+"""The README's bench: the μ and the tap ``COWParams()`` picks over its 5 km (``mu = 0``
+and ``t_b = 0``, see ``test_t_b_zero_takes_best_tap``), held fixed, so that a bench
+with one field changed keeps them."""
 
 
 def bench(**fields):
@@ -433,10 +435,11 @@ def test_reference_run_matches_theory():
         e["E_p^u"], abs=4 * t.counting_error(0.5)
     )
     assert t.visibility == pytest.approx(e["V"], abs=0.005)
-    # healthy, the boundaries read what the pairs read, from as many clicks
+    # healthy, the boundaries read what the pairs read, from as many clicks but those
+    # beside a data-line event, which Bob leaves out: 6 % of them at this μ
     assert e["V at boundaries"] == pytest.approx(e["V"], abs=2e-3)
     assert t.boundary_visibility == pytest.approx(e["V at boundaries"], abs=0.005)
-    assert t.boundary.sum() == pytest.approx(t.monitor[cv.DECOY1, :2].sum(), rel=0.05)
+    assert t.boundary.sum() == pytest.approx(t.monitor[cv.DECOY1, :2].sum(), rel=0.1)
     assert "E_p^u" in res.summary() and "not in the bound" in res.summary()
 
 
@@ -499,18 +502,26 @@ def test_the_default_link_reads_near_its_expected_bound():
 
 
 def test_the_default_operating_point():
+    """The README's bench is what ``COWParams()`` picks: 5 km, μ = 7.21·10⁻⁴ and a
+    29 % tap, where Eq. (6) peaks."""
+    picked = cv.with_best(cv.COWParams())
+    assert (picked.distance, picked.t_b) == (BENCH["distance"], BENCH["t_b"])
+    assert picked.mu == pytest.approx(BENCH["mu"], rel=1e-3)
     p = bench()
     th = cv.theory(cv.build(p), p)
-    assert th["E_p^u"] == pytest.approx(0.557, abs=0.001)
-    assert th["E_b"] == pytest.approx(0.0132, abs=1e-4)
-    assert th["Q"] == pytest.approx(8.35e-6, rel=0.01)
-    assert th["terms"]["beta"] == pytest.approx(0.198, abs=0.001)
-    assert th["terms"]["M0"] == pytest.approx(0.240, abs=0.001)
-    assert th["terms"]["M1"] == pytest.approx(0.119, abs=0.001)
+    assert th["E_p^u"] == pytest.approx(0.310, abs=0.001)
+    assert th["E_b"] == pytest.approx(0.0060, abs=1e-4)
+    assert th["Q"] == pytest.approx(1.606e-5, rel=0.01)
+    # 193 bit/s at the clock's 2.5·10⁸ bit pairs a second
+    rate = bound.key_rate(th["Q"], th["E_p^u"], th["E_b"])
+    assert rate == pytest.approx(7.71e-7, rel=0.01)
+    assert th["terms"]["beta"] == pytest.approx(0.162, abs=0.001)
+    assert th["terms"]["M0"] == pytest.approx(0.111, abs=0.001)
+    assert th["terms"]["M1"] == pytest.approx(0.038, abs=0.001)
     assert th["spill"] == (cv.jitter_spill(200e-12, 0.5e-9),) * 3
     assert th["coherence"] == pytest.approx(math.exp(-math.pi * 1e6 / 1e9))
     assert th["sifted / pair"] == pytest.approx(th["Q"] / 2)
-    assert th["open"] == pytest.approx([0.803, 0.922, 0.968], abs=0.001)
+    assert th["open"] == pytest.approx([0.625, 0.681, 0.869], abs=0.001)
 
 
 def test_what_all_open_costs():
@@ -521,28 +532,30 @@ def test_what_all_open_costs():
     base, kept, free = (
         cv.theory(cv.build(p), p) for p in (P(), P(all_open=True), P(dead_time=0.0))
     )
-    assert kept["kept"] == pytest.approx(0.717, abs=0.001)
+    assert kept["kept"] == pytest.approx(0.370, abs=0.001)
     assert kept["kept"] == pytest.approx(math.prod(base["open"]), rel=1e-3)
     assert kept["gains"] == free["gains"]
-    assert kept["E_p^u"] == free["E_p^u"] == pytest.approx(0.553, abs=0.001)
+    assert kept["E_p^u"] == free["E_p^u"] == pytest.approx(0.304, abs=0.001)
     assert kept["Q"] == pytest.approx(kept["kept"] * free["Q"])
-    assert kept["Q"] == pytest.approx(7.45e-6, rel=0.01)
-    assert free["Q"] == pytest.approx(1.04e-5, rel=0.01)  # per bit pair kept
+    assert kept["Q"] == pytest.approx(9.50e-6, rel=0.01)
+    assert free["Q"] == pytest.approx(2.57e-5, rel=0.01)  # per bit pair kept
     assert kept["E_b"] == pytest.approx(base["E_b"], abs=1e-4)
     assert kept["V at boundaries"] == base["V at boundaries"]
+    # Eq. (6) takes the share
+    rates = [bound.key_rate(t["Q"], t["E_p^u"], t["E_b"]) for t in (base, kept)]
+    assert rates == pytest.approx([7.71e-7, 5.32e-7], rel=0.01)
     # the lowest bound lies where it lies with no hold-off
-    lowest = cv.best_mu(cv.build(P(all_open=True)), P(all_open=True))
-    free_mu = cv.best_mu(cv.build(P(dead_time=0.0)), P(dead_time=0.0))
-    assert lowest == pytest.approx(free_mu)
-    assert lowest == pytest.approx(3.9e-4, rel=0.02)
+    lowest = lowest_mu(P(all_open=True))
+    assert lowest == pytest.approx(lowest_mu(P(dead_time=0.0)), rel=0.01)
+    assert lowest == pytest.approx(4.1e-4, rel=0.02)
     snspd = dict(detector="idq/id281-standard-1550", dead_time=30e-9)
     off, on = (
         cv.theory(cv.build(p), p)
         for p in (bench(**snspd), bench(**snspd, all_open=True))
     )
-    assert on["kept"] > 0.998
+    assert on["kept"] > 0.996
     assert on["E_p^u"] == pytest.approx(off["E_p^u"], abs=1e-3)
-    assert on["E_p^u"] == pytest.approx(0.179, abs=0.001)
+    assert on["E_p^u"] == pytest.approx(0.142, abs=0.001)
 
 
 def with_detectors(setup, **values):
@@ -553,10 +566,12 @@ def with_detectors(setup, **values):
 
 def cost_rows(paper, th):
     """The steps from the paper's model to this bench, as in the package's README: (tau,
-    ports, leak, coherence, p_d, hold, click window)."""
+    ports, leak, coherence, p_d, hold, click window). The paper's monitoring line takes
+    (1 − t_B)/t_B of the data line's light, at this bench's tap."""
     tau, bench, p_d = paper["tau"], paper["ports"], paper["p_d"]
-    lossless = (tau / 2, tau / 2, tau / 2)
-    side = (tau / 4, tau / 4, tau / 4)
+    m = tau * (1 - th["t_b"]) / th["t_b"]
+    lossless = (m / 2, m / 2, m / 2)
+    side = (m / 4, m / 4, m / 4)
     ports = lambda a: (cv.Port(*a), cv.Port(a[0], a[1], -a[2]))  # noqa: E731
     v = th["coherence"]
     spads = (th["tau"], th["ports"], 1e-3, v)
@@ -580,17 +595,17 @@ def test_what_the_real_bench_costs():
     th = cv.theory(cv.build(p), p)
     paper = cv.theory(with_detectors(cv.build(p), **PAPER_DETECTORS), p)
     expected = [
-        (8.44e-3, 0.236, 7.91e-4),
-        (4.15e-3, 0.239, 3.89e-4),
-        (1.70e-3, 0.250, 1.59e-4),
-        (1.61e-3, 0.251, 1.51e-4),
-        (1.45e-3, 0.257, 1.36e-4),
-        (9.89e-4, 0.270, 9.30e-5),
-        (3.15e-4, 0.310, 9.28e-6),  # 25 % PDE
-        (5.18e-4, 0.618, 1.57e-5),  # 250 Hz: no key at any μ …
-        (4.88e-4, 0.623, 1.14e-5),  # … and the hold-off adds little to the bound
-        (4.12e-4, 0.678, 1.01e-5),  # 200 ps of jitter: clicks in the other bit's slot
-        (3.71e-4, 0.557, 7.86e-6),  # the click window: half the dark counts
+        (3.01e-2, 0.234, 3.90e-3),
+        (1.46e-2, 0.235, 1.90e-3),
+        (5.92e-3, 0.237, 7.72e-4),
+        (5.57e-3, 0.239, 7.26e-4),
+        (4.96e-3, 0.248, 6.46e-4),
+        (3.39e-3, 0.264, 4.44e-4),
+        (1.05e-3, 0.269, 4.30e-5),  # 25 % PDE
+        (1.01e-3, 0.341, 4.20e-5),  # 250 Hz: a key, only just …
+        (5.11e-4, 0.328, 1.50e-5),  # … which the hold-off ends
+        (4.11e-4, 0.401, 1.29e-5),  # 200 ps of jitter: clicks in the other bit's slot
+        (7.21e-4, 0.310, 1.61e-5),  # the click window: half the dark counts, the key
     ]
     rows = cost_rows(paper, th)
     for i, (row, (mu_want, e_want, q_want)) in enumerate(zip(rows, expected)):
@@ -602,14 +617,14 @@ def test_what_the_real_bench_costs():
         assert mu == pytest.approx(mu_want, rel=0.02)
         assert bound.phase_error(mu, g) == pytest.approx(e_want, abs=0.002)
         assert q == pytest.approx(q_want, rel=0.02)
-        assert (rate > 0) == (i < 7)
+        assert (rate > 0) == (i not in (8, 9))
         if rate < 0:  # nothing to maximize: the lowest bound instead
             for other in (mu / 1.5, mu * 1.5):
                 assert bound.phase_error(other, model(other)[0]) > bound.phase_error(
                     mu, g
                 )
-    # the default μ sits at the bench's own lowest bound
-    assert cv.best_mu(cv.build(p), p) == pytest.approx(p.mu, rel=0.1)
+    # the bench's μ is its own best_mu's
+    assert cv.best_mu(cv.build(p), p) == pytest.approx(p.mu, rel=0.01)
     # with key to maximize, the best μ falls with the transmittance
     near, far = (
         cv.best_mu(with_detectors(cv.build(q), **PAPER_DETECTORS), q)
@@ -644,6 +659,19 @@ def rate_of(p):
     return bound.key_rate(th["Q"], th["E_p^u"], th["E_b"])
 
 
+def lowest_mu(p):
+    """The μ of the lowest E_p^u on the bench ``p`` builds, which ``best_mu`` gives only
+    where no μ gives a key."""
+    setup = cv.build(p)
+    r = minimize_scalar(
+        lambda x: cv.theory(setup, replace(p, mu=10.0**x))["E_p^u"],
+        bounds=(-4.5, -2.5),
+        method="bounded",
+        options=dict(xatol=1e-3),
+    )
+    return 10.0**r.x
+
+
 def test_mu_zero_takes_best_mu():
     """``mu = 0`` stands for best_mu's μ on the bench the other fields build: build()
     sets Alice's VOA for it, theory() and run() use it, and so does each party, from its
@@ -651,7 +679,7 @@ def test_mu_zero_takes_best_mu():
     auto = bench(mu=0.0, t_b=0.5, **ID281)
     best = cv.best_mu(cv.build(auto), auto)
     # this bench has key, so best_mu finds the peak of Eq. (6)
-    assert best == pytest.approx(1.34e-3, rel=0.01)
+    assert best == pytest.approx(3.18e-3, rel=0.01)
     fixed = bench(mu=best, t_b=0.5, **ID281)
     setup = cv.build(auto)
     assert setup["ALICE-VOA"].attenuation_db == pytest.approx(
@@ -662,8 +690,8 @@ def test_mu_zero_takes_best_mu():
     assert th["E_p^u"] == pytest.approx(want["E_p^u"])
     assert th["Q"] == pytest.approx(want["Q"])
     assert cv.run(auto, blocks=1, slots=20_000, seed=1).params.mu == pytest.approx(best)
-    # on the PDM-IR bench, with no key at any μ: the lowest bound
-    lowest = cv.with_best(bench(mu=0.0, t_b=0.5)).mu
+    # on the PDM-IR bench at 25 km, with no key at any μ: the lowest bound
+    lowest = cv.with_best(bench(mu=0.0, t_b=0.5, distance=25e3)).mu
     assert lowest == pytest.approx(3.71e-4, rel=0.01)
     for q in settled_by_parties(auto):
         assert q.mu == pytest.approx(best)
@@ -673,7 +701,8 @@ def test_t_b_zero_takes_best_tap():
     """``t_b = 0`` stands for best_tap's t_B, in whole percent: build() puts that
     coupler in, and theory(), run() and each party read it back before they settle μ.
     Near the end of the link it gives the monitoring line more light."""
-    auto = bench(mu=0.0, t_b=0.0, **ID281)
+    at_25 = dict(distance=25e3, **ID281)
+    auto = bench(mu=0.0, t_b=0.0, **at_25)
     setup = cv.build(auto)
     assert setup["BOB-TAP"].ratio == 0.48
     p = cv.with_best(auto, setup)
@@ -687,16 +716,18 @@ def test_t_b_zero_takes_best_tap():
         assert q.t_b == 0.48
         assert q.mu == pytest.approx(p.mu)
     # each tap at its own best μ, 48 % beats the taps beside it and the 50/50 coupler
-    at = {t: rate_of(bench(mu=0.0, t_b=t, **ID281)) for t in (0.47, 0.49, 0.5)}
+    at = {t: rate_of(bench(mu=0.0, t_b=t, **at_25)) for t in (0.47, 0.49, 0.5)}
     assert rate_of(p) > max(at.values())
     # 75 km: a 50/50 tap gives no key, 27 % does
     far = bench(mu=0.0, t_b=0.0, distance=75e3, **ID281)
     assert cv.best_tap(far) == 0.27
     assert rate_of(replace(far, t_b=0.5)) < 0 < rate_of(replace(far, t_b=0.27))
     # μ held at 4·10⁻⁴: each tap at that μ
-    assert cv.best_tap(bench(mu=4e-4, t_b=0.0, **ID281)) == 0.63
-    # no key at any tap on the PDM-IR bench: the 50/50 coupler
-    assert cv.best_tap(bench(mu=0.0, t_b=0.0)) == 0.5
+    assert cv.best_tap(bench(mu=4e-4, t_b=0.0, **at_25)) == 0.63
+    # the PDM-IR bench: 29 % at 5 km, and at 25 km, with no key at any tap, the 50/50
+    # coupler
+    assert cv.best_tap(bench(mu=0.0, t_b=0.0)) == 0.29
+    assert cv.best_tap(bench(mu=0.0, t_b=0.0, distance=25e3)) == 0.5
 
 
 def test_the_lossless_model_is_the_papers():
@@ -734,7 +765,7 @@ def test_settings_show_in_the_terms_of_the_bound():
     assert broad["terms"]["M1"] > base["terms"]["M1"]
     none = expected(bench(linewidth=10e9))
     assert none["coherence"] < 1e-10
-    assert none["E_p^u"] > 1
+    assert none["E_p^u"] > 0.5  # no key
     # the modulator's leak: a tenth of its power takes far less than nine tenths of the
     # term away, since the leak adds to the pulses in amplitude; quiet detectors show it
     quiet = bench(mu=1e-3, dead_time=0.0)
@@ -743,15 +774,15 @@ def test_settings_show_in_the_terms_of_the_bound():
         bench(mu=1e-3, dead_time=0.0, extinction_db=40.0), **PAPER_DETECTORS
     )
     assert leaky["terms"]["M0"] / 10 < clean["terms"]["M0"] < leaky["terms"]["M0"] / 2
-    assert clean["E_p^u"] == pytest.approx(0.211, abs=0.002)
+    assert clean["E_p^u"] == pytest.approx(0.119, abs=0.002)
     # dark counts: the datasheet's maximum, and what the part would need
     dark = expected(dark_count_rate=600.0)
-    assert dark["terms"]["M0"] > base["terms"]["M0"] + 0.05
-    assert dark["terms"]["M1"] > base["terms"]["M1"] + 0.05
+    assert dark["terms"]["M0"] > base["terms"]["M0"] + 0.02
+    assert dark["terms"]["M1"] > base["terms"]["M1"] + 0.02
     assert expected(dark_count_rate=10.0)["E_p^u"] < 0.4
     # too high a μ for the transmittance
     bright = expected(bench(mu=2e-3))
-    assert bright["terms"]["beta"] > 2 * base["terms"]["beta"]
+    assert bright["terms"]["beta"] > base["terms"]["beta"] + 0.1
     far_too_bright = expected(bench(mu=0.5))
     assert far_too_bright["E_p^u"] > 1
     # the hold-off costs sifted key far more than it moves the bound
@@ -767,8 +798,8 @@ def test_a_perfect_bench_leaves_only_beta():
     perfect = expected(p, dark_count_rate=0.0, timing_jitter=0.0)
     assert perfect["terms"]["M0"] == pytest.approx(0.0, abs=1e-3)
     assert perfect["terms"]["M1"] == pytest.approx(0.0, abs=1e-6)
-    # the cost of μ at this transmittance, the same as on the default bench
-    assert perfect["terms"]["beta"] == pytest.approx(0.198, abs=0.001)
+    # the cost of μ at this transmittance
+    assert perfect["terms"]["beta"] == pytest.approx(0.141, abs=0.001)
 
 
 def test_what_the_click_window_buys():
@@ -778,12 +809,12 @@ def test_what_the_click_window_buys():
     assert window["E_b"] == pytest.approx(whole["E_b"] / 2, rel=0.05)
     # … with the light that matters all in the window
     assert window["Q"] == pytest.approx(whole["Q"], rel=0.03)
-    assert window["E_p^u"] < whole["E_p^u"] - 0.1
+    assert window["E_p^u"] < whole["E_p^u"] - 0.04
     # a click outside it still starts the hold-off
     assert window["open"] == pytest.approx(whole["open"])
     # no window at the μ of that bench: the figures of the whole slot
-    p = bench(mu=5e-4, click_window=False)
-    assert expected(p, **sharp)["E_p^u"] == pytest.approx(0.623, abs=0.001)
+    p = bench(mu=5.1e-4, click_window=False)
+    assert expected(p, **sharp)["E_p^u"] == pytest.approx(0.328, abs=0.001)
     # with the detectors' 200 ps the window also drops the clicks the jitter moves into
     # the other bit's slot, and keeps 1 − 2 × 6.8 % of the signal
     window, whole = (expected(bench(click_window=w)) for w in (True, False))
@@ -884,8 +915,8 @@ def test_the_hold_off_counts_as_expected():
     assert_gains_match(tally, th["gains"])
 
 
-# μ = 0.5 and a 100 ns hold-off: more than half of the pairs find a detector blind, and
-# the open fractions differ (0.58, 0.81 and 0.93), so the rule moves every gain
+# μ = 0.5 and a 100 ns hold-off: nearly four pairs in five find a detector blind, and
+# the open fractions differ (0.50, 0.56 and 0.81), so the rule moves every gain
 BLINDING = bench(mu=0.5, dead_time=100e-9, all_open=True)
 
 
@@ -895,7 +926,7 @@ def test_all_open_counts_as_expected():
     bits alike: the rule settles a pair before it begins."""
     res = cv.run(BLINDING, blocks=8, seed=11)
     t, e = res.tally, res.expected
-    assert 0.4 < e["kept"] < 0.5
+    assert 0.2 < e["kept"] < 0.25
     assert res.kept == pytest.approx(e["kept"], rel=0.02)
     # Alice's gains divide by the pairs Bob kept
     assert t.monitor[:, 3].sum() == t.pairs - res.dropped
@@ -956,7 +987,7 @@ def test_counting_error_follows_the_spread():
     th = cv.theory(cv.build(p), p)
     rng = np.random.default_rng(3)
     share = dict(zip(cv.STATES, p.probabilities))
-    for blocks, spread in ((100, 0.191), (1000, 0.054), (5000, 0.024)):
+    for blocks, spread in ((100, 0.088), (1000, 0.028), (5000, 0.013)):
         sent = {s: int(200_000 * blocks * share[s]) for s in cv.STATES}
         readings, errors = [], []
         for _ in range(300):

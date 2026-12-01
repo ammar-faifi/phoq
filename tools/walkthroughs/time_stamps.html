@@ -123,7 +123,7 @@ footer { color: var(--muted); font-size: 13px; max-width: 90ch; }
     <div class="eyebrow">phoq · src/phoq/timing.py · examples/cow_vacuum</div>
     <h1>Time Stamps, Line by Line</h1>
     <p class="lede">How Bob's station in COW with vacuum decoys turns his time tagger's stamps into Alice's slots, the way a bench reads its tagger. The walk follows one block through <code>Bob.measure()</code>, <code>read_tagger()</code>, <code>CounterResult.timestamps()</code>, <code>slot_clicks()</code> and phoq.timing's <code>clicked_slots()</code> and <code>fold()</code>, then <code>events()</code>, which makes one event of each pair. Two steps visit Alice's side, <code>carving()</code> and the AWG's <code>_shape()</code>, to show where a slot's center sits. Every mark on the screen comes from the arrays those lines produced on the bench below: the lines were replayed and checked against <code>read_tagger()</code> and <code>events()</code> themselves, slot for slot.</p>
-    <pre class="bench">CW laser carved at 2 GS/s → μ = 0.5 per pulse → 25 km → tap t_B 0.5 → D_T; DLI one slot unbalanced → D_M0, D_M1; mpd/pdm-ir SPADs, 200 ps FWHM timing jitter, no hold-off
+    <pre class="bench">CW laser carved at 2 GS/s → μ = 0.5 per pulse → 5 km → tap t_B 0.29 → D_T; DLI one slot unbalanced → D_M0, D_M1; mpd/pdm-ir SPADs, 200 ps FWHM timing jitter, no hold-off
 TAGGER: 0.5 ns bins (2 GHz) of 2 sub-bins, delay compensation on; blocks of 20,000 slots = 40,000 bins = 20 µs; block 1 of a run, seed 3</pre>
   </header>
 
@@ -159,7 +159,7 @@ TAGGER: 0.5 ns bins (2 GHz) of 2 sub-bins, delay compensation on; blocks of 20,0
       </div>
     </div>
   </div>
-  <footer>Keys: ← and → step, Space plays or pauses. Data: phoq's COW-vacuum bench from <code>examples/cow_vacuum</code> with the tests' bright settings, μ = 0.5 and no hold-off, so that a 20 µs block holds a couple of hundred clicks. The walk reads block 1 so that the block's offset shows in <code>start</code>. The bench is COW vacuum's own, so its stamps carry the PDM-IR's 200 ps of timing jitter. They are still partly the simulator's: the tagger adds no jitter of its own, and the delay compensation puts the session's first pulse at t₀ = 0, so Bob does not have to find t₀.</footer>
+  <footer>Keys: ← and → step, Space plays or pauses. Data: phoq's COW-vacuum bench from <code>examples/cow_vacuum</code> with the tests' bright settings, μ = 0.5 and no hold-off, so that a 20 µs block holds about four hundred clicks. The walk reads block 1 so that the block's offset shows in <code>start</code>. The bench is COW vacuum's own, so its stamps carry the PDM-IR's 200 ps of timing jitter. They are still partly the simulator's: the tagger adds no jitter of its own, and the delay compensation puts the session's first pulse at t₀ = 0, so Bob does not have to find t₀.</footer>
 </div>
 
 <script id="data" type="application/json">/*DATA*/</script>
