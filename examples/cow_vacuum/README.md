@@ -66,7 +66,9 @@ Another distance, modulator or detector needs its own: `best_mu(setup, p)` finds
 `run()` and both parties use it (`with_best`). `best_mu` looks for the peak of Eq. (6), with the
 paper's f = 1.1 and the $E_b$ that `theory()` expects. With no key at any μ, as on this bench at
 25 km, it takes the μ of the lowest $E_p^u$, 3.7·10⁻⁴ there; with the ID281 and its 30 ns hold-off
-it is 3.2·10⁻³ here.
+it is 3.2·10⁻³ here. Where even the lowest $E_p^u$ lies at the edge of its search, at μ = 10⁻⁷, no μ
+helps, and it warns, in each party's console too. That is the case with a Si SPAD at 650 nm
+(`excelitas/spcm-aqrh-16-fc`), where these 5 km of fiber lose 37 dB.
 `COWParams(t_b=0)`, also the default, picks Bob's tap the same way (`best_tap`), in whole percent,
 and `build()` puts that coupler in: where Eq. (6) peaks, each tap at `mu`, or at its own best μ when
 `mu=0` too. With no key at any tap, as on this bench at 25 km, it keeps the 50/50 coupler. With the

@@ -43,6 +43,7 @@ them inside their owner's process.
 from __future__ import annotations
 
 import math
+import warnings
 from dataclasses import dataclass, field, replace
 from typing import NamedTuple
 
@@ -1130,8 +1131,18 @@ def _model(setup: Setup, p: COWParams):
 def best_mu(setup: Setup, p: COWParams) -> float:
     """The μ that maximizes Eq. (6) on this calibrated bench, or with no key at any μ,
     gives the lowest E_p^u. Another distance, modulator or detector needs its own.
-    ``p.mu`` itself plays no part."""
-    return bound.best_mu(_model(setup, p))[0]
+    ``p.mu`` itself plays no part. Where even the lowest E_p^u lies at the edge of the
+    search (``bound.at_edge``), no μ helps, and it warns."""
+    mu, rate = bound.best_mu(_model(setup, p))
+    if rate <= 0 and bound.at_edge(mu):
+        light = "next to no light" if mu < 1e-3 else "a photon a pulse"
+        warnings.warn(
+            "no μ gives a key on this bench, and E_p^u is lowest at the edge of"
+            f" best_mu's search, μ = {mu:.1e}: Alice sends {light}",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+    return mu
 
 
 def best_tap(p: COWParams) -> float:

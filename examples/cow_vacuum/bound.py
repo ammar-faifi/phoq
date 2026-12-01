@@ -125,7 +125,11 @@ def key_rate(q: float, e_p: float, e_b: float, f: float = F) -> float:
     return q * (1 - h(e_p) - f * h(e_b))
 
 
-def best_mu(model, f: float = F, low: float = 1e-7, high: float = 1.0):
+MU_RANGE = (1e-7, 1.0)
+"""Where ``best_mu`` looks for μ: from 10⁻⁷ to one photon a pulse."""
+
+
+def best_mu(model, f: float = F, low: float = MU_RANGE[0], high: float = MU_RANGE[1]):
     """The μ that maximizes Eq. (6) for ``model(mu) → (Gains, Q, E_b)``, and that rate.
     A coarse scan first: the rate is positive on a narrow hump near the end of a link.
     With no key at any μ there is nothing to maximize: the μ with the lowest E_p^u, and
@@ -150,6 +154,12 @@ def best_mu(model, f: float = F, low: float = 1e-7, high: float = 1.0):
         lambda x: -aim(x), bounds=(a, b), method="bounded", options=dict(xatol=1e-4)
     )
     return float(10.0**r.x), rate(r.x)
+
+
+def at_edge(mu: float, low: float = MU_RANGE[0], high: float = MU_RANGE[1]) -> bool:
+    """Whether a μ from ``best_mu`` lies at the edge of its search, within a thousandth
+    of a decade: the search ran out there rather than found a best μ."""
+    return min(math.log10(mu / low), math.log10(high / mu)) < 1e-3
 
 
 # ---- the paper's simulation ----------------------------------------------------------

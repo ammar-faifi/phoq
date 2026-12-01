@@ -4,6 +4,7 @@ the theory, what wrong settings do to the bound, and the two parties sifting ove
 classical channel."""
 
 import math
+import warnings
 from dataclasses import replace
 from pathlib import Path
 
@@ -728,6 +729,30 @@ def test_t_b_zero_takes_best_tap():
     # coupler
     assert cv.best_tap(bench(mu=0.0, t_b=0.0)) == 0.29
     assert cv.best_tap(bench(mu=0.0, t_b=0.0, distance=25e3)) == 0.5
+
+
+def test_best_mu_warns_where_no_mu_helps():
+    """A Si SPAD at 650 nm, where the bench's 5 km of fiber lose 37 dB: no μ gives a
+    key, and E_p^u is lowest at the edge of best_mu's search, where Alice sends next to
+    no light. best_mu warns, and so does each party as it settles μ, in its console in
+    the lab. At 25 km on the PDM-IR bench there is no key either, but the lowest E_p^u
+    lies inside the search, and best_mu stays quiet."""
+    si = dict(detector="excelitas/spcm-aqrh-16-fc", wavelength=650e-9, dead_time=22e-9)
+    dark = bench(mu=0.0, t_b=0.5, **si)
+    with pytest.warns(RuntimeWarning, match="edge of best_mu's search"):
+        setup = cv.build(dark)
+    with pytest.warns(RuntimeWarning, match="Alice sends next to no light"):
+        mu = cv.best_mu(setup, dark)
+    assert bound.at_edge(mu)
+    assert mu == pytest.approx(bound.MU_RANGE[0], rel=1e-3)
+    with pytest.warns(RuntimeWarning, match="edge of best_mu's search"):
+        settled_by_parties(dark)
+    quiet = bench(mu=0.0, t_b=0.5, distance=25e3)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        lowest = cv.best_mu(cv.build(quiet), quiet)
+    assert lowest == pytest.approx(3.71e-4, rel=0.01)
+    assert not bound.at_edge(lowest)
 
 
 def test_the_lossless_model_is_the_papers():
