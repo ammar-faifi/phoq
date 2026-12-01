@@ -280,5 +280,10 @@ at 250 blocks:
 | $E_p^u$ | 0.564 ± 0.037 | 0.557 |
 | `beta`, `M0`, `M1` | 0.196, 0.261, 0.106 | 0.198, 0.240, 0.119 |
 
+![E_p^u and the key rate of Eq. (6) against distance: run() as dots with ±1σ bars, from 1 m to 10 km on the PDM-IR SPADs and to 70 km on the ID281, theory() as lines, and the paper's model dashed](../../docs/images/cow-vacuum-distance.png)
+
+*`run()` against `theory()` over distance, at the μ and tap that `best_mu` and `best_tap` pick for
+each distance. The key rate is Eq. (6) on each reading, and the bars are ±1σ from the counts.*
+
 The comparison with the paper is in the main README, under
 [Checked against the literature](../../README.md#checked-against-the-literature).
