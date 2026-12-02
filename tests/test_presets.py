@@ -487,6 +487,37 @@ def test_user_preset_directories_and_overrides(tmp_path, monkeypatch):
         presets.get("acme-photonics/spd-1")
 
 
+def test_preset_ids_are_case_insensitive(tmp_path):
+    from fastapi.testclient import TestClient
+    from phoq.server import create_app
+
+    spd = 'component = "SinglePhotonDetector"\ntitle = "Acme SPD"\nvendor = "Acme"\n'
+    assert presets.parse(spd + 'id = "MyLab/SPD-1"\n').id == "mylab/spd-1"
+    assert presets.parse(spd, path=tmp_path / "SPD-2.toml").id == "acme/spd-2"
+    with pytest.raises(PresetError, match="'Acme/SPD 3' must look like"):
+        presets.parse(spd + 'id = "Acme/SPD 3"\n')
+
+    assert presets.get("IDQ/ID281-Standard-1550") is presets.get(
+        "idq/id281-standard-1550"
+    )
+    with pytest.raises(KeyError, match="did you mean thorlabs/det08cfc"):
+        presets.get("THORLABS/DET08CF")
+    pd = Photodiode(preset="Thorlabs/DET08CFC")
+    assert pd.preset == "thorlabs/det08cfc" and pd.bandwidth == 5e9
+    for generic in ("GENERIC", "Generic/Photodiode"):
+        pd.apply_preset("Thorlabs/DET08CFC")
+        pd.apply_preset(generic)
+        assert pd.preset == "generic"
+    with pytest.raises(PresetError, match="not a Laser"):
+        Laser(preset="Exail/MX-LN-10")
+
+    s = Setup.from_chain(Laser(), Photodiode(), name="preset case")
+    with TestClient(create_app(s, web_dir=None)) as c:
+        assert c.get("/api/presets/Exail/MX-LN-10").json()["id"] == "exail/mx-ln-10"
+        r = c.post("/api/components/PD-1/preset", json={"id": "Thorlabs/DET08CFC"})
+        assert r.json()["preset"] == "thorlabs/det08cfc"
+
+
 def test_api_lists_applies_and_reports_presets():
     from fastapi.testclient import TestClient
     from phoq.server import create_app

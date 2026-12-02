@@ -11,10 +11,11 @@ print(im.preset, im.provenance()["v_pi"])                   # exail/mx-ln-10 {'k
 
 Only the parameters a preset lists are set; operating settings (a laser's power, a scope's
 timebase) are left alone. Every class has a `generic` preset — its defaults — and a part stays
-`generic` until you give it one. Saved JSON and **Export .py** keep the preset id plus your edits.
-In the virtual lab the inspector has a part picker, and each datasheet-backed value carries a
-badge (`typ`, `max`, `derived`, … and `edited` once you change it) whose tooltip quotes the
-datasheet row. Absolute maximum ratings from the preset are checked live: too much optical
+`generic` until you give it one. Ids are case-insensitive, so `preset="Exail/MX-LN-10"` works
+too; `im.preset` reports the lower-case id. Saved JSON and **Export .py** keep the preset id plus
+your edits. In the virtual lab the inspector has a part picker, and each datasheet-backed value
+carries a badge (`typ`, `max`, `derived`, … and `edited` once you change it) whose tooltip quotes
+the datasheet row. Absolute maximum ratings from the preset are checked live: too much optical
 input, a bias outside its range or an RF drive above the rated power shows up as a warning.
 
 ```bash
@@ -49,7 +50,7 @@ FC/APC, but phoq mates connectors as fiber to fiber), FC/APC for the Exail modul
 `idq/id281-standard-1550` keeps phoq's default FC/UPC.
 
 **Writing one.** A preset is a TOML file whose id is `vendor/part` (the vendor slug and the file
-name, unless `id` is given):
+name, unless `id` is given; phoq lower-cases it):
 
 ```toml
 component = "IntensityModulator"

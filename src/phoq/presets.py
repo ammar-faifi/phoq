@@ -369,13 +369,14 @@ def parse(text: str, *, path: Path | None = None, origin: str = "user") -> Prese
         if not isinstance(data.get(key), str) or not data[key]:
             raise PresetError(f"{where}: '{key}' is required")
     vendor = str(data.get("vendor") or GENERIC)
-    pid = str(
+    given = str(
         data.get("id") or f"{slug(vendor)}/{path.stem if path else slug(data['title'])}"
     )
+    pid = given.lower()  # ids are case-insensitive
     if not _ID.fullmatch(pid):
         raise PresetError(
-            f"{where}: id {pid!r} must look like 'vendor/part' (lower-case letters,"
-            " digits, '-' and '.')"
+            f"{where}: id {given!r} must look like 'vendor/part' (letters, digits, '-'"
+            " and '.')"
         )
     tier = str(data.get("tier", "datasheet"))
     if tier not in TIERS:
@@ -592,10 +593,13 @@ def registry() -> dict[str, Preset]:
 
 
 def get(preset_id: str) -> Preset:
+    """The preset with this id. Ids are case-insensitive: ``IDQ/ID281-Standard-1550``
+    finds ``idq/id281-standard-1550``."""
     reg = registry()
-    if preset_id in reg:
-        return reg[preset_id]
-    close = difflib.get_close_matches(preset_id, reg, n=3)
+    key = preset_id.lower()  # every id in the registry is lower-case
+    if key in reg:
+        return reg[key]
+    close = difflib.get_close_matches(key, reg, n=3)
     hint = f" — did you mean {', '.join(close)}?" if close else ""
     raise KeyError(f"unknown preset {preset_id!r}{hint}")
 
@@ -648,10 +652,10 @@ def search(
 
 def resolve(ref: str | Preset, cls: type[Component]) -> Preset:
     """The preset for ``ref`` (an id, ``"generic"`` or a Preset), checked against
-    ``cls``."""
+    ``cls``; ids and ``"generic"`` are case-insensitive."""
     if isinstance(ref, Preset):
         p = ref
-    elif ref in (GENERIC, generic_id(cls)):
+    elif ref.lower() in (GENERIC, generic_id(cls)):
         return generic_for(cls)
     else:
         p = get(ref)
