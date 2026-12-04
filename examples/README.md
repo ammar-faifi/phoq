@@ -59,7 +59,7 @@ window walks through COW vacuum's reading line by line, under "Time stamps".
 | [balanced_detection.py](balanced_detection.py) | A weak heterodyne beat on a noisy local oscillator | [Balanced photodetector](../docs/README.md#balanced-photodetector) |
 | [laser_noise.py](laser_noise.py), [laser_noise.md](laser_noise.md) | Intensity noise and shot noise, with a balanced detector and the spectrum analyzer | [Laser intensity noise and shot noise](../docs/README.md#laser-intensity-noise-and-shot-noise) |
 | [linewidth_homodyne.py](linewidth_homodyne.py), [linewidth_narrow.py](linewidth_narrow.py) | A laser's linewidth by delayed self-homodyne, down to 100 Hz | [Laser linewidth by delayed self-homodyne](../docs/README.md#laser-linewidth-by-delayed-self-homodyne) |
-| [spad_comb.py](spad_comb.py), [spad_tones.py](spad_tones.py) | A SPAD's clicks on the spectrum analyzer: the comb up to 1.25 GHz, and the clock's tone | — |
+| [spad_comb.py](spad_comb.py), [spad_tones.py](spad_tones.py) | A SPAD's clicks on the spectrum analyzer: the comb up to 1.25 GHz, and the clock's tone | [Tutorial in the lab](../docs/tutorial-spad-spectrum.md) |
 | [vacuum_noise_qrng.py](vacuum_noise_qrng.py) | A quantum random number generator from vacuum fluctuations, digitized by the scope | [below](#quantum-random-numbers-from-vacuum-fluctuations) |
 | [clock_sync.py](clock_sync.py) | Alice's clock and the delay recovered from single-photon time stamps | [below](#clock-and-frame-synchronization-from-time-stamps) |
 | [clock_sync_dli.py](clock_sync_dli.py) | The same at 1 GHz on three SPADs: a direct line, and a DLI's bright and dark lines, each with its own pattern | [below](#three-spads-behind-a-dli-at-1-ghz) |

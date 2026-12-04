@@ -5,7 +5,7 @@ the concepts and components, fiber connectors, the command line, analysis script
 parties framework, the physics model, the theory of the modulators, delay lines, balanced
 detection and instruments, the server API and the release process. The models' checks against
 the literature are in the main README, under
-[Checked against the literature](../README.md#checked-against-the-literature). Three documents
+[Checked against the literature](../README.md#checked-against-the-literature). Four documents
 in this directory go deeper:
 
 - [engine.md](engine.md): how the engine computes, from tracing and field synthesis to the
@@ -14,6 +14,8 @@ in this directory go deeper:
   across records, and what long dead times do to the clicks.
 - [tutorial-laser-noise.md](tutorial-laser-noise.md): laser noise measured by hand in the 3D
   lab, with no Python.
+- [tutorial-spad-spectrum.md](tutorial-spad-spectrum.md): a SPAD's clicks on the spectrum
+  analyzer, read by hand in the 3D lab, with no Python.
 
 Part presets are documented in [src/phoq/presets/README.md](../src/phoq/presets/README.md),
 and the examples, the QKD protocols among them, in [examples/README.md](../examples/README.md).

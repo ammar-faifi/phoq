@@ -438,6 +438,7 @@ docs/README.md       the engine in use: concepts, connectors, the command line, 
 docs/engine.md       how the engine computes: tracing, field synthesis, detectors, instruments
 docs/photon-counter.md  the time tagger's acquisition, dead time across records, long dead times
 docs/tutorial-laser-noise.md  laser noise measured by hand in the 3D lab
+docs/tutorial-spad-spectrum.md  a SPAD's clicks on the spectrum analyzer, read in the 3D lab
 docs/images/         README screenshots of the virtual lab
 tools/walkthroughs/  builds src/phoq/web/walkthroughs, the walkthroughs the lab's Help links
 .github/workflows/   ci.yml (tests on push / PR), publish.yml (PyPI on a version tag)
