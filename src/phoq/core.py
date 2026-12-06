@@ -22,6 +22,7 @@ import math
 import re
 import runpy
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, ClassVar, NamedTuple
 
@@ -232,6 +233,9 @@ class Component:
     is_plug: ClassVar[bool] = False
     """Plugs straight into a port or a sleeve, like a cord's end (a terminator)."""
 
+    singleton: ClassVar[bool] = False
+    """At most one per setup, like the room temperature controller."""
+
     spectral_curves: ClassVar[dict[str, str]] = {}
     """Datasheet curves a preset may give: name → unit."""
 
@@ -404,6 +408,25 @@ class Component:
         """Optical transfer: light entering ``port`` → list of outgoing Transfers."""
         return []
 
+    @property
+    def room_temperature(self) -> float:
+        """The temperature this part sits at [°C]: the room's, as the setup's
+        :class:`~phoq.RoomTemperatureController` sets it, or the reference temperature
+        (``phoq.units.REFERENCE_TEMPERATURE``) without one."""
+        if self.setup is not None:
+            return self.setup.room_temperature()
+        from .units import REFERENCE_TEMPERATURE
+
+        return REFERENCE_TEMPERATURE
+
+    @property
+    def thermal_offset(self) -> float:
+        """How far the room is above the reference temperature [K]: what a part's
+        thermal coefficients multiply."""
+        from .units import REFERENCE_TEMPERATURE
+
+        return self.room_temperature - REFERENCE_TEMPERATURE
+
     def _param_changed(self, name: str) -> None:
         if self.setup is not None:
             self.setup._notify("param", self, name)
@@ -460,6 +483,19 @@ class Setup:
         self.seed = seed
         self.components: dict[str, Component] = {}
         self._listeners: list[Callable] = []
+        self.clock = 0.0
+        """The lab's time [s]: when a room temperature that an AWG drives is read. The
+        lab server runs it with the wall clock; a script sets it."""
+
+        self.room: Component | None = None
+        """The :class:`~phoq.RoomTemperatureController`, if the setup has one."""
+
+        self._room_at: tuple[float, float] | None = None
+        """(clock, °C) of the last reading of the room temperature, kept until the clock
+        moves or anything in the setup changes."""
+
+        self._at_reference = False
+        """Inside ``at_reference()``: the room reads as the reference temperature."""
 
     # ---- building --------------------------------------------------------------------
     def add(self, *components: Component):
@@ -479,8 +515,17 @@ class Setup:
                     "component names may only use letters, digits, '-' and '_':"
                     f" {c.name!r}"
                 )
+            if c.singleton:
+                other = next((o for o in self if type(o) is type(c)), None)
+                if other is not None:
+                    raise ValueError(
+                        f"a setup has one {c.label.lower()}: {other.name} is already in"
+                        f" {self.name!r}"
+                    )
             c.setup = self
             self.components[c.name] = c
+            if getattr(c, "is_room", False):
+                self.room = c
             self._notify("add", c)
         return components[0] if len(components) == 1 else components
 
@@ -497,6 +542,8 @@ class Setup:
                 self.disconnect(p)
         del self.components[c.name]
         c.setup = None
+        if c is self.room:
+            self.room = None
         self._notify("remove", c)
 
     def port(self, ref: Port | str) -> Port:
@@ -723,8 +770,32 @@ class Setup:
     def _notify(
         self, event: str, component: Component | None = None, param: str | None = None
     ) -> None:
+        self._room_at = None
         for fn in list(self._listeners):
             fn(event, component, param)
+
+    # ---- the room --------------------------------------------------------------------
+    def room_temperature(self) -> float:
+        """The room's temperature [°C] at the lab clock: the
+        :class:`~phoq.RoomTemperatureController`'s, or the reference temperature
+        (``phoq.units.REFERENCE_TEMPERATURE``) without one. Every part sits at it."""
+        if self.room is None or self._at_reference:
+            from .units import REFERENCE_TEMPERATURE
+
+            return REFERENCE_TEMPERATURE
+        if self._room_at is None or self._room_at[0] != self.clock:
+            self._room_at = (self.clock, self.room.temperature_at(self.clock))
+        return self._room_at[1]
+
+    @contextmanager
+    def at_reference(self):
+        """Within the block the room reads as the reference temperature: the bench as
+        it was calibrated."""
+        keep, self._at_reference = self._at_reference, True
+        try:
+            yield self
+        finally:
+            self._at_reference = keep
 
     # ---- persistence -----------------------------------------------------------------
     def to_dict(self, full: bool = False) -> dict:
@@ -833,6 +904,7 @@ class Setup:
 def _ensure_registry() -> None:
     from . import (
         detectors,
+        environment,
         generators,
         instruments,
         modulators,

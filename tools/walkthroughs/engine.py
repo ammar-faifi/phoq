@@ -203,7 +203,9 @@ def capture() -> dict:
     nsim = t.size
     current = np.full(nsim, pd.dark_current)
     current += pd.responsivity(ld.wavelength) * np.abs(field) ** 2
-    density = 2 * Q_E * np.clip(current, 0, None) + 4 * K_B * pd.temperature / pd.load
+    density = (
+        2 * Q_E * np.clip(current, 0, None) + 4 * K_B * pd.load_temperature / pd.load
+    )
     noisy = current + np.sqrt(density / (2 * dts)) * rng.standard_normal(nsim)
     alpha = -math.expm1(-dts * 2 * math.pi * pd.bandwidth)
     out, _ = lfilter([alpha], [1.0, alpha - 1.0], noisy, zi=[(1 - alpha) * current[0]])

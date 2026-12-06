@@ -95,6 +95,8 @@ button.danger:hover { border-color: var(--bad); }
 }
 .tool:hover { border-color: #344158; background: #161d2b; transform: translateX(2px); }
 .tool:active { cursor: grabbing; }
+.tool.used { opacity: 0.45; cursor: not-allowed; }
+.tool.used:hover { border-color: var(--line); background: none; transform: none; }
 .tool .ico { width: 42px; height: 42px; border-radius: 8px; display: grid; place-items: center; background: #0a0e15; border: 1px solid var(--line); }
 .tool b { display: block; font-size: 13px; font-weight: 600; }
 .tool small { color: var(--muted); font-size: 11.5px; }

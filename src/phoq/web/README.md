@@ -34,6 +34,7 @@ pass your own script that defines `setup`. To use another server, open the page 
 | BW / Sample in the scope window | the `bandwidth` and `sample_rate` parameters; the screen's status line shows the effective rate, bandwidth and record length |
 | Laptops (top bar) | one tab per laptop — a party's (`--protocol` / `--party`) or the lab PC (`--analysis`) — with its processes' output, status, read-outs and network counters, Stop / Restart (re-imports the script) / Clear; "Load script" attaches another file. Drag the drawer's top edge to resize it (remembered in this browser). Laptops sit on the shelf's lower board and open their tab when clicked |
 | Switch and Ethernet cables | the parties' classical channel (TCP on localhost); the switch is visual only, its port LEDs blink when a laptop sends or receives |
+| Room temperature controller (shelf) | `RoomTemperatureController`: its screen shows the room's temperature from every report, amber while MOD IN drives it. The lab clock (`setup.clock`) runs with the wall clock, so an AWG on MOD IN drifts the room in real time. A setup has at most one, so the toolbox greys it out once one is in |
 | Export .py | downloads `setup.to_python()` |
 
 Moving or rotating parts (`R`) only changes the layout. That is remembered in this browser per

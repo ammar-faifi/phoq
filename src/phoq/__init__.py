@@ -27,6 +27,7 @@ from .detectors import (
     SinglePhotonDetector,
 )
 from .engine import Network, report, synthesize, trace
+from .environment import RoomTemperatureController
 from .generators import ArbitraryWaveformGenerator, DCPowerSupply
 from .instruments import (
     CounterResult,
@@ -86,6 +87,7 @@ __all__ = [
     "PowerMeter",
     "PowerReading",
     "Results",
+    "RoomTemperatureController",
     "Runner",
     "ScopeResult",
     "Setup",

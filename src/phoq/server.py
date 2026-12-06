@@ -97,6 +97,7 @@ def catalog() -> dict:
                 "label": cls.label,
                 "description": cls.description,
                 "prefix": cls.prefix,
+                "singleton": cls.singleton,
                 "params": [p.spec() for p in cls.param_specs().values()],
                 "presets": [p.summary() for p in presets.search(cls)],
                 "ports": [
@@ -148,6 +149,9 @@ class LabSession:
 
         self.sent_held: dict[str, int] = {}
         """Scope → id of the held sweep already streamed."""
+
+        self.started = time.monotonic()
+        """When the session began: the lab clock (``setup.clock``) counts from here."""
 
         setup.on_change(self._changed)
 
@@ -220,6 +224,9 @@ class LabSession:
         """One streaming step: state (if changed), report, scope frames, counters."""
         msgs = []
         with self.lock:
+            # the lab clock runs with the wall clock: a room temperature that an AWG
+            # drives drifts in real time
+            self.setup.clock = time.monotonic() - self.started
             net = trace(self.setup)
             msgs.append({"type": "report", "report": report(self.setup, net)})
             for inst in self.setup.of_type(Oscilloscope):

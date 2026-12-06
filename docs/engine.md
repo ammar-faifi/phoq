@@ -113,7 +113,13 @@ class Path:
     port: str             # the detector input it arrives at
     reflections: int      # 0 for the route itself, 1 or 2 for a stray that bounced off connectors
     sites: tuple          # where it reflected, in order: (label, the open port's path or None)
+    drift: float          # what the room's temperature adds to delay [s]; 0 at the reference
+    mod_drifts: tuple     # the same at each modulator of mods
 ```
+
+`drift` and `mod_drifts` come from a second trace at the reference temperature, run only when a
+`RoomTemperatureController` holds the room away from it. Calibrations made at the reference (a
+time tagger's `compensate_delay`, an AWG's *aligned* time base) leave them uncorrected.
 
 The tracer is a depth-first search with an explicit stack. Each entry is the port the light is
 about to leave through, the amplitude and delay so far, the modulators met, a hop count, a
@@ -550,8 +556,10 @@ with the time average of synthesized fields: 0.1085 mW against 0.1091 ± 0.0016 
   need for polarization controllers; interferometers have perfect polarization overlap.
 - No chromatic dispersion: fiber adds loss, phase and a group delay, but pulses do not broaden.
 - No nonlinearity (self-phase modulation, Brillouin, Raman) and no Rayleigh backscattering.
-- Fiber phase is static: no thermal or acoustic phase drift, so an interferometer's bias phase never
-  wanders (the delayed self-homodyne needs an explicit phase step for that reason).
+- Fiber phase moves only with the room's temperature, which a `RoomTemperatureController` sets and
+  which holds still within a record: there is no acoustic phase drift, and without a controller an
+  interferometer's bias phase never wanders (the delayed self-homodyne needs an explicit phase step
+  for that reason).
 - Couplers, attenuators, isolators and modulators are wavelength-independent; only fiber loss,
   detector responsivity and single-photon-detector efficiency depend on λ.
 - At most two reflections per path: one Fabry–Pérot pass, no third reflection and no resummed

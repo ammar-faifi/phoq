@@ -1,0 +1,338 @@
+"""The room temperature controller: one per setup, read at the lab clock, and what the
+room's temperature does to fibers, the delay line and a photodiode's load
+(examples/odl_temperature.py has the checks against theory)."""
+
+import cmath
+import math
+from pathlib import Path
+from runpy import run_path
+
+import numpy as np
+import pytest
+
+from phoq import (
+    ArbitraryWaveformGenerator,
+    DCPowerSupply,
+    Fiber,
+    FiberSpool,
+    IntensityModulator,
+    Laser,
+    OpticalDelayLine,
+    PhotonCounter,
+    Photodiode,
+    RoomTemperatureController,
+    Runner,
+    Setup,
+    SinglePhotonDetector,
+)
+from phoq.engine import report, synthesize, trace
+from phoq.units import (
+    C0,
+    FIBER_DELAY,
+    FIBER_TCD,
+    N_AIR,
+    REFERENCE_TEMPERATURE,
+    ZERO_CELSIUS,
+)
+
+EX = run_path(
+    str(Path(__file__).resolve().parents[1] / "examples" / "odl_temperature.py")
+)
+
+
+def link(part) -> Setup:
+    """Laser → part → photodiode, each joined by a 1 m cord."""
+    setup = Setup("link")
+    laser, pd = setup.add(Laser("LD-1"), Photodiode("PD-1"))
+    setup.add(part)
+    setup.connect(laser.out, part.ports[next(iter(part.ports))])
+    setup.connect(list(part.ports.values())[1], pd.inp)
+    return setup
+
+
+def routes(setup: Setup, detector: str = "PD-1") -> list:
+    return sorted(
+        (p.delay, p.amp)
+        for p in trace(setup).paths[setup[detector]]
+        if not p.reflections
+    )
+
+
+def test_one_controller_per_setup():
+    setup = Setup("room")
+    setup.add(RoomTemperatureController("RTC-1"))
+    with pytest.raises(ValueError, match="one room temperature controller"):
+        setup.add(RoomTemperatureController("RTC-2"))
+    data = setup.to_dict()
+    data["components"].append({"name": "RTC-2", "type": "RoomTemperatureController"})
+    with pytest.raises(ValueError, match="RTC-1 is already in"):
+        Setup.from_dict(data)
+    # removed, the room goes back to the reference
+    setup.remove("RTC-1")
+    assert setup.room is None
+    assert setup.room_temperature() == REFERENCE_TEMPERATURE
+
+
+def test_no_room_and_the_setpoint_change_nothing():
+    bare = EX["dli_bench"]()
+    with_room = EX["dli_bench"]()
+    EX["with_room"](with_room)
+    assert routes(bare, "PD-C") == routes(with_room, "PD-C")
+
+
+def test_a_kilometer_of_fiber_moves_the_tcd_per_kelvin():
+    spool = FiberSpool("SPL-1", length=1e3)
+    setup = link(spool)
+    room = setup.add(RoomTemperatureController("RTC-1"))
+    before = routes(setup)[0][0]
+    room.setpoint = REFERENCE_TEMPERATURE + 1.0
+    after = routes(setup)[0][0]
+    # the spool and its two 1 m cords
+    assert after - before == pytest.approx(FIBER_TCD * 1002.0, rel=1e-9)
+    assert spool.delay == pytest.approx(1e3 * (FIBER_DELAY + FIBER_TCD), rel=1e-12)
+
+
+def test_a_meter_of_cord_turns_its_phase_by_2_pi_nu_tcd_per_kelvin():
+    setup = Setup("cord")
+    laser, pd = setup.add(Laser("LD-1", wavelength=1550e-9), Photodiode("PD-1"))
+    setup.connect(laser.out, pd.inp, length=1.0)
+    room = setup.add(RoomTemperatureController("RTC-1"))
+
+    def phase(warming):
+        room.setpoint = REFERENCE_TEMPERATURE + warming
+        return cmath.phase(routes(setup)[0][1])
+
+    turned = -((phase(1e-3) - phase(-1e-3) + math.pi) % (2 * math.pi) - math.pi)
+    want = 2 * math.pi * C0 / 1550e-9 * FIBER_TCD  # 45.5 rad per meter and kelvin
+    assert turned / 2e-3 == pytest.approx(want, rel=1e-6)
+    assert want == pytest.approx(45.45, abs=0.01)
+
+
+def test_the_delay_line_warms_as_fiber_and_air():
+    odl = OpticalDelayLine("ODL-1", delay=330e-12)
+    setup = link(odl)
+    setup.add(RoomTemperatureController("RTC-1", setpoint=REFERENCE_TEMPERATURE + 10))
+    fiber = FIBER_TCD * 10 * odl.insertion_delay / FIBER_DELAY
+    kelvin = REFERENCE_TEMPERATURE + ZERO_CELSIUS
+    gap = C0 * 330e-12 / N_AIR
+    air = gap * (N_AIR - 1) * (kelvin / (kelvin + 10) - 1) / C0
+    assert odl.thermal_delay() == pytest.approx(fiber + air, rel=1e-12)
+    assert air < 0 < fiber  # the warmer air is thinner
+    assert odl.total_delay == pytest.approx(100e-12 + 330e-12 + fiber + air, rel=1e-12)
+
+
+def test_a_photodiode_load_moves_with_the_room():
+    setup = link(Fiber("FIB-X"))
+    pd = setup["PD-1"]
+    assert pd.load_temperature == pd.temperature == 300.0
+    room = setup.add(RoomTemperatureController("RTC-1"))
+    assert pd.load_temperature == 300.0  # the reference room: nothing moves
+    room.setpoint = 30.0
+    assert pd.load_temperature == pytest.approx(307.0)
+
+
+def test_mod_in_sets_the_room_at_the_lab_clock():
+    setup = Setup("drive")
+    room = setup.add(RoomTemperatureController("RTC-1", gain=0.5))
+    awg = setup.add(
+        ArbitraryWaveformGenerator(
+            "AWG-1", ch1_shape="sine", ch1_freq=0.01, ch1_vpp=2.0, ch1_offset=0.4
+        )
+    )
+    setup.connect(awg.ch1, room.mod)
+    for t in (0.0, 12.5, 25.0, 60.0):
+        setup.clock = t
+        want = REFERENCE_TEMPERATURE + 0.5 * (0.4 + math.sin(2 * math.pi * 0.01 * t))
+        assert room.temperature == pytest.approx(want, abs=1e-12)
+        assert setup["AWG-1"].ports["ch1"].peer is room.ports["mod"]
+    # an edit reads the drive again at the same clock
+    awg.ch1_offset = 0.0
+    assert room.temperature == pytest.approx(
+        REFERENCE_TEMPERATURE + 0.5 * math.sin(2 * math.pi * 0.6), abs=1e-12
+    )
+    # a loaded pattern steps through a profile, one temperature per symbol
+    awg.set_pattern("ch1", [0.0, 1.0, 2.0, 3.0], rate=0.1)
+    for k in range(4):
+        setup.clock = 10.0 * k
+        assert room.temperature == pytest.approx(REFERENCE_TEMPERATURE + 0.5 * k)
+
+
+def test_a_supply_on_mod_in_offsets_the_room():
+    setup = Setup("supply")
+    room = setup.add(RoomTemperatureController("RTC-1", gain=2.0))
+    psu = setup.add(DCPowerSupply("PSU-1", ch1_voltage=1.5))
+    setup.connect(psu.ch1, room.mod)
+    assert room.temperature == pytest.approx(REFERENCE_TEMPERATURE + 3.0)
+    assert room.drive_rate() == 0.0
+
+
+def test_a_fast_drive_warns():
+    setup = Setup("fast")
+    room = setup.add(RoomTemperatureController("RTC-1"))
+    awg = setup.add(ArbitraryWaveformGenerator("AWG-1", ch1_freq=0.01))
+    setup.connect(awg.ch1, room.mod)
+    assert not any("RTC-1" in w["text"] for w in report(setup)["warnings"])
+    awg.ch1_freq = 10.0
+    out = report(setup)
+    assert any("RTC-1 reads MOD IN" in w["text"] for w in out["warnings"])
+    assert out["room"]["driven"] and out["room"]["name"] == "RTC-1"
+
+
+def test_the_room_stops_at_the_ends_of_its_range():
+    setup = Setup("clamp")
+    room = setup.add(RoomTemperatureController("RTC-1", setpoint=55.0, gain=10.0))
+    psu = setup.add(DCPowerSupply("PSU-1", ch1_voltage=2.0))
+    setup.connect(psu.ch1, room.mod)
+    assert room.asked_at(0.0) == pytest.approx(75.0)
+    assert room.temperature == 60.0
+    out = report(setup)
+    assert out["room"]["temperature"] == 60.0
+    assert any("RTC-1 stops at 60 °C" in w["text"] for w in out["warnings"])
+    psu.ch1_voltage = -10.0  # 55 − 100 °C asked: no room goes below −20 °C, nor 0 K
+    assert room.temperature == -20.0
+
+
+def test_mod_in_wants_a_voltage_source():
+    setup = Setup("not a source")
+    room = setup.add(RoomTemperatureController("RTC-1"))
+    pd = setup.add(Photodiode("PD-1"))
+    setup.connect(pd.rf, room.mod)
+    assert room.drive() is None and room.temperature == REFERENCE_TEMPERATURE
+    assert any(
+        "MOD IN takes a voltage source" in w["text"] for w in report(setup)["warnings"]
+    )
+
+
+@pytest.mark.parametrize("compensate", [True, False])
+def test_a_time_tagger_sees_a_warming_spool_whatever_it_compensates(compensate):
+    """10 km warmed by 1 K: 374 ps later, about four of the tagger's 100 ps bins. The
+    delay compensation is the time of flight at the reference temperature: the drift
+    is the user's to see and correct."""
+
+    def bins(warming):
+        setup = Setup("tagger", seed=1)
+        laser = setup.add(
+            Laser(
+                "LD-1",
+                mode="pulsed",
+                rep_rate=100e6,
+                pulse_width=50e-12,
+                power_dbm=-60.0,
+            )
+        )
+        spool = setup.add(FiberSpool("SPL-1", length=10e3))
+        spd = setup.add(
+            SinglePhotonDetector(
+                "SPD-1", efficiency=0.9, dark_count_rate=0.0, dead_time=0.0
+            )
+        )
+        cnt = setup.add(
+            PhotonCounter(
+                "CNT-1", slots=500, bin_rate=10e9, compensate_delay=compensate
+            )
+        )
+        setup.connect(laser.out, spool.p1)
+        setup.connect(spool.p2, spd.inp)
+        setup.connect(spd.out, cnt.ch1)
+        setup.add(RoomTemperatureController("RTC-1", setpoint=23.0 + warming))
+        k = np.flatnonzero(Runner(setup, seed=2).acquire("CNT-1").clicks["ch1"])
+        # the bin within each 10 ns period where most clicks fall
+        return int(np.bincount(k % 100, minlength=100).argmax())
+
+    shift = (bins(1.0) - bins(0.0)) % 100
+    assert shift in (3, 4)  # 3.74 bins
+
+
+def test_an_aligned_awg_is_calibrated_at_the_reference():
+    """A pattern lets every other pulse through an IM behind 10 km of fiber. Warmed by
+    enough to delay the pulses one period, the pulses meet the next symbol: the odd
+    ones pass. An aligned AWG does not follow the drift."""
+    setup = Setup("aligned")
+    laser = setup.add(
+        Laser("LD-1", mode="pulsed", rep_rate=100e6, pulse_width=100e-12, power_dbm=-30)
+    )
+    spool = setup.add(FiberSpool("SPL-1", length=10e3))
+    im = setup.add(IntensityModulator("IM-1"))
+    awg = setup.add(ArbitraryWaveformGenerator("AWG-1"))
+    pd = setup.add(Photodiode("PD-1"))
+    setup.connect(laser.out, spool.p1)
+    setup.connect(spool.p2, im.p1)
+    setup.connect(im.p2, pd.inp)
+    setup.connect(awg.ch1, im.rf)
+    awg.set_pattern("ch1", im.voltage_for([1.0, 0.0]), rate=100e6)
+    room = setup.add(RoomTemperatureController("RTC-1"))
+
+    def passed(warming):
+        """Energy of each of four pulses at the photodiode, in pulse order."""
+        room.setpoint = REFERENCE_TEMPERATURE + warming
+        net = trace(setup)
+        t0, dt = min(net.delays(pd)) - 2e-9, 50e-12
+        t = t0 + np.arange(800) * dt
+        rng = np.random.default_rng(1)
+        e = np.abs(synthesize(net, [pd], t, dt, rng)[pd][laser.wavelength]) ** 2
+        return e.reshape(4, 200).sum(axis=1)
+
+    period = 1e-8 / (FIBER_TCD * 10_002)  # the spool and the cord in front of it
+    cold, warm = passed(0.0), passed(period)
+    assert cold[0] > 100 * cold[1] and cold[2] > 100 * cold[3]
+    assert warm[1] > 100 * warm[0] and warm[3] > 100 * warm[2]
+
+
+def test_a_reference_room_changes_no_example():
+    """With the controller at its setpoint, every number stays: the QRNG's homodyne,
+    a photodiode's thermal noise, the DLI's scope."""
+    examples = Path(__file__).resolve().parents[1] / "examples"
+    for name in ("vacuum_noise_qrng.py", "modulated_link.py", "odl_validation.py"):
+        runs = []
+        for room in (False, True):
+            setup = Setup.load(examples / name)
+            if room:
+                setup.add(RoomTemperatureController("RTC-9"))
+            results = Runner(setup, seed=3).run()
+            runs.append({n: r.to_json() for n, r in results.items()})
+        assert runs[0] == runs[1], name
+
+
+def test_the_controller_round_trips():
+    setup = EX["build"]()
+    again = Setup.from_dict(setup.to_dict())
+    assert again.room is again["RTC-1"]
+    assert again["RTC-1"].gain == pytest.approx(0.01)
+    assert again["RTC-1"].ports["mod"].peer.path == "AWG-1.ch1"
+    namespace = {}
+    exec(setup.to_python(), namespace)
+    rebuilt = namespace["setup"]
+    assert rebuilt.room is not None and rebuilt.room.name == "RTC-1"
+
+
+# ---- examples/odl_temperature.py: the DLI against theory -------------------------------
+def test_dli_phase_walks_45_rad_per_meter_and_kelvin():
+    got, want, parting = EX["check_rate"]()
+    assert got == pytest.approx(want, rel=1e-6)
+    assert want == pytest.approx(91.71, abs=0.01)
+    assert parting == pytest.approx(75.47e-15, rel=1e-3)
+
+
+def test_dli_fringe_period_in_temperature():
+    got, want = EX["check_fringe"](span=0.15, step=1e-3)
+    assert got == pytest.approx(want, rel=1e-3)
+
+
+def test_visibility_stays_while_the_fringe_walks():
+    v0, v1 = EX["check_visibility"]()
+    assert v1 == pytest.approx(v0, abs=1e-6)
+
+
+def test_balanced_mzi_drifts_a_hundred_times_slower():
+    got, want = EX["check_mzi"]()
+    assert got == pytest.approx(want, rel=1e-6)
+    dli, _, _ = EX["check_rate"]()
+    assert 90 < dli / got < 110
+
+
+def test_an_awg_drift_follows_theory_along_the_clock():
+    rows, worst = EX["check_drift"](samples=21)
+    assert worst < 1e-6
+    temps = np.array([r[1] for r in rows])
+    assert temps.max() == pytest.approx(REFERENCE_TEMPERATURE + 0.025, abs=1e-9)
+    assert temps.min() == pytest.approx(REFERENCE_TEMPERATURE - 0.025, abs=1e-9)

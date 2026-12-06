@@ -41,7 +41,7 @@ Units are SI throughout: meters, seconds, hertz and watts. Powers use `power_dbm
 | Passive | `Attenuator`, `Coupler` (2×2 fused fiber coupler; `BeamSplitter` is its deprecated old name), `PhaseShifter`, `Isolator`, `MatingSleeve` (FC–FC adapter joining two cords), `FiberTerminator` (cap for an unused port: plugs straight in, absorbs), `OpticalDelayLine` (variable free-space delay: dial, carrier phase, Gaussian-beam coupling loss) |
 | Modulators | `PhaseModulator` (φ = π·V/Vπ), `IntensityModulator` (Mach–Zehnder, extinction) — voltage comes only through their `rf` and `bias` inputs; `IQModulator` (dual-parallel MZM: `rf_i`, `rf_q` and three DC biases, `bias_i`, `bias_q`, `bias_p`); `OpticalSwitch` (2×2, bar below the threshold voltage on `ctrl`, cross above: a pattern routes pulse by pulse) |
 | Detectors | `Photodiode`, `BalancedPhotodetector` (two FC inputs whose photocurrents subtract before a switchable-gain amplifier: RF OUTPUT, and a MONITOR output per diode), `SinglePhotonDetector`, `PowerMeter` |
-| Instruments | `Oscilloscope` (with an optional ADC resolution, `adc_bits`), `SpectrumAnalyzer` (RF spectrum in dBm: RBW, averaging, detectors, trace average and max hold, Lorentzian and short-delay linewidth fits), `PhotonCounter` (time tagger: per-channel input delays, sub-bins for pulses shorter than a bin), `ArbitraryWaveformGenerator` (2 outputs: dc / sine / square / triangle / ramp / loaded pattern; `FunctionGenerator` is its deprecated old name), `DCPowerSupply` (2 outputs, ±30 V) |
+| Instruments | `Oscilloscope` (with an optional ADC resolution, `adc_bits`), `SpectrumAnalyzer` (RF spectrum in dBm: RBW, averaging, detectors, trace average and max hold, Lorentzian and short-delay linewidth fits), `PhotonCounter` (time tagger: per-channel input delays, sub-bins for pulses shorter than a bin), `ArbitraryWaveformGenerator` (2 outputs: dc / sine / square / triangle / ramp / loaded pattern; `FunctionGenerator` is its deprecated old name), `DCPowerSupply` (2 outputs, ±30 V), `RoomTemperatureController` (the room's temperature, which every part sits at; one per setup, with a BNC modulation input an AWG drives) |
 
 Run `phoq catalog` for every port and parameter.
 
@@ -182,7 +182,9 @@ supply voltages, and `iqm.voltage_for(symbols)` gives both channels' patterns (s
 [IQ modulator](#iq-modulator)). `set_pattern` sets the channel's amplitude
 and offset from the pattern's extremes, and `chN_freq` is the symbol rate. The generator's time
 base (`trigger`) is *aligned* by default: symbol k reaches the modulator together with pulse k of
-the laser feeding it, as a calibrated AWG would. Use *laser* to set `chN_delay` yourself, or
+the laser feeding it, as an AWG calibrated at the reference temperature would. In a warmer room
+(see [Room temperature](#room-temperature)) the pulses arrive later by what the room adds to the
+fibers' delay and meet the pattern that much off. Use *laser* to set `chN_delay` yourself, or
 *free* for a free-running generator. A generator output can also go straight to an oscilloscope
 channel to look at the drive. Patterns are data, not parameters: they are not saved in the JSON
 setup and have to be loaded by code.
@@ -317,6 +319,11 @@ detector dead time across records, and what long dead times do to the clicks.
 - **Photodiode:** I = Σ R(λ)·P + I_dark plus white shot noise (density 2qI) and thermal noise
   (4kT/R), all through a one-pole bandwidth: the noise RMS is √(2qIB) and √(4kTB/R) with
   B = (π/2)·f₃dB. It saturates softly above `saturation`.
+- **Room temperature:** every part sits at the room's temperature: 23 °C, the reference at which
+  parts have their nominal values, unless a `RoomTemperatureController` sets another. Cords and
+  spools then move their phase and group delay by 37.4 fs per meter and kelvin, the delay line its
+  fixed part and air path, and a photodiode's load its thermal noise. See
+  [Room temperature](#room-temperature).
 - **Balanced photodetector:** U_RF = G·(ℜ₊P₊ − ℜ₋P₋), with the CMRR as a responsivity mismatch,
   through the selected gain's pole and swing; both diodes' shot noise plus the amplifier's NEP;
   a monitor per diode. See [Balanced photodetector](#balanced-photodetector).
@@ -616,7 +623,9 @@ their computed curves (see [Checked against the literature](../README.md#checked
 
 Not modeled: stage pitch and yaw (beam walk-off adds loss across the travel: for 12 mm lenses 1 m
 apart, Wang et al. find that a 0.0085° tilt or a 0.86 mm offset of the coupling lens halves the
-coupling), back-reflection from the collimator faces, thermal drift, backlash and repeatability.
+coupling), back-reflection from the collimator faces, the stage's thermal expansion, backlash and
+repeatability. The room's temperature moves the fixed part and the air path (see
+[Room temperature](#room-temperature)).
 
 **Counting pulses that miss each other.** The photon counter averages the light over each bin, and
 two pulses inside one bin then interfere as if they overlapped. `PhotonCounter(oversample=m)`
@@ -645,6 +654,112 @@ same value from bin-averaged envelopes and one shared phase walk, which is the c
 `phoq serve examples/odl_validation.py` opens the 100 ps DLI with 20 GHz photodiodes on a 1 ns/div
 scope. Turn `DLI-ODL`'s dial away from 105 ps and each port shows the two arms' pulses side by side,
 no longer interfering.
+
+### Room temperature
+
+`RoomTemperatureController` sets the temperature every part sits at, all at once: the model has no
+thermal lag. A setup has at most one; adding a second raises, and the lab's toolbox greys it out.
+Its settings:
+
+- `setpoint`, the room with nothing on its input: 23 °C, the reference temperature at which every
+  part has its nominal values;
+- `gain`, how far the room moves per volt on its BNC input MOD IN (`mod`): 1 K/V.
+
+The room is then at
+
+```math
+T(t) = T_\text{set} + k\,V_\text{MOD}(t),
+```
+
+where $T_\text{set}$ is the setpoint, $k$ the gain and $V_\text{MOD}$ the voltage on MOD IN. An
+`ArbitraryWaveformGenerator` channel there makes the room drift. A slow sine, triangle or ramp
+drifts it smoothly, and a loaded pattern steps it through a profile, one temperature per symbol;
+channel frequencies go down to 1 µHz, and the lab's list starts at 1 mHz. A `DCPowerSupply` output
+offsets it. The room stops at −20 °C and 60 °C, the setpoint's range, and `report()` warns when it
+does.
+
+**The lab clock.** The room is read at the lab's time, `setup.clock` [s], once for each trace of the
+network. Within one acquisition it therefore holds still, and the drive is meant for drifts slower
+than a record. `phoq serve` runs the clock with the wall clock and reads the room 15 times a second,
+so a drift on MOD IN plays out in real time; a script sets `setup.clock` itself. `report()` warns
+when the drive is faster than 1 Hz, and reports the room under `"room"`.
+
+**What the room acts on.**
+
+| Part | What moves | How much |
+| --- | --- | --- |
+| `Fiber`, `FiberSpool` | phase and group delay | κ = 37.4 fs per meter and kelvin; 45.5 rad/(m·K) at 1550 nm |
+| `OpticalDelayLine` | its fixed part τ₀, counted as fiber; the air path its dial opens | κ; air's index n − 1 ∝ 1/T |
+| `Photodiode` | thermal noise of the load, 4kT/R | T is its own `temperature` (300 K) plus the room's change from the reference |
+
+Everything else is modeled as unaffected by the room. That includes a modulator's bias point, which
+drifts with temperature on a bench and holds here. It also covers a laser's wavelength and power (a
+temperature-stabilized source), a single-photon detector's efficiency and dark counts, a coupler's
+ratio and the delay line's stage.
+
+**Fiber.** SMF-28's group delay grows by κ = 37.4 ps per kilometer and kelvin, as Slavík et al.
+measured at 1535 nm. The thermo-optic change of the glass's index dominates, with the fiber's
+elongation adding a little. phoq takes the phase delay to move with the group delay, as that paper
+does. A length L of fiber warmed by ΔT therefore changes its group delay τ_g and phase φ by
+
+```math
+\Delta\tau_g = \kappa L\,\Delta T, \qquad \Delta\varphi = 2\pi\nu\,\kappa L\,\Delta T,
+```
+
+where ν is the optical frequency. At 1550 nm that is 45.5 rad per meter and kelvin, a fringe every
+138 mK for every meter by which an interferometer's arms differ. Over a 10 km spool the group delay
+moves 374 ps per kelvin.
+
+**Calibrations hold at the reference.** phoq never corrects a drift by itself. A `PhotonCounter`'s
+`compensate_delay` is the time of flight at the reference temperature, so a warmer room moves its
+clicks by what it adds to the delay, `compensate_delay` or not. Likewise an AWG's *aligned* time
+base meets pulse k with symbol k only at the reference: a warmer room shifts the pulses against
+the pattern. Each `Path` of the traced network carries the part of its delay that the room adds
+(`drift`, and `mod_drifts` at each modulator), from a second trace at the reference temperature
+that runs only when the room is away from it. A loop that holds a bench against the drift is
+the user's to write: read the clicks, then trim a channel's `chN_delay`.
+
+With the controller at its setpoint, nothing moves at all, and every example gives the same numbers
+as without it. `tests/test_room.py` checks this on the QRNG, a modulated photodiode link and the DLI.
+
+**Air.** At constant pressure the density of air, and with it n_air − 1, falls as 1/T. The air gap
+g that the delay line's dial opens therefore adds
+
+```math
+\Delta\tau_\text{air} = \frac{g\,(n_\text{air}-1)}{c}\left(\frac{T_0}{T_0+\Delta T}-1\right) \approx -\frac{g\,(n_\text{air}-1)}{c\,T_0}\,\Delta T ,
+```
+
+where T₀ = 296.15 K is the reference temperature and c the speed of light. For the DLI's 3.15 cm of
+air that is −0.096 fs per kelvin. The line's 100 ps fixed part, 2.04 cm of fiber, adds +0.76 fs.
+
+**A delay-line interferometer.** The arms of `examples/dli.py`'s DLI differ by ΔL = 2.02 m of fiber
+(2 m of cord and the delay line's fixed part) and by g = 3.15 cm of air. At the laser's wavelength
+λ = 1550 nm its phase θ, the arms' phase difference, therefore walks at
+
+```math
+\frac{d\theta}{dT} = \frac{2\pi}{\lambda}\left[c\,\kappa\,\Delta L - \frac{g\,(n_\text{air}-1)}{T_0}\right] = 91.7\ \text{rad/K},
+```
+
+one fringe every 68.5 mK. That is why a bench DLI sits in a temperature-controlled housing, or has
+its phase locked. The arms' group delays part by only 75 fs/K, and 100 ps pulses need |δ| ≤ 12 ps
+for V ≥ 0.99, so the visibility stays while the fringe walks.
+
+**Validation.** `phoq run examples/odl_temperature.py` checks these on `odl_validation.py`'s benches,
+in under two seconds; `tests/test_room.py` asserts the same checks.
+
+| Check | Theory | phoq |
+| --- | --- | --- |
+| DLI phase drift | 91.713 rad/K | 91.713 rad/K |
+| The arms' group delays part | 75.47 fs/K | 75.47 fs/K |
+| PD-C's fringe period as the room warms | 68.509 mK | 68.509 mK |
+| Four-step visibility at 23 °C / 24 °C | unchanged | 0.99127 / 0.99127 |
+| Balanced MZI, arms differing by the delay line alone | 0.9281 rad/K | 0.9281 rad/K |
+| AWG sine on MOD IN (±25 mK every 20 s), PD-C along the clock | P(0)·[1 + V cos θ(t)]/(1 + V) | within 9 × 10⁻⁸ of P(0) at 41 times |
+
+In the last row P(0) is PD-C's power at the reference temperature, V the four-step visibility and
+θ(t) = (dθ/dT)·ΔT(t). `phoq serve examples/odl_temperature.py` opens the DLI in that drifting room.
+PD-C's and PD-D's pulses on the scope trade heights as θ swings ±2.3 rad every 20 s, and the
+controller's screen on the shelf follows the room.
 
 ### Balanced photodetector
 
@@ -1169,12 +1284,12 @@ to 0.1 dB, the variance of δ per bin, and that the noise is shared by every pat
 
 | Method | Path | |
 | --- | --- | --- |
-| GET | `/api/catalog` | component types, ports, parameter specs, part presets per type |
+| GET | `/api/catalog` | component types, ports, parameter specs, part presets per type, and whether a type is one per setup (`singleton`) |
 | GET | `/api/presets`, `/api/presets/{id}` | part presets (`?component=`, `?vendor=`, `?q=`); one in full with provenance, limits and unsupported specs |
 | POST | `/api/instruments/{name}/clear` | restart a spectrum analyzer's trace averaging or max hold |
 | POST | `/api/components/{name}/preset` | `{id}` applies a preset (`generic` for the class defaults) |
 | GET | `/api/state` | the setup: components, parameters, connections |
-| GET | `/api/report` | mean powers, currents, warnings, and per laser the back-reflection and its strongest source |
+| GET | `/api/report` | mean powers, currents, warnings, per laser the back-reflection and its strongest source, and the room temperature controller's reading (`room`: temperature, setpoint, lab clock) |
 | POST | `/api/components` | `{type, name?, params?}` adds a part |
 | PATCH | `/api/components/{name}` | `{params}` sets attributes (422 on invalid values) |
 | DELETE | `/api/components/{name}` | removes it and its connections |

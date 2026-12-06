@@ -27,6 +27,7 @@ from .detectors import (
     SinglePhotonDetector,
     _Detector,
 )
+from .environment import FAST_DRIVE, ROOM_RANGE
 from .generators import ArbitraryWaveformGenerator
 from .modulators import _Modulator
 from .passive import OpticalDelayLine
@@ -34,6 +35,7 @@ from .sources import Laser
 from .units import (
     FRESNEL,
     MISMATCH_LOSS_DB,
+    REFERENCE_TEMPERATURE,
     angled,
     dbm_to_w,
     fmt_si,
@@ -72,6 +74,14 @@ class Path:
     sites: tuple = ()
     """(where it reflected, the open port's path or None), in order."""
 
+    drift: float = 0.0
+    """What the room's temperature adds to ``delay`` [s]: 0 at the reference
+    temperature. Calibrations made there (a time tagger's delay compensation, an AWG's
+    aligned time base) leave it uncorrected, as on a bench."""
+
+    mod_drifts: tuple = ()
+    """The same at each modulator of ``mods``, in order (empty: 0 at each)."""
+
 
 @dataclass
 class Network:
@@ -91,13 +101,20 @@ class Network:
     """Laser → {(own light?, reflection site or other laser's name)
     → W entering its output}."""
 
-    def delays(self, detector, source=None, reflected: bool = False) -> list[float]:
+    def delays(
+        self,
+        detector,
+        source=None,
+        reflected: bool = False,
+        nominal: bool = False,
+    ) -> list[float]:
         """Propagation delays of the routes reaching ``detector``
         (optionally from one laser); with ``reflected``, also of the stray paths that
-        bounced off connectors on the way.
+        bounced off connectors on the way. ``nominal`` gives them at the reference
+        temperature, without what the room adds.
         """
         return [
-            p.delay
+            p.delay - p.drift if nominal else p.delay
             for p in self.paths.get(detector, [])
             if (source is None or p.source is source)
             and (reflected or not p.reflections)
@@ -247,7 +264,24 @@ def trace(setup: Setup) -> Network:
             _enter(
                 net, stack, src, peer, amp * math.sqrt(t), delay, mods, hops, refl, site
             )
+    if setup.room is not None:
+        _mark_drift(setup, net)
     return net
+
+
+def _mark_drift(setup: Setup, net: Network) -> None:
+    """Mark each path with what the room's temperature adds to its delay, in all and at
+    each modulator: the same paths traced again at the reference temperature. The
+    temperature changes no loss, so both traces find the same paths in the same
+    order."""
+    if setup.room_temperature() == REFERENCE_TEMPERATURE:
+        return
+    with setup.at_reference():
+        ref = trace(setup)
+    for d, paths in net.paths.items():
+        for p, q in zip(paths, ref.paths.get(d, []), strict=True):
+            p.drift = p.delay - q.delay
+            p.mod_drifts = tuple(at - at0 for (_, at), (_, at0) in zip(p.mods, q.mods))
 
 
 def _sites(before: tuple | None, here: str, open_port: str | None = None) -> tuple:
@@ -321,8 +355,11 @@ def synthesize(
             field_ = field_ * noise
         for k, (d, p) in enumerate(items):
             f = p.amp * field_[k]
-            for mod, at in p.mods:
-                f = f * mod.factor(mid[k] + at, mid[k])
+            # a drive aligned to the pulses was calibrated at the reference
+            # temperature: it serves the light as if emitted later by the drift
+            drifts = p.mod_drifts or (0.0,) * len(p.mods)
+            for (mod, at), drift in zip(p.mods, drifts, strict=True):
+                f = f * mod.factor(mid[k] + at, mid[k] + drift)
             acc = out[d]
             key = src.wavelength if len(d.inputs) == 1 else (p.port, src.wavelength)
             acc[key] = acc[key] + f if key in acc else f
@@ -583,6 +620,59 @@ def report(setup: Setup, net: Network | None = None) -> dict:
         "fibers": net.fibers,
         "open_ends": open_ends,
         "warnings": warnings,
+        "room": _room(setup, warnings),
+    }
+
+
+def _room(setup: Setup, warnings: list) -> dict | None:
+    """The room temperature controller's reading for the lab, with a warning when its
+    drive changes faster than a room drifts."""
+    room = setup.room
+    if room is None:
+        return None
+    peer = room.ports["mod"].peer
+    if peer is not None and room.drive() is None:
+        warnings.append(
+            {
+                "level": "warn",
+                "text": (
+                    f"{room.name}'s MOD IN takes a voltage source, an AWG channel or a"
+                    f" DC supply output: {peer.path} drives nothing there."
+                ),
+            }
+        )
+    asked = room.asked_at(setup.clock)
+    if asked != room.temperature:
+        warnings.append(
+            {
+                "level": "warn",
+                "text": (
+                    f"{room.name} stops at {room.temperature:g} °C: its setpoint and"
+                    f" MOD IN ask for {asked:.1f} °C, outside the"
+                    f" {ROOM_RANGE[0]:g} to {ROOM_RANGE[1]:g} °C a room can reach."
+                ),
+            }
+        )
+    rate = room.drive_rate()
+    if rate > FAST_DRIVE:
+        gen, ch = room.drive()
+        warnings.append(
+            {
+                "level": "warn",
+                "text": (
+                    f"{room.name} reads MOD IN once per trace of the network, at the"
+                    f" lab clock: {gen.name} {ch.upper()} at {fmt_si(rate, 'Hz')}"
+                    " changes faster than that, so each record sees one sample of it."
+                    f" A room drifts slower than {fmt_si(FAST_DRIVE, 'Hz')}."
+                ),
+            }
+        )
+    return {
+        "name": room.name,
+        "temperature": room.temperature,
+        "setpoint": room.setpoint,
+        "clock": setup.clock,
+        "driven": rate > 0,
     }
 
 

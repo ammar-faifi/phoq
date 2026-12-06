@@ -93,6 +93,7 @@ class Lab {
     if (first) this.clearScene();
     this.state = s;
     this.ui.setTitle(s.name);
+    this.ui.updateToolbox(s);
     if (s.laptops?.length) this.ensureLaptops(s.laptops);
     const names = new Set(s.components.map((c) => c.name));
     for (const [n, p] of this.parts) if (!names.has(n)) { p.dispose(); this.parts.delete(n); }
@@ -263,6 +264,7 @@ class Lab {
       else this.parts.get(fn)?.setPortGlow(pn, o.power, o.wavelength);   // an open bulkhead on a part
     }
     for (const [n, p] of this.parts) p.setReport(r.detectors[n]);
+    if (r.room) this.parts.get(r.room.name)?.setRoom?.(r.room);
     this.ui.updateWarnings(r);
     const now = performance.now();
     if (now - this.lastReadout > 250) { this.lastReadout = now; this.ui.updateReadouts(); }

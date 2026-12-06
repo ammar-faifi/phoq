@@ -26,6 +26,7 @@ export const ICONS = {
   DCPowerSupply: svg('<rect x="3" y="7" width="26" height="18" rx="2" stroke="#7aa2d6"/><rect x="6" y="10" width="12" height="6" rx="1" stroke="#334155"/><path d="M8 13h8" stroke="#f87171"/><circle cx="23" cy="13" r="1.8" stroke="#f87171"/><circle cx="23" cy="19" r="1.8" stroke="#60a5fa"/><path d="M7 21h4M13 21h4" stroke="#475569"/>'),
   Oscilloscope: svg('<rect x="3" y="6" width="26" height="20" rx="2" stroke="#7aa2d6"/><rect x="6" y="9" width="15" height="11" rx="1" stroke="#334155"/><path d="M7 16c2 0 2-5 4-5s2 7 4 7 2-4 5-4" stroke="#facc15"/><circle cx="25" cy="12" r="1.6" stroke="#cbd5e1"/><circle cx="25" cy="18" r="1.6" stroke="#cbd5e1"/>'),
   SpectrumAnalyzer: svg('<rect x="3" y="6" width="26" height="20" rx="2" stroke="#7aa2d6"/><rect x="6" y="9" width="15" height="11" rx="1" stroke="#334155"/><path d="M7 19l2-1 1.5-6 1.5 6 2-3 2 2 2-1 2 2" stroke="#facc15"/><circle cx="25" cy="20" r="1.6" stroke="#facc15"/>'),
+  RoomTemperatureController: svg('<rect x="3" y="7" width="26" height="18" rx="2" stroke="#7aa2d6"/><path d="M11 18.5V11a2 2 0 0 1 4 0v7.5a3.2 3.2 0 1 1-4 0z" stroke="#38bdf8"/><path d="M13 13v6" stroke="#38bdf8"/><circle cx="23" cy="19" r="1.8" stroke="#38bdf8"/><path d="M20 12h6" stroke="#475569"/>'),
   PhotonCounter: svg('<rect x="3" y="8" width="26" height="16" rx="2" stroke="#7aa2d6"/><path d="M7 13h4M7 17h7M7 21h3" stroke="#22d3ee"/><path d="M18 20v-6M21 20v-9M24 20v-4" stroke="#facc15"/>'),
 };
 const GENERIC = svg('<rect x="6" y="8" width="20" height="16" rx="2" stroke="#7aa2d6"/><path d="M1 16h5M26 16h5" stroke="#e8c21a"/>');
@@ -112,17 +113,28 @@ export class UI {
       ${ts.map((t) => {
         const n = (t.presets ?? []).filter((p) => p.tier !== 'generic').length;
         return `
-        <div class="tool" draggable="true" data-type="${esc(t.type)}" title="${esc(t.description)} — drag onto the table or click to add">
+        <div class="tool" draggable="true" data-type="${esc(t.type)}"${t.singleton ? ' data-singleton="1"' : ''} title="${esc(t.description)} — drag onto the table or click to add">
           <div class="ico">${ICONS[t.type] ?? GENERIC}</div>
           <div><b>${esc(t.label)}</b><small>${esc(t.description)}</small>${n ? `<small class="presets-n">${n} part preset${n > 1 ? 's' : ''}</small>` : ''}</div>
         </div>`;
       }).join('')}`).join('');
     for (const el of document.querySelectorAll('.tool')) {
       el.addEventListener('dragstart', (e) => {
+        if (el.classList.contains('used')) { e.preventDefault(); return; }
         e.dataTransfer.setData('application/x-lab-item', el.dataset.type);
         e.dataTransfer.effectAllowed = 'copy';
       });
-      el.addEventListener('click', () => this.lab.add(el.dataset.type, null));
+      el.addEventListener('click', () => { if (!el.classList.contains('used')) this.lab.add(el.dataset.type, null); });
+    }
+  }
+
+  /** A part the lab has one of (the room temperature controller) can't be added a second time. */
+  updateToolbox(state) {
+    for (const el of document.querySelectorAll('.tool[data-singleton]')) {
+      const have = state.components.find((c) => c.type === el.dataset.type);
+      el.classList.toggle('used', !!have);
+      el.draggable = !have;
+      el.title = have ? `One per lab: ${have.name} is already in it` : `${el.querySelector('small')?.textContent ?? ''} — drag onto the table or click to add`;
     }
   }
 
@@ -392,6 +404,11 @@ export class UI {
     const comp = lab.state?.components.find((c) => c.name === lab.selected);
     if (!el || !comp) return;
     const rows = Object.entries(comp.info ?? {});
+    const room = lab.report?.room;
+    if (room?.name === comp.name) {   // the drifting room: from every report, not the last state
+      const live = { 'Room temperature': `${room.temperature.toFixed(3)} °C`, 'Lab clock': fmtSI(room.clock, 's') };
+      for (const r of rows) if (r[0] in live) r[1] = live[r[0]];
+    }
     const det = lab.report?.detectors?.[comp.name];
     if (det) rows.push(...Object.entries(det.readouts));
     const src = lab.report?.sources?.[comp.name];

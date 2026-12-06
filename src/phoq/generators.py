@@ -42,9 +42,12 @@ class ArbitraryWaveformGenerator(Component):
 
     Time base (``trigger``): *aligned* locks the generator to the laser's pulse clock
     with its delay already calibrated, so pattern symbol k meets pulse k inside whatever
-    modulator the channel drives; *laser* is locked to the laser clock as it leaves the
-    laser, and you set ``chN_delay`` yourself; *free* runs free with a random start each
-    acquisition. Symbol k of a pattern is centered on t = k / rate.
+    modulator the channel drives. The calibration holds at the reference temperature:
+    in a warmer room the pulses reach the modulator later by what the room adds to the
+    fibers' delay, and meet the pattern that much off. *laser* is locked to the laser
+    clock as it leaves the laser, and you set ``chN_delay`` yourself; *free* runs free
+    with a random start each acquisition. Symbol k of a pattern is centered on t = k /
+    rate.
 
     ``rise_time`` and ``jitter`` are the output's. Every edge of a pattern or of a
     square wave is an error-function step with that 10–90 % rise time, rising and
@@ -68,8 +71,9 @@ class ArbitraryWaveformGenerator(Component):
         choices=TRIGGERS,
         label="Time base",
         doc=(
-            "aligned: symbol k meets pulse k at the driven modulator; laser: locked to"
-            " the laser clock, set delays by hand; free: free-running"
+            "aligned: symbol k meets pulse k at the driven modulator, as calibrated at"
+            " the reference temperature; laser: locked to the laser clock, set delays"
+            " by hand; free: free-running"
         ),
     )
     rise_time = Param(
@@ -102,9 +106,9 @@ class ArbitraryWaveformGenerator(Component):
         10e6,
         unit="Hz",
         label="CH1 frequency / symbol rate",
-        min=1.0,
+        min=1e-6,
         max=50e9,
-        presets=seq125(1e3, 10e9),
+        presets=seq125(1e-3, 10e9),
         log=True,
     )
     ch1_vpp = Param(2.0, unit="V", label="CH1 amplitude (pk-pk)", min=0.0, max=20.0)
@@ -120,9 +124,9 @@ class ArbitraryWaveformGenerator(Component):
         10e6,
         unit="Hz",
         label="CH2 frequency / symbol rate",
-        min=1.0,
+        min=1e-6,
         max=50e9,
-        presets=seq125(1e3, 10e9),
+        presets=seq125(1e-3, 10e9),
         log=True,
     )
     ch2_vpp = Param(2.0, unit="V", label="CH2 amplitude (pk-pk)", min=0.0, max=20.0)

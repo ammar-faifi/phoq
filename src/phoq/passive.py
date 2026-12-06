@@ -11,8 +11,11 @@ from .units import (
     C0,
     CONNECTORS,
     FIBER_DELAY,
+    FIBER_TCD,
     N_AIR,
     N_EFF,
+    REFERENCE_TEMPERATURE,
+    ZERO_CELSIUS,
     db_to_t,
     fiber_attenuation,
     fmt_si,
@@ -20,12 +23,18 @@ from .units import (
 
 
 def _span(
-    length: float, wavelength: float, extra_db: float = 0.0
+    length: float, wavelength: float, extra_db: float = 0.0, warming: float = 0.0
 ) -> tuple[complex, float]:
-    """Amplitude gain and delay of a length of SMF-28."""
+    """Amplitude gain and delay of a length of SMF-28, ``warming`` [K] above the
+    reference temperature: its phase and group delay grow by FIBER_TCD per meter and
+    kelvin."""
     loss_db = fiber_attenuation(wavelength) * length / 1e3 + extra_db
-    phase = (2 * math.pi * N_EFF * length / wavelength) % (2 * math.pi)
-    return math.sqrt(db_to_t(loss_db)) * cmath.exp(-1j * phase), length * FIBER_DELAY
+    n = N_EFF + C0 * FIBER_TCD * warming
+    phase = (2 * math.pi * n * length / wavelength) % (2 * math.pi)
+    return (
+        math.sqrt(db_to_t(loss_db)) * cmath.exp(-1j * phase),
+        length * (FIBER_DELAY + FIBER_TCD * warming),
+    )
 
 
 class Fiber(Component):
@@ -55,10 +64,11 @@ class Fiber(Component):
 
     @property
     def delay(self) -> float:
-        return self.length * FIBER_DELAY
+        """Propagation delay at the room's temperature [s]."""
+        return self.length * (FIBER_DELAY + FIBER_TCD * self.thermal_offset)
 
     def scatter(self, port, wavelength):
-        amp, delay = _span(self.length, wavelength)
+        amp, delay = _span(self.length, wavelength, warming=self.thermal_offset)
         other = self.ports["b"] if port.name == "a" else self.ports["a"]
         return [Transfer(other, amp, delay)]
 
@@ -91,13 +101,16 @@ class FiberSpool(FiberConnectors, Component):
 
     @property
     def delay(self) -> float:
-        return self.length * FIBER_DELAY
+        """Propagation delay at the room's temperature [s]."""
+        return self.length * (FIBER_DELAY + FIBER_TCD * self.thermal_offset)
 
     def loss_db(self, wavelength: float) -> float:
         return fiber_attenuation(wavelength) * self.length / 1e3 + self.splice_loss_db
 
     def scatter(self, port, wavelength):
-        amp, delay = _span(self.length, wavelength, self.splice_loss_db)
+        amp, delay = _span(
+            self.length, wavelength, self.splice_loss_db, self.thermal_offset
+        )
         other = self.ports["p2"] if port.name == "p1" else self.ports["p1"]
         return [Transfer(other, amp, delay)]
 
@@ -331,7 +344,9 @@ class OpticalDelayLine(FiberConnectors, Component):
     (1/e² radius ``beam_waist``, Rayleigh range z_R = πw₀²/λ) couples into the output
     fiber best at mid-travel; a gap d away from that couples 1/[1 + (d/2z_R)²], so the
     loss grows toward both ends of the travel. A dial set beyond ``max_delay`` stops at
-    the end of the travel, and ``resolution`` (0: continuous) is the step.
+    the end of the travel, and ``resolution`` (0: continuous) is the step. A room warmer
+    than the reference lengthens the fixed part as fiber and thins the air in the gap
+    (``thermal_delay``).
     """
 
     category = "passive"
@@ -413,7 +428,21 @@ class OpticalDelayLine(FiberConnectors, Component):
 
     @property
     def total_delay(self) -> float:
-        return self.insertion_delay + self.setting
+        """Delay through the line at the room's temperature [s]."""
+        return self.insertion_delay + self.setting + self.thermal_delay()
+
+    def thermal_delay(self) -> float:
+        """What the room's temperature adds to the delay [s]: the fixed part counts as
+        fiber (FIBER_TCD), and the air path's index n − 1 falls as 1/T, the density of
+        air at constant pressure. The stage's own expansion is not modeled."""
+        warming = self.thermal_offset
+        if warming == 0.0:
+            return 0.0
+        fiber = FIBER_TCD * warming * self.insertion_delay / FIBER_DELAY
+        gap = C0 * self.setting / N_AIR  # the air gap the dial opens, in meters
+        kelvin = REFERENCE_TEMPERATURE + ZERO_CELSIUS
+        air = gap * (N_AIR - 1) * (kelvin / (kelvin + warming) - 1) / C0
+        return fiber + air
 
     def coupling(self, wavelength: float, setting: float | None = None) -> float:
         """Gaussian mode overlap with the output fiber (1 at mid-travel), now or at
@@ -429,9 +458,11 @@ class OpticalDelayLine(FiberConnectors, Component):
         )
 
     def scatter(self, port, wavelength):
-        # The fixed part counts as fiber of the same delay; the air path adds 2πν·τ.
+        # The fixed part counts as fiber of the same delay; the air path adds 2πν·τ, and
+        # the room's temperature 2πν times what it adds to the delay.
         cycles = (
-            N_EFF * self.insertion_delay / FIBER_DELAY + C0 * self.setting
+            N_EFF * self.insertion_delay / FIBER_DELAY
+            + C0 * (self.setting + self.thermal_delay())
         ) / wavelength
         amp = math.sqrt(db_to_t(self.loss_db(wavelength))) * cmath.exp(
             -2j * math.pi * (cycles % 1.0)

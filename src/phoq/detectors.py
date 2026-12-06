@@ -133,7 +133,17 @@ class Photodiode(_Responsive, _Detector):
     )
     load = Param(50.0, unit="Ω", label="Load resistance", min=1.0, max=1e7)
     saturation = Param(5e-3, unit="A", label="Saturation current", min=1e-6, max=1.0)
-    temperature = Param(300.0, unit="K", min=1.0, max=400.0)
+    temperature = Param(
+        300.0,
+        unit="K",
+        min=1.0,
+        max=400.0,
+        doc=(
+            "Of the load resistor, for its thermal noise, with the room at the"
+            " reference temperature; a room temperature controller moves it with the"
+            " room"
+        ),
+    )
 
     def _build(self):
         self.add_port("inp", "optical", "in", "in")
@@ -160,6 +170,12 @@ class Photodiode(_Responsive, _Detector):
     def settle_time(self) -> float:
         return 6.0 / (2 * math.pi * self.bandwidth)
 
+    @property
+    def load_temperature(self) -> float:
+        """Temperature of the load resistor [K]: ``temperature`` with the room at the
+        reference, moving with the room as a room temperature controller moves it."""
+        return self.temperature + self.thermal_offset
+
     def mean_current(self, powers: dict[float, float]) -> float:
         return self.dark_current + sum(
             self.responsivity(wl) * p for wl, p in powers.items()
@@ -180,7 +196,8 @@ class Photodiode(_Responsive, _Detector):
         # white, with one-sided densities 2qI and 4kT/R, sampled up to the Nyquist
         # frequency 1/(2Δt) …
         density = (
-            2 * Q_E * np.clip(current, 0, None) + 4 * K_B * self.temperature / self.load
+            2 * Q_E * np.clip(current, 0, None)
+            + 4 * K_B * self.load_temperature / self.load
         )
         out = current + np.sqrt(density / (2 * dt)) * rng.standard_normal(n)
         if (

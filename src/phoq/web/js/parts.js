@@ -640,6 +640,27 @@ const BUILDERS = {
     p.onRefresh = (c) => drawSupplyDisplay(p.display, c);
   },
 
+  /** The room temperature controller on the shelf: the room's temperature on its screen, live from
+   *  the report, and a BNC MOD IN that an AWG channel drives. */
+  RoomTemperatureController(p, comp) {
+    p.onShelf = true;
+    p.footprint = { w: 24, d: 16 };
+    p.box(24, 12, 16, MAT.case, 0, 6, 0);
+    p.box(22, 10, 0.5, MAT.bezel, 0, 6, 8.05);
+    p.display = p.screen(13, 7.2, -3.5, 6.6, 8.35, 384);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.22, 8, 24), new THREE.MeshBasicMaterial({ color: ROOM_COLOR }));
+    ring.position.set(7.5, 3.4, 8.35);
+    p.group.add(ring);
+    p.addJack('mod', 7.5, 3.4, 8.3, 0, 1);
+    p.cyl(1.2, 1.0, MAT.knob, 7.5, 8.2, 8.6, 'z');    // the setpoint knob
+    p.labelPlane(7, 2, 7.5, 10.9, 8.35);
+    p._height = 12;
+    /** The report's latest reading of the room, or null before the first one. */
+    p.room = null;
+    p.onRefresh = (c) => drawRoomDisplay(p.display, c, p.room);
+    p.setRoom = (room) => { p.room = room; drawRoomDisplay(p.display, p.comp, room); };
+  },
+
   PhotonCounter(p) {
     p.onShelf = true;
     p.footprint = { w: 32, d: 16 };
@@ -713,6 +734,40 @@ function drawSupplyDisplay(display, comp) {
     g.fillText(on ? `${comp.params[`${ch}_voltage`].toFixed(3)} V` : 'OFF', c.width - 16, y);
     g.textAlign = 'left';
   });
+  tex.needsUpdate = true;
+}
+
+/** The room temperature controller's color: its label, its MOD IN ring, its reading while undriven. */
+const ROOM_COLOR = '#38bdf8';
+
+/** Front-panel display of the room temperature controller: the room's temperature large, the
+ *  setpoint and what drives MOD IN under it. `room` is the report's reading (null until one comes). */
+function drawRoomDisplay(display, comp, room) {
+  const { ctx: g, canvas: c, tex } = display;
+  const t = room?.temperature ?? comp.params.setpoint;
+  const driven = room?.driven ?? false;
+  g.fillStyle = '#060b12'; g.fillRect(0, 0, c.width, c.height);
+  g.textBaseline = 'middle';
+  g.fillStyle = '#64748b';
+  g.font = `600 ${c.height * 0.13}px ui-monospace, Menlo, monospace`;
+  g.fillText('ROOM', 14, c.height * 0.16);
+  g.fillStyle = driven ? '#fbbf24' : ROOM_COLOR;
+  g.font = `700 ${c.height * 0.3}px ui-monospace, Menlo, monospace`;
+  g.textAlign = 'right';
+  g.fillText(`${t.toFixed(3)} °C`, c.width - 14, c.height * 0.45);
+  g.textAlign = 'left';
+  g.fillStyle = '#94a3b8';
+  // the small lines shrink to the screen's width
+  const small = (text, y) => {
+    let size = c.height * 0.13;
+    g.font = `600 ${size}px ui-monospace, Menlo, monospace`;
+    const w = g.measureText(text).width, room = c.width - 28;
+    if (w > room) { size *= room / w; g.font = `600 ${size}px ui-monospace, Menlo, monospace`; }
+    g.fillText(text, 14, y);
+  };
+  small(`SET ${comp.params.setpoint.toFixed(2)} °C`, c.height * 0.74);
+  const mod = comp.ports.find((q) => q.name === 'mod')?.peer;
+  small(mod ? `MOD ← ${mod.replace('.', ' ').toUpperCase()} · ${fmtSI(comp.params.gain, 'K/V')}` : 'MOD IN —', c.height * 0.9);
   tex.needsUpdate = true;
 }
 
@@ -811,6 +866,7 @@ const LABELS = {
   OpticalSwitch: (c) => ({ lines: ['2×2 switch · a1 a2 ⇄ b1 b2', `ctrl ${driveText(c, 'ctrl').replace('ctrl ', '')}`], accent: '#38bdf8' }),
   ArbitraryWaveformGenerator: () => ({ lines: ['2-ch AWG'], accent: '#a78bfa' }),
   DCPowerSupply: () => ({ lines: ['2 outputs'], accent: '#f87171' }),
+  RoomTemperatureController: () => ({ lines: ['room temperature'], accent: ROOM_COLOR }),
   FiberSpool: (c) => ({ lines: [`${(c.params.length / 1e3).toPrecision(3)} km SMF-28`, `delay ${fmtSI(c.params.length * 4.897e-9, 's')}`], accent: '#facc15' }),
   Oscilloscope: () => ({ lines: ['4 ch · photocurrent'], accent: '#facc15' }),
   SpectrumAnalyzer: (c) => ({ lines: [`RBW ${fmtSI(c.params.rbw, 'Hz')}`], accent: '#facc15' }),

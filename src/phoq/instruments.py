@@ -736,7 +736,8 @@ class PhotonCounter(Component):
         label="Delay compensation",
         doc=(
             "Shift the bins by the time of flight so bin k holds pulse k of the sync"
-            " laser"
+            " laser. It is calibrated at the reference temperature: what a warmer room"
+            " adds to the fibers' delay moves the clicks, as on a bench"
         ),
     )
     oversample = Param(
@@ -814,10 +815,13 @@ class PhotonCounter(Component):
         dt = 1.0 / rate
         delay = {d: getattr(self, f"{ch}_delay") for ch, d in inputs.items()}
         shift = 0.0
-        # the earliest time stamp of pulse 0
+        # the earliest time stamp of pulse 0, as calibrated at the reference temperature:
+        # a drift of the room's is the user's to see and to correct
         if self.compensate_delay and laser is not None:
             stamps = [
-                t + delay[d] for d in inputs.values() for t in net.delays(d, laser)
+                t + delay[d]
+                for d in inputs.values()
+                for t in net.delays(d, laser, nominal=True)
             ]
             shift = min(stamps) if stamps else 0.0
         # bin k of a channel: stamps, less its delay

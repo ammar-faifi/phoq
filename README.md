@@ -107,6 +107,8 @@ Benches and measurements:
   homodyne receiver.
 - [odl_validation.py](examples/odl_validation.py): the optical delay line checked against its
   theory.
+- [odl_temperature.py](examples/odl_temperature.py): a delay-line interferometer in a room whose
+  temperature an AWG drives, its phase drift checked against theory.
 - [dli_for_dpsk.py](examples/dli_for_dpsk.py) and [dli_for_cow.py](examples/dli_for_cow.py): a
   delay-line interferometer ([dli.py](examples/dli.py)) as a DPSK demodulator and as COW's
   monitoring line.
@@ -168,7 +170,7 @@ class Mirror(Component):
 
 ## Checked against the literature
 
-Each reference below was compared with the phoq code it covers (October–November 2026):
+Each reference below was compared with the phoq code it covers (October–December 2026):
 
 - *S. J. van Enk, "Coherent states, beam splitters and photons".* §8 and §12–14: a laser mode is
   a coherent state with Poissonian photon number $P(n) = e^{-|\alpha|^2}|\alpha|^{2n}/n!$ and mean
@@ -245,6 +247,16 @@ Each reference below was compared with the phoq code it covers (October–Novemb
   1 dB. Outside the model: the lens and fiber-end misalignments of Figs. 6–10, and the aberrations
   behind their measured 95.3 → 92.7 % over 0–1 m (Fig. 12), more than either diffraction model
   predicts.
+- *R. Slavík, G. Marra, E. Numkam Fokoua, N. Baddela, N. V. Wheeler, M. Petrovich, F. Poletti and
+  D. J. Richardson, "Ultralow thermal sensitivity of phase and propagation delay in hollow core
+  optical fibres", Sci. Rep. 5, 15447 (2015),
+  [doi:10.1038/srep15447](https://doi.org/10.1038/srep15447).* Their measurement on SMF-28, a
+  propagation delay that grows by 37.4 ps/(km·K) at 1535 nm, is phoq's `FIBER_TCD`. They note that
+  the index change dominates it, and they take a fiber's phase to move with its delay (39 ps/(km·K)
+  "equates to" about 48 rad/(m·K)). phoq does the same: with a `RoomTemperatureController` a cord
+  or spool moves its group delay by 37.4 fs/(m·K) and its phase by 2πν times that, 45.5 rad/(m·K)
+  at 1550 nm. `tests/test_room.py` checks both and the 91.7 rad/K that follows for the DLI in
+  `examples/dli.py`.
 - *Thorlabs, "PDB440x and PDB450x Balanced Amplified Photodetectors", operation manual, version 2.4
   (2019).* §3.3: RF OUTPUT $`= (\mathcal R P_1 - \mathcal R P_2)\,G`$, half of it into 50 Ω. The
   Technical Data give the CW saturation powers, the monitors' 10 V/mW and their saturation above

@@ -30,6 +30,19 @@ FIBER_DELAY = N_GROUP / C0
 N_AIR = 1.00027
 """Refractive index of air near 1550 nm (phase and group differ by ~1e-6)."""
 
+ZERO_CELSIUS = 273.15
+"""0 °C in kelvin."""
+
+REFERENCE_TEMPERATURE = 23.0
+"""Room temperature [°C] at which every part's nominal values hold (the fiber indices,
+air's index above): a RoomTemperatureController moves the lab away from it."""
+
+FIBER_TCD = 37.4e-15
+"""Thermal coefficient of delay of SMF-28 [s/(m·K)], 37.4 ps/(km·K): measured at 1535 nm
+by Slavík et al., Sci. Rep. 5, 15447 (2015), and dominated by the thermo-optic change of
+the index. The phase delay moves with it, as that paper takes it to: 2πν·FIBER_TCD is
+45.5 rad per meter and kelvin at 1550 nm."""
+
 # ---- fiber connectors ----------------------------------------------------------------
 CONNECTORS = ("FC/UPC", "FC/APC", "FC/PC")
 """End-face polish: PC and UPC are flat (domed, 0°) and mate with each other; APC is
