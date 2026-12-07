@@ -285,7 +285,9 @@ phoq serve --protocol mpqkd
 that defines a `Party` subclass (an eavesdropper on the switch, for instance). A run goes on for as
 many blocks as it was asked, however long that takes. It gives up only when no block has come for
 120 s (`Experiment.run(timeout=…)`), a party being stuck, and then prints how many blocks it ran
-and why it stopped. In the virtual lab
+and why it stopped. `--block-period SECONDS` gives the time from one block's start to the next, dead
+time included, for a room that drifts through the run (see
+[Room temperature](#room-temperature)). In the virtual lab
 every party gets a table of its own for its station, and a laptop on that table's shelf showing
 its console, read-outs and TCP port, wired with an Ethernet cable to a (purely visual) layer-3
 switch whose port LEDs blink with the traffic; clicking a laptop opens its console.
@@ -690,17 +692,29 @@ from:
 
 | Run | Lab clock |
 | --- | --- |
-| A protocol (`phoq run --protocol …`, or `phoq serve --protocol …`) | the time taggers' stream: block k starts k blocks in (k × slots × bin time), so 100 blocks of 200 µs are 20 ms of the room's drive at 1× |
+| A protocol (`phoq run --protocol …`, or `phoq serve --protocol …`) | the time taggers' stream: block k starts k blocks in (k × slots × bin time), so 100 blocks of 200 µs are 20 ms of the room's drive at 1×. With a block period (`--block-period`, `Experiment(block_period=…)`), block k starts k periods in instead, the dead time between records included |
 | `phoq serve` without a protocol | the wall clock since the session started, read 15 times a second: a drift plays out in real time |
 | A script | whatever it sets `setup.clock` to; 0 until it does |
 
-At 1× a short run shows a real room's drift as it is: barely any in 20 ms of stream. `time_lapse`
-fast-forwards the room against the light. At 10⁶× a block of 200 µs covers 200 s of the drive,
-so a day of logged room temperature, loaded as a pattern at one point a minute, plays out in 432
-blocks. The arms' phase then walks within each block, which shows as a Doppler-like shift of the
-light, −ν·dτ/dt, and the bins average it. `report()` stays an instant, the room at the clock. It
-warns when the drive is faster than 1 Hz, which no room does, and reports the room under
-`"room"`.
+The controller's Lab clock row gives the time and where it comes from, for example
+`5 s · 100 blocks × 50 ms block period`, `30 µs · 3 blocks × 10 µs, CNT-1's stream`,
+`12 s · wall clock` or `0 s · set by the script`; `report()["room"]` has the second part as
+`clock_source`. Without a block period the clock follows the longest record. Time taggers that
+record different lengths per block part from one another block by block, so `report()` then warns
+with each one's length. A block period shorter than the longest record is refused up front, since
+the blocks would then overlap in time. A record that outgrows it during the run, an edit in the
+lab, sets the step instead, and `report()` warns. With `echo`, a run whose room an AWG drives ends
+by printing the lab clock at its last block and where it comes from.
+
+At 1× a short run shows a real room's drift as it is: barely any in 20 ms of stream. Two settings
+show more. A block period spaces the blocks as the bench does: for a bench that starts a block
+every 50 ms, recording 200 µs and sifting in the rest, 100 blocks span 5 s, and the room drifts at
+its true pace inside each record. `time_lapse` fast-forwards the room against the light, inside
+the records too. At 10⁶× a block of 200 µs covers 200 s of the drive, so a day of logged room
+temperature, loaded as a pattern at one point a minute, plays out in 432 blocks. The arms' phase
+then walks within each block, which shows as a Doppler-like shift of the light, −ν·dτ/dt, and the
+bins average it. `report()` stays an instant, the room at the clock. It warns when the drive is
+faster than 1 Hz, which no room does, and reports the room under `"room"`.
 
 **What the room acts on.**
 
@@ -1310,7 +1324,7 @@ to 0.1 dB, the variance of δ per bin, and that the noise is shared by every pat
 | POST | `/api/instruments/{name}/clear` | restart a spectrum analyzer's trace averaging or max hold |
 | POST | `/api/components/{name}/preset` | `{id}` applies a preset (`generic` for the class defaults) |
 | GET | `/api/state` | the setup: components, parameters, connections |
-| GET | `/api/report` | mean powers, currents, warnings, per laser the back-reflection and its strongest source, and the room temperature controller's reading (`room`: temperature, setpoint, lab clock) |
+| GET | `/api/report` | mean powers, currents, warnings, per laser the back-reflection and its strongest source, and the room temperature controller's reading (`room`: temperature, setpoint, lab clock and where it comes from) |
 | POST | `/api/components` | `{type, name?, params?}` adds a part |
 | PATCH | `/api/components/{name}` | `{params}` sets attributes (422 on invalid values) |
 | DELETE | `/api/components/{name}` | removes it and its connections |

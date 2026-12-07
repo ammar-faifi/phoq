@@ -144,8 +144,10 @@ def protocol(tmp_path, monkeypatch):
     ran = {}
 
     class Experiment:
-        def __init__(self, setup, parties, tasks, seed=None):
+        def __init__(self, setup, parties, tasks, seed=None, block_period=None):
             ran.update(setup=setup.name, parties=[p.name for p in parties], seed=seed)
+            if block_period is not None:
+                ran["block_period"] = block_period
 
         def run(self, blocks):
             ran["blocks"] = blocks
@@ -169,6 +171,32 @@ def test_a_protocol_package_runs_its_parties(protocol):
     pkg, ran = protocol
     main(["run", str(pkg), "--blocks", "2", "--seed", "5"])
     assert ran == {"setup": "proto", "parties": ["ALICE"], "seed": 5, "blocks": 2}
+
+
+def test_a_block_period_reaches_the_protocol_run_and_the_lab(protocol, monkeypatch):
+    pkg, ran = protocol
+    main(["run", str(pkg), "--block-period", "0.05"])
+    assert ran["block_period"] == 0.05
+    served = {}
+    monkeypatch.setattr(phoq.server, "serve", lambda setup, **kw: served.update(kw))
+    main(["serve", str(pkg), "--no-save", "--block-period", "0.5"])
+    assert served["block_period"] == 0.5
+    for cmd in ("run", "serve"):
+        with pytest.raises(SystemExit) as e:
+            main([cmd, str(pkg), "--block-period", "-1"])
+        assert e.value.code == f"phoq {cmd}: a block period is a time > 0 s, not -1.0"
+
+
+def test_a_block_period_without_a_protocol_is_refused(tmp_path, script):
+    path = tmp_path / "bench.py"
+    path.write_text(SETUP)
+    for cmd in ("run", "serve"):
+        with pytest.raises(SystemExit) as e:
+            main([cmd, str(path), "--block-period", "0.05"])
+        assert "spaces a protocol's blocks" in str(e.value.code)
+    with pytest.raises(SystemExit) as e:
+        main(["run", "--block-period", "0.05", str(script)])
+    assert "after its name" in str(e.value.code)
 
 
 def test_analysis_after_a_package_runs_the_tasks_alone(protocol, tmp_path):

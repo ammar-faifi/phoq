@@ -12,6 +12,36 @@ from pathlib import Path
 
 from .core import Setup
 
+BLOCK_PERIOD = {
+    "type": float,
+    "default": None,
+    "metavar": "SECONDS",
+    "help": (
+        "time from one protocol block's start to the next, dead time included: the"
+        " lab clock that a room temperature drifts on steps by it (default: the time"
+        " taggers' record)"
+    ),
+}
+"""The ``--block-period`` option of ``phoq run`` and ``phoq serve``."""
+
+
+def _check_block_period(args, parties, setup: Setup, cmd: str) -> None:
+    """A --block-period needs parties, and a time no shorter than any time tagger's
+    record; anything else ends here with a one-line message."""
+    if args.block_period is None:
+        return
+    if not parties:
+        sys.exit(
+            f"phoq {cmd}: --block-period spaces a protocol's blocks; give one with"
+            " --protocol or --party"
+        )
+    from .parties import check_block_period
+
+    try:
+        check_block_period(setup, args.block_period)
+    except ValueError as e:
+        sys.exit(f"phoq {cmd}: {e}")
+
 
 def _load(path: str | None) -> Setup:
     return Setup.load(path) if path else Setup("untitled")
@@ -110,10 +140,11 @@ def cmd_run(args) -> None:
     target = args.file
     modes = args.protocol or args.party or args.analysis or args.instrument or args.plot
     if target and target.endswith(".py") and not modes and _main_guard(Path(target)):
-        if args.seed is not None or args.blocks is not None:
+        if any(v is not None for v in (args.seed, args.blocks, args.block_period)):
             sys.exit(
-                f"phoq run: {target} runs its own main block, which --seed and --blocks"
-                " do not reach; give the script's own options after its name"
+                f"phoq run: {target} runs its own main block, which --seed, --blocks"
+                " and --block-period do not reach; give the script's own options after"
+                " its name"
             )
         _run_script(target, args.args)
         return
@@ -122,6 +153,7 @@ def cmd_run(args) -> None:
     _package_protocol(args)
     blocks = 10 if args.blocks is None else args.blocks
     parties, setup = _parties_and_setup(args)
+    _check_block_period(args, parties, setup, "run")
     print(setup.describe(), "\n")
     tasks = _tasks(args.analysis)
     if parties:
@@ -132,7 +164,9 @@ def cmd_run(args) -> None:
             + (f" · tasks: {', '.join(t.name for t in tasks)}" if tasks else "")
             + f" — {blocks} blocks\n"
         )
-        Experiment(setup, parties, tasks, seed=args.seed).run(blocks)
+        Experiment(
+            setup, parties, tasks, seed=args.seed, block_period=args.block_period
+        ).run(blocks)
         return
     if tasks:
         from .analysis import Session
@@ -169,6 +203,7 @@ def cmd_serve(args) -> None:
 
     _package_protocol(args)
     parties, setup = _parties_and_setup(args)
+    _check_block_period(args, parties, setup, "serve")
     if args.no_save:
         save = None
     elif args.save:
@@ -205,6 +240,7 @@ def cmd_serve(args) -> None:
         seed=args.seed,
         tasks=tasks,
         parties=parties or None,
+        block_period=args.block_period,
     )
 
 
@@ -309,6 +345,7 @@ def _run_options(p: argparse.ArgumentParser) -> argparse.ArgumentParser:
         default=None,
         help="blocks of pulses to run (10)",
     )
+    p.add_argument("--block-period", **BLOCK_PERIOD)
     return p
 
 
@@ -409,6 +446,7 @@ def main(argv: list[str] | None = None) -> None:
         metavar="FILE.py",
         help="a file defining a Party subclass (repeatable)",
     )
+    p.add_argument("--block-period", **BLOCK_PERIOD)
     p.add_argument("--open", action="store_true", help="open the browser")
     p.set_defaults(fn=cmd_serve)
 

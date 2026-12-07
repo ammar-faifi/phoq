@@ -801,6 +801,7 @@ def _paced_experiment(every: float, last: int | None = None, alive: bool = True)
             return True
 
     exp = object.__new__(Experiment)
+    exp.setup = Setup("paced")
     exp.block, exp.party_workers, exp.task_workers = 0, [Party()], []
     exp.start = exp.stop = exp.echo = lambda: None
     exp.wait_quiet = lambda timeout: True

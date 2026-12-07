@@ -124,11 +124,16 @@ class LabSession:
         seed: int | None = None,
         tasks=(),
         parties=None,
+        block_period: float | None = None,
     ):
         self.setup = setup
         self.lock = threading.RLock()
         self.experiment = (
-            Experiment(setup, parties, tasks, seed, lock=self.lock) if parties else None
+            Experiment(
+                setup, parties, tasks, seed, lock=self.lock, block_period=block_period
+            )
+            if parties
+            else None
         )
         self.task_workers: list[TaskWorker] = (
             [] if parties else [TaskWorker(t) for t in tasks]
@@ -225,10 +230,11 @@ class LabSession:
         msgs = []
         with self.lock:
             # the lab clock runs with the wall clock, so a room temperature that an AWG
-            # drives drifts in real time; in a protocol run it follows the taggers'
-            # stream instead, block by block (Experiment._record)
+            # drives drifts in real time; a protocol run steps it block by block
+            # instead (Experiment._clock)
             if self.experiment is None:
                 self.setup.clock = time.monotonic() - self.started
+                self.setup.clock_source = "wall clock"
             net = trace(self.setup)
             msgs.append({"type": "report", "report": report(self.setup, net)})
             for inst in self.setup.of_type(Oscilloscope):
@@ -355,8 +361,9 @@ def create_app(
     seed: int | None = None,
     tasks=(),
     parties=None,
+    block_period: float | None = None,
 ) -> FastAPI:
-    session = LabSession(setup, save_path, seed, tasks, parties)
+    session = LabSession(setup, save_path, seed, tasks, parties, block_period)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -606,6 +613,7 @@ def serve(
     seed: int | None = None,
     tasks=(),
     parties=None,
+    block_period: float | None = None,
 ) -> None:
     import uvicorn
 
@@ -616,5 +624,6 @@ def serve(
         seed=seed,
         tasks=tasks,
         parties=parties,
+        block_period=block_period,
     )
     uvicorn.run(app, host=host, port=port, log_level="warning")

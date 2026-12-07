@@ -170,7 +170,8 @@ class RoomTemperatureController(Component):
             gen, ch = src
             out["MOD IN"] = f"{gen.name} {ch.upper()} · {gen.describe(ch)}"
             if not gen.is_static(ch) and self.setup is not None:
-                out["Lab clock"] = fmt_si(self.setup.clock, "s")
+                clock = fmt_si(self.setup.clock, "s")
+                out["Lab clock"] = f"{clock} · {self.setup.clock_source}"
         acts = self.acts_on()
         out["Acts on"] = (
             ", ".join(f"{n} {name}{'' if n == 1 else 's'}" for name, n in acts.items())

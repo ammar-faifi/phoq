@@ -680,8 +680,11 @@ def report(setup: Setup, net: Network | None = None) -> dict:
 
 
 def _room(setup: Setup, warnings: list) -> dict | None:
-    """The room temperature controller's reading for the lab, with a warning when its
-    drive changes faster than a room drifts."""
+    """The room temperature controller's reading for the lab, with the lab clock and
+    where it comes from. It warns when MOD IN gets no voltage, when the room stops at
+    an end of its range, when the clock follows one of several time taggers that
+    disagree on a block's length, and when the drive changes faster than a room
+    drifts."""
     room = setup.room
     if room is None:
         return None
@@ -708,6 +711,8 @@ def _room(setup: Setup, warnings: list) -> dict | None:
                 ),
             }
         )
+    if setup.clock_warning and room.moving():
+        warnings.append({"level": "warn", "text": setup.clock_warning})
     rate = room.drive_rate()
     if rate > FAST_DRIVE:
         gen, ch = room.drive()
@@ -727,6 +732,7 @@ def _room(setup: Setup, warnings: list) -> dict | None:
         "temperature": room.temperature,
         "setpoint": room.setpoint,
         "clock": setup.clock,
+        "clock_source": setup.clock_source,
         "driven": rate > 0,
     }
 

@@ -253,21 +253,112 @@ def test_how_the_stream_is_cut_into_records_changes_nothing():
     assert np.abs(both - whole).max() < 1e-8 * whole.max()
 
 
+def tagged(*slots: int) -> Setup:
+    """A 100 MHz pulsed laser on a detector per time tagger, each tagger recording
+    ``slots`` bins of 10 ns per block, and a room that an AWG drives."""
+    setup = Setup("stream")
+    laser = setup.add(Laser("LD-1", mode="pulsed", rep_rate=100e6, power_dbm=-70))
+    split = setup.add(Coupler("BS-1"))
+    setup.connect(laser.out, split.a1)
+    for k, n in enumerate(slots, start=1):
+        spd = setup.add(SinglePhotonDetector(f"SPD-{k}"))
+        cnt = setup.add(PhotonCounter(f"CNT-{k}", slots=n, sync_source="LD-1"))
+        setup.connect(split.ports[f"b{k}"], spd.inp)
+        setup.connect(spd.out, cnt.ch1)
+    room = setup.add(RoomTemperatureController("RTC-1", gain=0.01))
+    awg = setup.add(ArbitraryWaveformGenerator("AWG-1", ch1_freq=0.01))
+    setup.connect(awg.ch1, room.mod)
+    return setup
+
+
+def record_block(setup: Setup, block: int, **kw):
+    """Record block ``block`` of a protocol run with no parties; returns it."""
+    from phoq.parties import Experiment
+
+    exp = Experiment(setup, parties=[], **kw)
+    exp.block, exp._results = block, {}
+    exp._record(exp.counters())
+    return exp
+
+
 def test_a_protocol_block_sets_the_clock_on_the_taggers_stream():
     """Block k of a protocol run starts k blocks into the stream: 3 × 1000 bins of
     10 ns."""
+    setup = tagged(1000)
+    record_block(setup, 3)
+    assert setup.clock == pytest.approx(3 * 1000 * 10e-9)
+    assert setup.clock_source == "3 blocks × 10 µs, CNT-1's stream"
+    assert setup["RTC-1"].info()["Lab clock"] == "30 µs · " + setup.clock_source
+
+
+def test_a_block_period_spaces_the_blocks_on_the_lab_clock():
+    """With a block period the clock steps by it, whatever the taggers record: the
+    room drifts through the dead time between records too."""
+    setup = tagged(1000)
+    record_block(setup, 100, block_period=0.05)
+    assert setup.clock == pytest.approx(5.0)
+    assert setup.clock_source == "100 blocks × 50 ms block period"
+    assert setup["RTC-1"].temperature == pytest.approx(
+        REFERENCE_TEMPERATURE + 0.01 * math.sin(2 * math.pi * 0.01 * 5.0), abs=1e-12
+    )
+
+
+def test_a_block_period_shorter_than_a_record_is_refused():
     from phoq.parties import Experiment
 
-    setup = Setup("stream")
-    laser = setup.add(Laser("LD-1", mode="pulsed", rep_rate=100e6, power_dbm=-70))
-    spd = setup.add(SinglePhotonDetector("SPD-1"))
-    cnt = setup.add(PhotonCounter("CNT-1", slots=1000))
-    setup.connect(laser.out, spd.inp)
-    setup.connect(spd.out, cnt.ch1)
-    exp = Experiment(setup, parties=[])
-    exp.block, exp._results = 3, {}
-    exp._record(exp.counters())
-    assert setup.clock == pytest.approx(3 * 1000 * 10e-9)
+    setup = tagged(1000)
+    with pytest.raises(ValueError, match="shorter than CNT-1's record of 10 µs"):
+        Experiment(setup, parties=[], block_period=1e-6)
+    with pytest.raises(ValueError, match="time > 0 s"):
+        Experiment(setup, parties=[], block_period=0.0)
+    record_block(setup, 1, block_period=10e-6)  # a record without dead time is fine
+
+
+def test_a_record_outgrowing_the_block_period_steps_the_clock_and_warns():
+    """An edit during the run (more slots in the lab) can't stop the blocks: the clock
+    steps by the record, and the report says so."""
+    setup = tagged(1000)
+    exp = record_block(setup, 1, block_period=10e-6)
+    setup["CNT-1"].slots = 4000
+    exp.block = 3
+    with pytest.warns(RuntimeWarning, match="shorter than CNT-1's record of 40 µs"):
+        exp._record(exp.counters())
+    assert setup.clock == pytest.approx(3 * 40e-6)
+    assert setup.clock_source == "3 blocks × 40 µs, CNT-1's stream"
+    assert any("steps by the record" in w["text"] for w in report(setup)["warnings"])
+
+
+def test_the_lab_clock_says_where_it_comes_from():
+    """The script until a run takes over; setting the clock by hand hands it back."""
+    from phoq.parties import Experiment
+    from phoq.server import LabSession
+
+    setup = tagged(1000)
+    assert setup.clock_source == "set by the script"
+    Experiment(setup, parties=[]).start()  # named before the first block
+    assert setup.clock_source == "0 blocks × 10 µs, CNT-1's stream"
+    record_block(setup, 2)
+    assert setup.clock_source.endswith("CNT-1's stream")
+    setup.clock = 7.0
+    assert setup.clock_source == "set by the script"
+    assert report(setup)["room"]["clock_source"] == "set by the script"
+    LabSession(setup).tick(with_counters=False)
+    assert setup.clock_source == "wall clock"
+    assert setup["RTC-1"].info()["Lab clock"].endswith(" · wall clock")
+
+
+def test_taggers_recording_different_lengths_warn():
+    """Their streams part block by block, and the clock follows the longest record."""
+    setup = tagged(1000, 400)
+    with pytest.warns(RuntimeWarning, match="different lengths per block"):
+        record_block(setup, 2)
+    assert setup.clock == pytest.approx(2 * 1000 * 10e-9)
+    assert setup.clock_source == "2 blocks × 10 µs, CNT-1's stream"
+    texts = [w["text"] for w in report(setup)["warnings"]]
+    assert any("CNT-1 10 µs, CNT-2 4 µs" in t and "CNT-1's." in t for t in texts)
+    # with a block period no tagger sets the clock, so nothing to warn about
+    record_block(setup, 2, block_period=1e-3)
+    assert not any("different lengths" in w["text"] for w in report(setup)["warnings"])
 
 
 def test_the_room_stops_at_the_ends_of_its_range():

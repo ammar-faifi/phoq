@@ -29,6 +29,7 @@ examples/mpqkd``.
 
 from __future__ import annotations
 
+import math
 import pickle
 import queue
 import secrets
@@ -50,6 +51,7 @@ from .core import Component, Setup
 from .engine import trace
 from .instruments import CounterResult, PhotonCounter
 from .loading import import_source, locate
+from .units import fmt_si
 
 PARTY_REGISTRY: list[type[Party]] = []
 BASE_PORT = 5550
@@ -67,6 +69,47 @@ def free_port(preferred: int) -> int:
             except OSError:
                 continue
     raise OSError("no free TCP port on localhost")
+
+
+def _joined(names: list[str]) -> str:
+    """Names as a sentence lists them: "A", "A and B", "A, B and C"."""
+    if len(names) < 2:
+        return "".join(names)
+    return f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def running_counters(setup: Setup) -> list[PhotonCounter]:
+    """The time taggers that record in a protocol run: running, with a cable in."""
+    return [
+        c
+        for c in setup.of_type(PhotonCounter)
+        if c.running and any(p.peer for p in c.ports.values())
+    ]
+
+
+def _records(setup: Setup, net) -> tuple[dict[str, float], float, str]:
+    """How long each running time tagger records per block [s], the longest record,
+    and the taggers that record it."""
+    records = {c.name: c.slots * c.bin_time(net) for c in running_counters(setup)}
+    length = max(records.values(), default=0.0)
+    longest = _joined([n for n, r in records.items() if math.isclose(r, length)])
+    return records, length, longest
+
+
+def check_block_period(setup: Setup, block_period: float | None) -> None:
+    """Refuse a block period that is not a time > 0, or that is shorter than a time
+    tagger's record, since the blocks would then overlap in time."""
+    if block_period is None:
+        return
+    if not block_period > 0:
+        raise ValueError(f"a block period is a time > 0 s, not {block_period!r}")
+    _, length, longest = _records(setup, trace(setup))
+    if block_period < length and not math.isclose(block_period, length):
+        raise ValueError(
+            f"a block period of {fmt_si(block_period, 's')} is shorter than"
+            f" {longest}'s record of {fmt_si(length, 's')}: the blocks would overlap"
+            " in time"
+        )
 
 
 # ---- messages on the classical channel -----------------------------------------------
@@ -526,8 +569,16 @@ class Experiment:
         blocks_ahead: int = 2,
         lock=None,
         sources: dict | None = None,
+        block_period: float | None = None,
     ):
+        check_block_period(setup, block_period)
         self.setup = setup
+        self.block_period = block_period
+        """Time from one block's start to the next [s]. The lab clock steps by it, so a
+        room that an AWG drives also drifts through the dead time between records
+        (sifting, processing). None steps by the longest record: the time taggers'
+        stream, without gaps."""
+
         self.rng = np.random.default_rng(seed if seed is not None else setup.seed)
         self.lock = lock or threading.RLock()
         self.authkey = authkey or secrets.token_bytes(16)
@@ -615,6 +666,8 @@ class Experiment:
 
     # ---- lifecycle -------------------------------------------------------------------
     def start(self, timeout: float = 60.0) -> None:
+        with self.lock:  # the lab clock names its source before the first block
+            self._set_clock(trace(self.setup))
         for w in self.workers:
             w.start()
         end = time.monotonic() + timeout
@@ -628,11 +681,7 @@ class Experiment:
             w.stop()
 
     def counters(self) -> list[PhotonCounter]:
-        return [
-            c
-            for c in self.setup.of_type(PhotonCounter)
-            if c.running and any(p.peer for p in c.ports.values())
-        ]
+        return running_counters(self.setup)
 
     def block_size(self) -> int:
         return max([c.slots for c in self.counters()] + [0])
@@ -701,16 +750,10 @@ class Experiment:
         the tasks."""
         with self.lock:
             net = trace(self.setup)
-            # the lab clock follows the taggers' stream: this block starts where the
-            # last one ended, so a room that an AWG drives drifts through the run
-            length = max(
-                (c.slots * c.bin_time(net) for c in self.counters()), default=0
-            )
-            clock = self.block * length
-            if clock != self.setup.clock:
-                self.setup.clock = clock
-                if self.setup.room is not None:
-                    net = trace(self.setup)
+            # the lab clock steps block by block, so a room that an AWG drives drifts
+            # through the run
+            if self._set_clock(net) and self.setup.room is not None:
+                net = trace(self.setup)
             for cnt in counters:
                 res = cnt.acquire(net, self.rng, start=self.block * cnt.slots)
                 res.seq = self.block
@@ -721,6 +764,53 @@ class Experiment:
                 for t in self.task_workers:
                     if t.task.accepts(cnt.name):
                         t.send(res)
+
+    def _set_clock(self, net) -> bool:
+        """Set the lab clock to this block's start and say where it comes from; True
+        when it moved."""
+        clock, source, warning = self._clock(net)
+        moved = clock != self.setup.clock
+        self.setup.clock = clock
+        self.setup.clock_source, self.setup.clock_warning = source, warning
+        room = self.setup.room
+        if warning and room is not None and room.moving():
+            warnings.warn(warning, RuntimeWarning, stacklevel=3)
+        return moved
+
+    def _clock(self, net) -> tuple[float, str, str | None]:
+        """The lab clock at this block's start [s], where it comes from, and a warning
+        when it may mislead. Block k starts k block periods in or, without a period,
+        where the time taggers' stream left off: k times the longest record. A record
+        that outgrows the period during the run (an edit in the lab) sets the step
+        instead, since the blocks would otherwise overlap in time; so does the longest
+        of several time taggers that disagree on how long a block lasts."""
+        records, length, longest = _records(self.setup, net)
+        blocks = f"{self.block:,} block{'' if self.block == 1 else 's'}"
+        period = self.block_period
+        if period is not None and (period > length or math.isclose(period, length)):
+            source = f"{blocks} × {fmt_si(period, 's')} block period"
+            return self.block * period, source, None
+        if not records:
+            return 0.0, "no time tagger records, so it stays at 0", None
+        source = f"{blocks} × {fmt_si(length, 's')}, {longest}'s stream"
+        if period is not None:
+            return (
+                self.block * length,
+                source,
+                f"The block period, {fmt_si(period, 's')}, is shorter than {longest}'s"
+                f" record of {fmt_si(length, 's')}. The lab clock, which the room"
+                " drifts on, steps by the record instead, since blocks can't overlap"
+                " in time.",
+            )
+        if all(math.isclose(r, length) for r in records.values()):
+            return self.block * length, source, None
+        each = ", ".join(f"{n} {fmt_si(r, 's')}" for n, r in records.items())
+        warning = (
+            f"The time taggers record different lengths per block ({each}), so their"
+            " streams part block by block. The lab clock, which the room drifts on,"
+            f" follows the longest: {longest}'s."
+        )
+        return self.block * length, source, warning
 
     def echo(self, stream=None) -> None:
         echo_lines(self.workers, stream)
@@ -755,7 +845,9 @@ class Experiment:
         ``timeout`` is how long a block may take: a run goes on for as long as its
         blocks keep coming, and gives up only when none has come for ``timeout``
         seconds, a party being stuck. A run that ends before its last block says why,
-        printed with ``echo`` or as a warning, and keeps it in ``stopped``.
+        printed with ``echo`` or as a warning, and keeps it in ``stopped``. With
+        ``echo`` and a room that an AWG drives, it ends with the lab clock at the last
+        block and where it comes from.
         """
         self.start()
         self.stopped = None
@@ -784,6 +876,12 @@ class Experiment:
             self.stop()
             if echo:
                 self.echo()
+        room = self.setup.room if echo else None
+        if room is not None and room.moving():
+            print(
+                f"\n{room.name}'s lab clock at the last block:"
+                f" {fmt_si(self.setup.clock, 's')} · {self.setup.clock_source}"
+            )
         if self.stopped:
             note = f"stopped after {self.block:,} of {blocks:,} blocks: {self.stopped}"
             if echo:

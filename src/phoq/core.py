@@ -28,6 +28,9 @@ from typing import Any, ClassVar, NamedTuple
 
 _MISSING = object()
 
+SCRIPT_CLOCK = "set by the script"
+"""``Setup.clock_source`` while only the script sets the lab clock."""
+
 
 class Param:
     """A validated, self-describing component setting.
@@ -483,9 +486,17 @@ class Setup:
         self.seed = seed
         self.components: dict[str, Component] = {}
         self._listeners: list[Callable] = []
-        self.clock = 0.0
-        """The lab's time [s]: when a room temperature that an AWG drives is read. The
-        lab server runs it with the wall clock; a script sets it."""
+        self._clock = 0.0
+        """The lab clock's reading [s]; see ``clock``."""
+
+        self.clock_source = SCRIPT_CLOCK
+        """Where the lab clock comes from, shown next to it on the room temperature
+        controller: the script, the lab server's wall clock, or a protocol run's
+        blocks."""
+
+        self.clock_warning: str | None = None
+        """Why the lab clock may mislead, when it may: a protocol run whose time taggers
+        record different lengths per block."""
 
         self.room: Component | None = None
         """The :class:`~phoq.RoomTemperatureController`, if the setup has one."""
@@ -781,6 +792,18 @@ class Setup:
             fn(event, component, param)
 
     # ---- the room --------------------------------------------------------------------
+    @property
+    def clock(self) -> float:
+        """The lab's time [s]: when a room temperature that an AWG drives is read. A
+        script sets it; the lab server runs it with the wall clock, and a protocol run
+        steps it block by block. Each says so in ``clock_source``."""
+        return self._clock
+
+    @clock.setter
+    def clock(self, t: float) -> None:
+        self._clock = float(t)
+        self.clock_source, self.clock_warning = SCRIPT_CLOCK, None
+
     def room_temperature(self) -> float:
         """The room's temperature [°C] at the lab clock: the
         :class:`~phoq.RoomTemperatureController`'s, or the reference temperature

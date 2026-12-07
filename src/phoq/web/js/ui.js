@@ -406,7 +406,10 @@ export class UI {
     const rows = Object.entries(comp.info ?? {});
     const room = lab.report?.room;
     if (room?.name === comp.name) {   // the drifting room: from every report, not the last state
-      const live = { 'Room temperature': `${room.temperature.toFixed(3)} °C`, 'Lab clock': fmtSI(room.clock, 's') };
+      const live = {
+        'Room temperature': `${room.temperature.toFixed(3)} °C`,
+        'Lab clock': `${fmtSI(room.clock, 's')} · ${room.clock_source}`,
+      };
       for (const r of rows) if (r[0] in live) r[1] = live[r[0]];
     }
     const det = lab.report?.detectors?.[comp.name];
