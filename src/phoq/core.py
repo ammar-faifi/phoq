@@ -494,8 +494,13 @@ class Setup:
         """(clock, °C) of the last reading of the room temperature, kept until the clock
         moves or anything in the setup changes."""
 
-        self._at_reference = False
-        """Inside ``at_reference()``: the room reads as the reference temperature."""
+        self._held: float | None = None
+        """Inside ``held_at(T)``: the room reads T [°C] whatever drives it."""
+
+        self._room_traces = None
+        """The network traced at the reference temperature and 1 K above it, kept until
+        anything in the setup changes: they give each path's drift and its delay per
+        kelvin."""
 
     # ---- building --------------------------------------------------------------------
     def add(self, *components: Component):
@@ -771,6 +776,7 @@ class Setup:
         self, event: str, component: Component | None = None, param: str | None = None
     ) -> None:
         self._room_at = None
+        self._room_traces = None
         for fn in list(self._listeners):
             fn(event, component, param)
 
@@ -779,7 +785,9 @@ class Setup:
         """The room's temperature [°C] at the lab clock: the
         :class:`~phoq.RoomTemperatureController`'s, or the reference temperature
         (``phoq.units.REFERENCE_TEMPERATURE``) without one. Every part sits at it."""
-        if self.room is None or self._at_reference:
+        if self._held is not None:
+            return self._held
+        if self.room is None:
             from .units import REFERENCE_TEMPERATURE
 
             return REFERENCE_TEMPERATURE
@@ -788,14 +796,20 @@ class Setup:
         return self._room_at[1]
 
     @contextmanager
-    def at_reference(self):
-        """Within the block the room reads as the reference temperature: the bench as
-        it was calibrated."""
-        keep, self._at_reference = self._at_reference, True
+    def held_at(self, temperature: float):
+        """Within the block the room reads ``temperature`` [°C], whatever drives it."""
+        keep, self._held = self._held, temperature
         try:
             yield self
         finally:
-            self._at_reference = keep
+            self._held = keep
+
+    def at_reference(self):
+        """Within the block the room reads as the reference temperature: the bench as
+        it was calibrated."""
+        from .units import REFERENCE_TEMPERATURE
+
+        return self.held_at(REFERENCE_TEMPERATURE)
 
     # ---- persistence -----------------------------------------------------------------
     def to_dict(self, full: bool = False) -> dict:

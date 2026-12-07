@@ -12,6 +12,7 @@ import pytest
 
 from phoq import (
     ArbitraryWaveformGenerator,
+    Coupler,
     DCPowerSupply,
     Fiber,
     FiberSpool,
@@ -174,8 +175,99 @@ def test_a_fast_drive_warns():
     assert not any("RTC-1" in w["text"] for w in report(setup)["warnings"])
     awg.ch1_freq = 10.0
     out = report(setup)
-    assert any("RTC-1 reads MOD IN" in w["text"] for w in out["warnings"])
+    assert any("faster than any room drifts" in w["text"] for w in out["warnings"])
     assert out["room"]["driven"] and out["room"]["name"] == "RTC-1"
+
+
+def test_time_lapse_runs_the_drive_faster_than_the_clock():
+    setup = Setup("lapse")
+    room = setup.add(RoomTemperatureController("RTC-1", gain=0.5, time_lapse=100.0))
+    awg = setup.add(
+        ArbitraryWaveformGenerator("AWG-1", ch1_shape="sine", ch1_freq=0.01)
+    )
+    setup.connect(awg.ch1, room.mod)
+    for t in (0.0, 0.25, 0.5, 1.7):
+        setup.clock = t
+        want = REFERENCE_TEMPERATURE + 0.5 * math.sin(2 * math.pi * 0.01 * 100 * t)
+        assert room.temperature == pytest.approx(want, abs=1e-12)
+
+
+def unbalanced_mzi(lapse: float = 1e5):
+    """A CW MZI whose arms differ by 2 m of cord, in a room that AWG-1 ramps by 1 K per
+    volt, from −1 V, over 10 s of the room's time: 100 µs of the lab's at 10⁵×."""
+    setup = Setup("unbalanced MZI", seed=1)
+    laser = setup.add(Laser("LD-1", mode="cw", power_dbm=0.0, linewidth=0.0))
+    bs1, bs2 = setup.add(Coupler("BS-1"), Coupler("BS-2"))
+    pd = setup.add(Photodiode("PD-1"))
+    setup.connect(laser.out, bs1.a1)
+    setup.connect(bs1.b1, bs2.a1, length=1.0)
+    setup.connect(bs1.b2, bs2.a2, length=3.0)
+    setup.connect(bs2.b1, pd.inp)
+    setup.terminate_spares()
+    room = setup.add(RoomTemperatureController("RTC-1", time_lapse=lapse))
+    awg = setup.add(
+        ArbitraryWaveformGenerator(
+            "AWG-1", ch1_shape="ramp", ch1_freq=0.1, ch1_vpp=2.0, ch2_enabled=False
+        )
+    )
+    setup.connect(awg.ch1, room.mod)
+    return setup
+
+
+def powers(setup: Setup, t: np.ndarray, dt: float) -> np.ndarray:
+    """PD-1's power over the record t, synthesized."""
+    pd = setup["PD-1"]
+    fields = synthesize(trace(setup), [pd], t, dt, np.random.default_rng(2))[pd]
+    return sum(np.abs(E) ** 2 for E in fields.values())
+
+
+def test_within_a_record_each_sample_sees_the_room_at_its_own_time():
+    """Over 10 µs the room warms by 0.2 K: the arms' phase walks 18 rad, about three
+    fringes, and every sample matches the steady state with the room held at its
+    temperature at that sample."""
+    setup = unbalanced_mzi()
+    dt, room = 10e-9, setup["RTC-1"]
+    t = np.arange(1000) * dt
+    got = powers(setup, t, dt)
+    for k in (0, 137, 500, 868, 999):
+        with setup.held_at(room.temperature_at(t[k])):
+            want = report(setup)["detectors"]["PD-1"]["power"]
+        assert got[k] == pytest.approx(want, rel=2e-3, abs=1e-6 * want + 1e-12)
+    crossings = np.flatnonzero(np.diff(np.sign(got - got.mean())))
+    assert 4 <= len(crossings) <= 8  # three fringes
+
+
+def test_how_the_stream_is_cut_into_records_changes_nothing():
+    """One record of 20 µs, or two of 10 µs with the clock at each one's start: the
+    same powers sample by sample."""
+    setup = unbalanced_mzi()
+    dt = 10e-9
+    t = np.arange(2000) * dt
+    whole = powers(setup, t, dt)
+    setup.clock = 0.0
+    first = powers(setup, t[:1000], dt)
+    setup.clock = t[1000]
+    second = powers(setup, t[1000:], dt)
+    # the arms' phases run to 10⁷ rad before the modulo 2π: 10⁻⁹ of rounding
+    both = np.concatenate([first, second])
+    assert np.abs(both - whole).max() < 1e-8 * whole.max()
+
+
+def test_a_protocol_block_sets_the_clock_on_the_taggers_stream():
+    """Block k of a protocol run starts k blocks into the stream: 3 × 1000 bins of
+    10 ns."""
+    from phoq.parties import Experiment
+
+    setup = Setup("stream")
+    laser = setup.add(Laser("LD-1", mode="pulsed", rep_rate=100e6, power_dbm=-70))
+    spd = setup.add(SinglePhotonDetector("SPD-1"))
+    cnt = setup.add(PhotonCounter("CNT-1", slots=1000))
+    setup.connect(laser.out, spd.inp)
+    setup.connect(spd.out, cnt.ch1)
+    exp = Experiment(setup, parties=[])
+    exp.block, exp._results = 3, {}
+    exp._record(exp.counters())
+    assert setup.clock == pytest.approx(3 * 1000 * 10e-9)
 
 
 def test_the_room_stops_at_the_ends_of_its_range():

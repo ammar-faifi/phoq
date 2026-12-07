@@ -701,6 +701,16 @@ class Experiment:
         the tasks."""
         with self.lock:
             net = trace(self.setup)
+            # the lab clock follows the taggers' stream: this block starts where the
+            # last one ended, so a room that an AWG drives drifts through the run
+            length = max(
+                (c.slots * c.bin_time(net) for c in self.counters()), default=0
+            )
+            clock = self.block * length
+            if clock != self.setup.clock:
+                self.setup.clock = clock
+                if self.setup.room is not None:
+                    net = trace(self.setup)
             for cnt in counters:
                 res = cnt.acquire(net, self.rng, start=self.block * cnt.slots)
                 res.seq = self.block

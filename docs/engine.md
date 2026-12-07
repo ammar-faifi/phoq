@@ -115,11 +115,17 @@ class Path:
     sites: tuple          # where it reflected, in order: (label, the open port's path or None)
     drift: float          # what the room's temperature adds to delay [s]; 0 at the reference
     mod_drifts: tuple     # the same at each modulator of mods
+    delay_per_kelvin: float      # how much delay grows per kelvin of the room [s/K]
+    mod_delay_per_kelvin: tuple  # the same at each modulator of mods
 ```
 
-`drift` and `mod_drifts` come from a second trace at the reference temperature, run only when a
-`RoomTemperatureController` holds the room away from it. Calibrations made at the reference (a
-time tagger's `compensate_delay`, an AWG's *aligned* time base) leave them uncorrected.
+The four room fields come from the network traced at the reference temperature and 1 K above
+it, kept until the setup changes, and are filled only while a `RoomTemperatureController` drives
+the room or holds it away from the reference. Calibrations made at the reference (a time
+tagger's `compensate_delay`, an AWG's *aligned* time base) leave `drift` uncorrected. Within a
+record `synthesize()` follows a driven room sample by sample: each path's emission time slides by
+`delay_per_kelvin` × the room's change from the traced temperature, and its carrier phase by 2πν
+times that.
 
 The tracer is a depth-first search with an explicit stack. Each entry is the port the light is
 about to leave through, the amplitude and delay so far, the modulators met, a hop count, a
@@ -556,10 +562,11 @@ with the time average of synthesized fields: 0.1085 mW against 0.1091 ± 0.0016 
   need for polarization controllers; interferometers have perfect polarization overlap.
 - No chromatic dispersion: fiber adds loss, phase and a group delay, but pulses do not broaden.
 - No nonlinearity (self-phase modulation, Brillouin, Raman) and no Rayleigh backscattering.
-- Fiber phase moves only with the room's temperature, which a `RoomTemperatureController` sets and
-  which holds still within a record: there is no acoustic phase drift, and without a controller an
-  interferometer's bias phase never wanders (the delayed self-homodyne needs an explicit phase step
-  for that reason).
+- Fiber phase moves only with the room's temperature, which a `RoomTemperatureController` sets:
+  there is no acoustic phase drift, and without a controller an interferometer's bias phase never
+  wanders (the delayed self-homodyne needs an explicit phase step for that reason). The room
+  reaches every part at once, with no thermal lag, and a path sees it at the time its light is
+  detected, not while the light crosses the fiber.
 - Couplers, attenuators, isolators and modulators are wavelength-independent; only fiber loss,
   detector responsivity and single-photon-detector efficiency depend on λ.
 - At most two reflections per path: one Fabry–Pérot pass, no third reflection and no resummed

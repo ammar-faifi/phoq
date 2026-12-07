@@ -10,8 +10,8 @@ from .core import Component, Param
 from .units import REFERENCE_TEMPERATURE, fmt_si
 
 FAST_DRIVE = 1.0
-"""[Hz] A drive faster than this is no room drift: the lab reads the room once per trace
-of the network (15 times a second in the lab), so the report warns."""
+"""[Hz] A drive on MOD IN faster than this is no room drift, and the report says so;
+phoq still follows it sample by sample."""
 
 ROOM_RANGE = (-20.0, 60.0)
 """[°C] What the room can reach, whatever MOD IN asks for: the setpoint's own range. The
@@ -24,10 +24,11 @@ class RoomTemperatureController(Component):
 
     The room is at ``setpoint`` plus ``gain`` times the voltage on ``mod``, a BNC input
     for an AWG channel: a slow sine, triangle or ramp there makes the room drift, and a
-    loaded pattern steps through a profile, one temperature per symbol. The drive is
-    read at the lab's clock ``setup.clock`` [s], once for each trace of the network, so
-    it is meant for drifts slower than a record: within one acquisition the room holds
-    still. The lab server runs the clock with the wall clock; a script sets it::
+    loaded pattern steps through a profile, one temperature per symbol. The drive runs
+    on the lab's clock ``setup.clock`` [s], sped up by ``time_lapse``. In a protocol run
+    the clock follows the time taggers' stream, block by block; elsewhere the lab server
+    runs it with the wall clock, and a script sets it. Within a record every sample sees
+    the room at its own time, so how the stream is cut into blocks changes nothing::
 
         room = setup.add(RoomTemperatureController(gain=0.1))  # 0.1 K per volt
         awg = setup.add(ArbitraryWaveformGenerator(ch1_shape="sine", ch1_freq=0.01))
@@ -78,6 +79,17 @@ class RoomTemperatureController(Component):
         display=("K/V", 1.0),
         doc="How far the room moves per volt on MOD IN",
     )
+    time_lapse = Param(
+        1.0,
+        label="Time lapse",
+        min=1.0,
+        max=1e9,
+        log=True,
+        doc=(
+            "How many times faster than the lab's clock the room runs through its drive,"
+            " to show a slow drift in a short run. 1 = real time"
+        ),
+    )
 
     def _build(self):
         self.add_port("mod", "electrical", "in", "MOD IN")
@@ -89,25 +101,35 @@ class RoomTemperatureController(Component):
             return None
         return peer.component, peer.name
 
-    def voltage_at(self, t: float) -> float:
-        """The voltage on MOD IN at lab time ``t`` [s]."""
+    def moving(self) -> bool:
+        """Whether the room changes with time: a time-varying drive on MOD IN."""
+        src = self.drive()
+        return src is not None and not src[0].is_static(src[1])
+
+    def voltages_at(self, t) -> np.ndarray:
+        """The voltage on MOD IN at lab times ``t`` [s]: the drive's output at
+        ``time_lapse`` times them."""
+        t = np.asarray(t, dtype=float)
         src = self.drive()
         if src is None:
-            return 0.0
+            return np.zeros(t.shape)
         gen, ch = src
         if gen.is_static(ch):
-            return float(gen.static_voltage(ch))
-        return float(np.asarray(gen.voltage(ch, np.array([float(t)])))[0])
+            return np.full(t.shape, float(gen.static_voltage(ch)))
+        return np.asarray(gen.voltage(ch, self.time_lapse * t), dtype=float)
 
     def asked_at(self, t: float) -> float:
         """What setpoint and MOD IN ask of the room at lab time ``t`` [s], in °C."""
-        return self.setpoint + self.gain * self.voltage_at(t)
+        return self.setpoint + self.gain * float(self.voltages_at([t])[0])
+
+    def temperatures_at(self, t) -> np.ndarray:
+        """The room's temperature [°C] at lab times ``t`` [s]: what is asked, within
+        ROOM_RANGE."""
+        return np.clip(self.setpoint + self.gain * self.voltages_at(t), *ROOM_RANGE)
 
     def temperature_at(self, t: float) -> float:
-        """The room's temperature [°C] at lab time ``t`` [s]: what is asked, within
-        ROOM_RANGE."""
-        lo, hi = ROOM_RANGE
-        return min(max(self.asked_at(t), lo), hi)
+        """The room's temperature [°C] at lab time ``t`` [s]."""
+        return float(self.temperatures_at([t])[0])
 
     @property
     def temperature(self) -> float:

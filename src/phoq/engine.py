@@ -33,6 +33,7 @@ from .modulators import _Modulator
 from .passive import OpticalDelayLine
 from .sources import Laser
 from .units import (
+    C0,
     FRESNEL,
     MISMATCH_LOSS_DB,
     REFERENCE_TEMPERATURE,
@@ -82,6 +83,13 @@ class Path:
     mod_drifts: tuple = ()
     """The same at each modulator of ``mods``, in order (empty: 0 at each)."""
 
+    delay_per_kelvin: float = 0.0
+    """How much ``delay`` grows per kelvin the room warms [s/K]: within a record the
+    delay and the phase follow the room sample by sample."""
+
+    mod_delay_per_kelvin: tuple = ()
+    """The same for the delay at each modulator of ``mods``."""
+
 
 @dataclass
 class Network:
@@ -100,6 +108,10 @@ class Network:
     )
     """Laser → {(own light?, reflection site or other laser's name)
     → W entering its output}."""
+
+    room: float | None = None
+    """The room's temperature the network was traced at [°C]; None without a room
+    temperature controller."""
 
     def delays(
         self,
@@ -265,23 +277,49 @@ def trace(setup: Setup) -> Network:
                 net, stack, src, peer, amp * math.sqrt(t), delay, mods, hops, refl, site
             )
     if setup.room is not None:
-        _mark_drift(setup, net)
+        net.room = setup.room_temperature()
+        _mark_room(setup, net)
     return net
 
 
-def _mark_drift(setup: Setup, net: Network) -> None:
-    """Mark each path with what the room's temperature adds to its delay, in all and at
-    each modulator: the same paths traced again at the reference temperature. The
-    temperature changes no loss, so both traces find the same paths in the same
-    order."""
-    if setup.room_temperature() == REFERENCE_TEMPERATURE:
+def _mark_room(setup: Setup, net: Network) -> None:
+    """Mark each path with what the room adds to its delay (``drift``) and how much more
+    per kelvin (``delay_per_kelvin``), in all and at each modulator. They come from the
+    same paths traced at the reference temperature and 1 K above it, kept until the
+    setup changes; the temperature changes no loss, so every trace finds the same paths
+    in the same order. A room held at the reference needs neither."""
+    if setup._held is not None:
+        return  # one of those traces
+    if net.room == REFERENCE_TEMPERATURE and not setup.room.moving():
         return
-    with setup.at_reference():
-        ref = trace(setup)
+    if setup._room_traces is None:
+        with setup.held_at(REFERENCE_TEMPERATURE):
+            ref = trace(setup)
+        with setup.held_at(REFERENCE_TEMPERATURE + 1.0):
+            warm = trace(setup)
+        setup._room_traces = (ref, warm)
+    ref, warm = setup._room_traces
     for d, paths in net.paths.items():
-        for p, q in zip(paths, ref.paths.get(d, []), strict=True):
+        refs, warms = ref.paths.get(d, []), warm.paths.get(d, [])
+        for p, q, w in zip(paths, refs, warms, strict=True):
             p.drift = p.delay - q.delay
-            p.mod_drifts = tuple(at - at0 for (_, at), (_, at0) in zip(p.mods, q.mods))
+            p.delay_per_kelvin = w.delay - q.delay
+            p.mod_drifts = tuple(at - a0 for (_, at), (_, a0) in zip(p.mods, q.mods))
+            p.mod_delay_per_kelvin = tuple(
+                a1 - a0 for (_, a1), (_, a0) in zip(w.mods, q.mods)
+            )
+
+
+def _room_motion(net: Network, detectors, t: np.ndarray):
+    """How far the room is above the temperature the network was traced at [K], at
+    each time of ``t``: the record's first sample sits at the lab clock. None when the
+    room holds still over the record."""
+    if net.room is None:
+        return None
+    setup = next(iter(detectors)).setup if detectors else None
+    if setup is None or setup.room is None or not setup.room.moving():
+        return None
+    return setup.room.temperatures_at(setup.clock + (t - t[0])) - net.room
 
 
 def _sites(before: tuple | None, here: str, open_port: str | None = None) -> tuple:
@@ -335,6 +373,10 @@ def synthesize(
     ``offsets`` shifts a detector's bins to [t + offset, t + offset + dt)
     (a time tagger's channel delay). All detectors still share one phase walk per laser,
     so their fields stay correlated.
+
+    A room that an AWG moves is followed sample by sample: each path's delay grows by
+    its ``delay_per_kelvin`` times how far the room is above the temperature it was
+    traced at, and its phase by 2πν times that.
     """
     out = {d: {} for d in detectors}
     by_source = defaultdict(list)
@@ -344,9 +386,17 @@ def synthesize(
     for gen in driving_generators(net, detectors):
         gen.start(rng)
     offsets = offsets or {}
+    warming = _room_motion(net, detectors, t)
     for src, items in by_source.items():
+        # what the room adds to each path's delay over the record: 0 if it holds still
+        slide = (
+            0.0
+            if warming is None
+            else np.array([p.delay_per_kelvin for _, p in items])[:, None] * warming
+        )
         delays = np.array([p.delay - offsets.get(d, 0.0) for d, p in items])
-        emit = t[None, :] - delays[:, None]  # emission time at the start of each bin
+        # emission time at the start of a bin
+        emit = t[None, :] - delays[:, None] - slide
         mid = emit + dt / 2  # …and at its center (pulse k sits at k/f)
         field_ = src.envelope(emit, dt) * np.exp(1j * src.phase(mid, rng))
         # the laser's intensity noise above the shot noise limit, if any
@@ -355,11 +405,16 @@ def synthesize(
             field_ = field_ * noise
         for k, (d, p) in enumerate(items):
             f = p.amp * field_[k]
+            if warming is not None:
+                # the carrier lags with the delay: 2πν per second of it
+                f = f * np.exp(-2j * math.pi * (C0 / src.wavelength) * slide[k])
             # a drive aligned to the pulses was calibrated at the reference
             # temperature: it serves the light as if emitted later by the drift
             drifts = p.mod_drifts or (0.0,) * len(p.mods)
-            for (mod, at), drift in zip(p.mods, drifts, strict=True):
-                f = f * mod.factor(mid[k] + at, mid[k] + drift)
+            slopes = p.mod_delay_per_kelvin or (0.0,) * len(p.mods)
+            for (mod, at), drift, slope in zip(p.mods, drifts, slopes, strict=True):
+                moved = 0.0 if warming is None else slope * warming
+                f = f * mod.factor(mid[k] + at + moved, mid[k] + drift + moved)
             acc = out[d]
             key = src.wavelength if len(d.inputs) == 1 else (p.port, src.wavelength)
             acc[key] = acc[key] + f if key in acc else f
@@ -660,10 +715,10 @@ def _room(setup: Setup, warnings: list) -> dict | None:
             {
                 "level": "warn",
                 "text": (
-                    f"{room.name} reads MOD IN once per trace of the network, at the"
-                    f" lab clock: {gen.name} {ch.upper()} at {fmt_si(rate, 'Hz')}"
-                    " changes faster than that, so each record sees one sample of it."
-                    f" A room drifts slower than {fmt_si(FAST_DRIVE, 'Hz')}."
+                    f"{gen.name} {ch.upper()} at {fmt_si(rate, 'Hz')} moves {room.name}'s"
+                    " room faster than any room drifts (below"
+                    f" {fmt_si(FAST_DRIVE, 'Hz')}): fine for a test, but no bench sees"
+                    " it."
                 ),
             }
         )

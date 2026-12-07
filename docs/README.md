@@ -663,7 +663,8 @@ Its settings:
 
 - `setpoint`, the room with nothing on its input: 23 °C, the reference temperature at which every
   part has its nominal values;
-- `gain`, how far the room moves per volt on its BNC input MOD IN (`mod`): 1 K/V.
+- `gain`, how far the room moves per volt on its BNC input MOD IN (`mod`): 1 K/V;
+- `time_lapse`, how many times faster than the lab's clock the room runs through its drive: 1×.
 
 The room is then at
 
@@ -678,11 +679,28 @@ channel frequencies go down to 1 µHz, and the lab's list starts at 1 mHz. A `DC
 offsets it. The room stops at −20 °C and 60 °C, the setpoint's range, and `report()` warns when it
 does.
 
-**The lab clock.** The room is read at the lab's time, `setup.clock` [s], once for each trace of the
-network. Within one acquisition it therefore holds still, and the drive is meant for drifts slower
-than a record. `phoq serve` runs the clock with the wall clock and reads the room 15 times a second,
-so a drift on MOD IN plays out in real time; a script sets `setup.clock` itself. `report()` warns
-when the drive is faster than 1 Hz, and reports the room under `"room"`.
+**The lab clock.** A record's own time grid starts again near t = 0 at every acquisition, and a
+time tagger's blocks follow one another without gaps. Neither says when, in the lab, a record is
+taken, and that is what a drift needs. `setup.clock` [s] is that time: the moment a record's
+first sample is taken. Every sample after it sees the room at its own time, clock + (t − t₀),
+sped up by the time lapse. The room is therefore not held still within a record: each path's
+delay and phase follow it sample by sample, by the path's delay per kelvin (`delay_per_kelvin`
+on each traced path). How a stream is cut into records changes nothing. Where the clock comes
+from:
+
+| Run | Lab clock |
+| --- | --- |
+| A protocol (`phoq run --protocol …`, or `phoq serve --protocol …`) | the time taggers' stream: block k starts k blocks in (k × slots × bin time), so 100 blocks of 200 µs are 20 ms of the room's drive at 1× |
+| `phoq serve` without a protocol | the wall clock since the session started, read 15 times a second: a drift plays out in real time |
+| A script | whatever it sets `setup.clock` to; 0 until it does |
+
+At 1× a short run shows a real room's drift as it is: barely any in 20 ms of stream. `time_lapse`
+fast-forwards the room against the light. At 10⁶× a block of 200 µs covers 200 s of the drive,
+so a day of logged room temperature, loaded as a pattern at one point a minute, plays out in 432
+blocks. The arms' phase then walks within each block, which shows as a Doppler-like shift of the
+light, −ν·dτ/dt, and the bins average it. `report()` stays an instant, the room at the clock. It
+warns when the drive is faster than 1 Hz, which no room does, and reports the room under
+`"room"`.
 
 **What the room acts on.**
 
@@ -715,12 +733,15 @@ moves 374 ps per kelvin.
 clicks by what it adds to the delay, `compensate_delay` or not. Likewise an AWG's *aligned* time
 base meets pulse k with symbol k only at the reference: a warmer room shifts the pulses against
 the pattern. Each `Path` of the traced network carries the part of its delay that the room adds
-(`drift`, and `mod_drifts` at each modulator), from a second trace at the reference temperature
-that runs only when the room is away from it. A loop that holds a bench against the drift is
-the user's to write: read the clicks, then trim a channel's `chN_delay`.
+(`drift`, and `mod_drifts` at each modulator) and how much it grows per kelvin. Both come from
+the network traced at the reference temperature and 1 K above it. Those two traces are kept
+until the setup changes, and are needed only while the room is driven or away from the reference.
+A loop that holds a bench against the drift is the user's to write: read the clicks, then trim a
+channel's `chN_delay`.
 
-With the controller at its setpoint, nothing moves at all, and every example gives the same numbers
-as without it. `tests/test_room.py` checks this on the QRNG, a modulated photodiode link and the DLI.
+With the controller at its setpoint and nothing on MOD IN, nothing moves at all, and every example
+gives the same numbers as without it. `tests/test_room.py` checks this on the QRNG, a modulated
+photodiode link and the DLI.
 
 **Air.** At constant pressure the density of air, and with it n_air − 1, falls as 1/T. The air gap
 g that the delay line's dial opens therefore adds

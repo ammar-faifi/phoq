@@ -798,6 +798,16 @@ class PhotonCounter(Component):
 
         super().__init__(name, **params)
 
+    def bin_time(self, net: Network) -> float:
+        """How long one bin lasts [s]: 1/``bin_rate``, or the sync laser's period."""
+        dets = [
+            p.peer.component
+            for p in self.ports.values()
+            if p.peer is not None and isinstance(p.peer.component, SinglePhotonDetector)
+        ]
+        laser = _sync_laser(net, dets, self.sync_source)
+        return 1.0 / (self.bin_rate or (laser.rep_rate if laser else 1e6))
+
     def acquire(
         self, net: Network, rng: np.random.Generator, start: int | None = None
     ) -> CounterResult:

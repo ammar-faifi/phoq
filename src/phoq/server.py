@@ -224,9 +224,11 @@ class LabSession:
         """One streaming step: state (if changed), report, scope frames, counters."""
         msgs = []
         with self.lock:
-            # the lab clock runs with the wall clock: a room temperature that an AWG
-            # drives drifts in real time
-            self.setup.clock = time.monotonic() - self.started
+            # the lab clock runs with the wall clock, so a room temperature that an AWG
+            # drives drifts in real time; in a protocol run it follows the taggers'
+            # stream instead, block by block (Experiment._record)
+            if self.experiment is None:
+                self.setup.clock = time.monotonic() - self.started
             net = trace(self.setup)
             msgs.append({"type": "report", "report": report(self.setup, net)})
             for inst in self.setup.of_type(Oscilloscope):

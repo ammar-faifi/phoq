@@ -765,7 +765,9 @@ function drawRoomDisplay(display, comp, room) {
     if (w > room) { size *= room / w; g.font = `600 ${size}px ui-monospace, Menlo, monospace`; }
     g.fillText(text, 14, y);
   };
-  small(`SET ${comp.params.setpoint.toFixed(2)} °C`, c.height * 0.74);
+  const lapse = comp.params.time_lapse ?? 1;
+  const fast = lapse === 1 ? '' : ` · ×${lapse >= 1e4 ? lapse.toExponential(0).replace('e+', 'e') : lapse}`;
+  small(`SET ${comp.params.setpoint.toFixed(2)} °C${fast}`, c.height * 0.74);
   const mod = comp.ports.find((q) => q.name === 'mod')?.peer;
   small(mod ? `MOD ← ${mod.replace('.', ' ').toUpperCase()} · ${fmtSI(comp.params.gain, 'K/V')}` : 'MOD IN —', c.height * 0.9);
   tex.needsUpdate = true;
