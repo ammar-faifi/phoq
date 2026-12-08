@@ -21,9 +21,11 @@ air its dial opens (g), so its phase θ walks as
 5. drift         an AWG sine on MOD IN: PD-C along the lab clock, against
                  P(0)·[1 + V·cos(dθ/dT·ΔT(t))]/(1 + V) with V from check 3
 
-Within a record the room holds still: the controller reads MOD IN once per trace of the
-network, at the lab clock (``setup.clock``), which a script sets and the lab server runs
-with the wall clock.
+The lab clock, ``setup.clock``, says when the room is read: a script sets it, as check 5
+does, and the lab server runs it with the wall clock. ``report()`` reads the room at
+that instant. A record's first sample is taken at the clock and every later sample sees
+the room at its own time, so θ follows the room within a record too, though by less
+than 10 nrad over the scope's 10 ns record at this swing.
 """
 
 import cmath
