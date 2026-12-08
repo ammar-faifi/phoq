@@ -1,12 +1,16 @@
 """Data for the engine walkthrough: ``setup.run()`` on examples/modulated_link.py, a
-CW laser through an intensity modulator to a photodiode that a scope watches. The walk
-goes from Runner.run through trace() and _enter() to synthesize(), the modulator's
-drive_voltage() and transmission(), and Photodiode.detect(), every intermediate value
-kept. trace() runs as it is, with every _enter() call recorded; the rest is replayed
-line by line with the scope's own time grid and random draws, checked against each
-function and, at the end, against the CH1 and CH2 traces setup.run() itself
-returns."""
+CW laser through an intensity modulator to a photodiode that a scope watches, in a room
+an AWG swings. The walk goes from Runner.run through the room's temperature at the lab
+clock, trace() and _enter() with a patch cord's _span() at that temperature, and the two
+reference traces _mark_room() adds, to synthesize() with the room's motion over the
+record, the modulator's drive_voltage() and transmission(), and Photodiode.detect() with
+its load at the room's temperature, every intermediate value kept. trace() runs as it
+is, with every _enter() call recorded and tagged with the trace it belongs to; the rest
+is replayed line by line with the scope's own time grid and random draws, checked
+against each function and, at the end, against the CH1 and CH2 traces setup.run()
+itself returns."""
 
+import cmath
 import importlib
 import inspect
 import math
@@ -16,23 +20,31 @@ import numpy as np
 from scipy.signal import lfilter
 
 from phoq import engine as E
+from phoq.environment import ROOM_RANGE
 from phoq.loading import import_source
+from phoq.passive import _span
 from phoq.runner import instruments_of
-from phoq.units import K_B, Q_E, mating
+from phoq.units import C0, FIBER_TCD, K_B, Q_E, REFERENCE_TEMPERATURE, mating
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / "examples" / "modulated_link.py"
 REFS = {
     "run": "phoq.runner:Runner.run",
+    "temperatures_at": "phoq.environment:RoomTemperatureController.temperatures_at",
     "trace": "phoq.engine:trace",
     "_enter": "phoq.engine:_enter",
+    "_span": "phoq.passive:_span",
+    "_mark_room": "phoq.engine:_mark_room",
     "synthesize": "phoq.engine:synthesize",
+    "_room_motion": "phoq.engine:_room_motion",
     "drive_voltage": "phoq.modulators:_Modulator.drive_voltage",
     "transmission": "phoq.modulators:IntensityModulator.transmission",
     "detect": "phoq.detectors:Photodiode.detect",
+    "load_temperature": "phoq.detectors:Photodiode.load_temperature",
 }
 ANCHORS = {
     "run": ("run", "net = trace(self.setup)", "report=report(self.setup, net),", 0),
+    "room": ("temperatures_at", "return np.clip(", "return np.clip(", 0),
     "stack": ("trace", "net = Network()", "MIN_GAIN_TWICE_REFLECTED)", 2),
     "mating": ("trace", "t, r_back, _ = mating(", "amp * math.sqrt(t), delay", 1),
     "scatter": (
@@ -41,9 +53,15 @@ ANCHORS = {
         "(tr.port, amp * tr.amp",
         1,
     ),
+    "span": ("_span", "n = N_EFF + C0 * FIBER_TCD", "length * (FIBER_DELAY", 1),
     "path": ("_enter", "if isinstance(comp, _Detector):", "return", 0),
     "returned": ("_enter", "if isinstance(comp, Laser):", "net.returned[comp]", 1),
+    "traced": ("trace", "if setup.room is not None:", "_mark_room(setup, net)", 0),
+    "held": ("_mark_room", "if setup._held is not None:", "setup._room_traces =", 0),
+    "marks": ("_mark_room", "ref, warm = setup._room_traces", "a1 - a0 for", 1),
     "grid": ("synthesize", "out = {d: {} for d in detectors}", "gen.start(rng)", 0),
+    "motion": ("_room_motion", "if net.room is None:", "return setup.room.", 0),
+    "slide": ("synthesize", "warming = _room_motion(", "p.delay_per_kelvin", 1),
     "emit": ("synthesize", "delays = np.array(", "mid = emit + dt / 2", 0),
     "field": (
         "synthesize",
@@ -51,11 +69,23 @@ ANCHORS = {
         "field_ = field_ * noise",
         0,
     ),
-    "factor": ("synthesize", "f = p.amp * field_[k]", "f = f * mod.factor(", 0),
+    "factor": ("synthesize", "f = p.amp * field_[k]", "f = f * np.exp(-2j", 0),
+    "aligned": (
+        "synthesize",
+        "# a drive aligned to the pulses",
+        "f = f * mod.factor(",
+        0,
+    ),
     "volts": ("drive_voltage", "total = np.zeros(", "return total", 0),
     "cosine": ("transmission", "v = np.asarray(volts", "return 0.5 * (1.0 +", 0),
     "acc": ("synthesize", "acc = out[d]", "acc[key] = acc[key] + f", 0),
     "current": ("detect", "current = np.full(n,", "current += self.responsivity", 0),
+    "load": (
+        "load_temperature",
+        "return self.temperature",
+        "return self.temperature",
+        0,
+    ),
     "noise": ("detect", "density = (", "[alpha], [1.0, alpha - 1.0], out", 1),
     "acquire": ("run", "inst.acquire(net, self.rng)", "inst.acquire(net, self.rng)", 0),
 }
@@ -69,12 +99,18 @@ EVERY = 10
 ZOOM = (2000, 2200)
 """20 ns of bins at full resolution, for the noise."""
 
+LAG_TOLERANCE = 1e-15
+"""[s] How closely CH1's lag behind CH2, from sine fits, must match the path's delay
+less the drift up to IM-1 and half a bin, plus the pole's group delay: tight enough to
+tell the drift, tens of fs, from none."""
+
 
 def _source(ref: str) -> list[str]:
     module, qual = ref.split(":")
     obj = importlib.import_module(module)
     for part in qual.split("."):
         obj = getattr(obj, part)
+    obj = obj.fget if isinstance(obj, property) else obj  # a property: its getter
     return inspect.getsource(obj).rstrip("\n").split("\n")
 
 
@@ -116,11 +152,24 @@ def capture() -> dict:
     # Runner.run acquires every instrument in turn on one rng: the replay's draws are
     # setup.run()'s only if the scope is the one instrument
     assert [i.name for i in instruments_of(setup)] == ["OSC-1"]
-    ld, im, pd, osc, fg, psu = (
-        setup[n] for n in ("LD-1", "IM-1", "PD-1", "OSC-1", "FG-1", "PSU-1")
+    ld, im, pd, osc, fg, psu, room, fg2 = (
+        setup[n]
+        for n in ("LD-1", "IM-1", "PD-1", "OSC-1", "FG-1", "PSU-1", "RTC-1", "FG-2")
     )
+    cord = setup["FIB-1"]
 
-    # trace(), with every _enter() call recorded
+    # the room at the lab clock: temperatures_at() on FG-2 CH1's voltage there
+    clock = setup.clock
+    v_mod = room.voltages_at([clock])
+    t_room = np.clip(room.setpoint + room.gain * v_mod, *ROOM_RANGE)
+    assert np.array_equal(t_room, room.temperatures_at([clock]))
+    t_room = float(t_room[0])
+    assert t_room == setup.room_temperature() == room.temperature
+    swing_t = np.linspace(0.0, 1 / fg2.ch1_freq, 201)
+    swing = room.temperatures_at(swing_t)
+
+    # trace(), with every _enter() call recorded: those of the network setup.run()
+    # uses, and those of _mark_room()'s traces at 23 °C and 24 °C
     calls = []
     real_enter = E._enter
 
@@ -133,6 +182,7 @@ def capture() -> dict:
                 "refl": refl,
                 "mods": [[m.name, at] for m, at in mods],
                 "stack": len(stack),
+                "held": setup._held,
             }
         )
         real_enter(net, stack, src, port, amp, delay, mods, hops, refl, site)
@@ -142,13 +192,47 @@ def capture() -> dict:
         net = E.trace(setup)
     finally:
         E._enter = real_enter
+    ref_net, warm_net = setup._room_traces
+    count = {
+        held: sum(c["held"] == held for c in calls)
+        for held in (None, REFERENCE_TEMPERATURE, REFERENCE_TEMPERATURE + 1.0)
+    }
+    # the room changes no loss: each trace makes the same calls
+    assert len(set(count.values())) == 1 and sum(count.values()) == len(calls)
+    calls = [c for c in calls if c["held"] is None]
     (path,) = net.paths[pd]
     ((mod, at),) = path.mods
     assert mod is im and not path.reflections
+    assert net.room == t_room
     t_mate, r_back, _ = mating("FC/UPC", "FC/UPC")
-    cord = setup["FIB-1"]
     (through,) = cord.scatter(cord.ports["a"], ld.wavelength)
     (in_im,) = im.scatter(im.ports["p1"], ld.wavelength)
+
+    # FIB-1's _span() at the room's temperature, and at the reference
+    warming_now = cord.thermal_offset
+    assert warming_now == t_room - REFERENCE_TEMPERATURE
+    # the page says the room is above the reference, and warming
+    assert warming_now > 0, "the page's text wants the room above 23 °C"
+    amp_now, delay_now = _span(cord.length, ld.wavelength, warming=warming_now)
+    assert amp_now == through.amp and delay_now == through.delay
+    amp_ref, delay_ref = _span(cord.length, ld.wavelength)
+    # the phase n·2πL/λ, unwrapped: 2πν·FIBER_TCD per meter and kelvin
+    turn_per_k = 2 * math.pi * C0 * FIBER_TCD * cord.length / ld.wavelength
+    turned = cmath.phase(amp_ref / amp_now)
+    assert (
+        abs((turned - turn_per_k * warming_now + math.pi) % (2 * math.pi) - math.pi)
+        < 1e-6
+    )
+
+    # _mark_room(): what the room adds to the path, and how much more per kelvin
+    (q,) = ref_net.paths[pd]
+    (w,) = warm_net.paths[pd]
+    ((_, a0),) = q.mods
+    ((_, a1),) = w.mods
+    assert path.drift == path.delay - q.delay
+    assert path.delay_per_kelvin == w.delay - q.delay
+    assert path.mod_drifts == (at - a0,) and path.mod_delay_per_kelvin == (a1 - a0,)
+    (drift_im,), (slope_im,) = path.mod_drifts, path.mod_delay_per_kelvin
 
     # OSC-1.acquire() up to synthesize(): its grid and its first random draw (the
     # oscilloscope walkthrough follows these lines)
@@ -170,15 +254,25 @@ def capture() -> dict:
     gens = E.driving_generators(net, [pd])
     for gen in gens:
         gen.start(rng)
+    # _room_motion(): the record's first sample at the lab clock
+    warming = room.temperatures_at(setup.clock + (t - t[0])) - net.room
+    assert np.array_equal(warming, E._room_motion(net, [pd], t))
+    assert warming[-1] > 0, "the page's text wants the room warming over the record"
+    slide = np.array([path.delay_per_kelvin])[:, None] * warming
     delays = np.array([path.delay])
-    emit = t[None, :] - delays[:, None]
+    emit = t[None, :] - delays[:, None] - slide
     mid = emit + dts / 2
     env = ld.envelope(emit, dts)
     phi = ld.phase(mid, rng)
     field_ = env * np.exp(1j * phi)
     assert ld.intensity_factor(emit, dts, rng) is None  # no excess RIN
     f0 = path.amp * field_[0]
-    t_mod, t_emit = mid[0] + at, mid[0]
+    # the carrier lags with the slide
+    f0 = f0 * np.exp(-2j * math.pi * (C0 / ld.wavelength) * slide[0])
+    # FG-1's aligned time base, calibrated at the reference: the light that passes IM-1
+    # drift_im later meets the drive as if emitted that much later
+    moved = slope_im * warming
+    t_mod, t_emit = mid[0] + at + moved, mid[0] + drift_im + moved
     # drive_voltage(): rf, then bias
     v_rf = fg.voltage("ch1", t_mod, t_emit)
     v_bias = psu.voltage("ch1", t_mod, t_emit)
@@ -197,6 +291,10 @@ def capture() -> dict:
         ref[pd][ld.wavelength], field
     ), "replay differs from synthesize()"
     fields = {ld.wavelength: field}
+    # the slide against the resolution of the emission times themselves
+    still = t[None, :] - delays[:, None]
+    moved_emits = int(np.count_nonzero(emit != still))
+    assert moved_emits == 0, "the page says the slide moves no emission time"
 
     # Photodiode.detect(fields, dts, rng, t.size)
     before = rng.bit_generator.state
@@ -213,6 +311,8 @@ def capture() -> dict:
     out[pos] = out[pos] / (1 + (out[pos] / pd.saturation) ** 4) ** 0.25
     check.bit_generator.state = before
     assert np.array_equal(pd.detect(fields, dts, check, nsim), out)
+    # load_temperature: the photodiode's own temperature plus the room's offset
+    assert pd.load_temperature == pd.temperature + pd.thermal_offset
 
     # the rest of OSC-1.acquire(): each input through the front end, every k-th bin;
     # CH2 reads FG-1's CH2 at the scope's own time
@@ -235,10 +335,11 @@ def capture() -> dict:
     a2, p2, _ = _sine(t_s, ch2, f_rf)
     # CH1 is inverted: its phase is CH2's plus π, less the lag
     lag = ((p2 - (p1 + math.pi)) / (2 * math.pi * f_rf)) % (1 / f_rf)
-    # the drive is read at each bin's center, CH2 at its bins' starts; the pole's group
-    # delay at 10 MHz is (1 − α)/α bins
+    # the drive is read at each bin's center, CH2 at its bins' starts, and the aligned
+    # drive at the emission time plus the drift up to IM-1; the pole's group delay at
+    # 10 MHz is (1 − α)/α bins
     pole_delay = (1 - alpha) / alpha * dts
-    assert abs(lag - (path.delay - dts / 2 + pole_delay)) < 1e-12
+    assert abs(lag - (path.delay - drift_im - dts / 2 + pole_delay)) < LAG_TOLERANCE
 
     returned = net.returned[ld]
     route = [c for c in calls if c["refl"] == 0]
@@ -246,6 +347,7 @@ def capture() -> dict:
     z = slice(*ZOOM)
     rms_before = float(np.std((noisy - current)[warm:]))
     rms_after = float(np.std((out - current)[warm:]))
+    span_t = float(t[-1] - t[0])
     return {
         "lines": lines(),
         "nums": {
@@ -306,9 +408,11 @@ def capture() -> dict:
             "i_max": float(current[warm:].max()),
             "i_mean": float(current[warm:].mean()),
             "shot": float(2 * Q_E * current[warm:].mean()),
-            "thermal": 4 * K_B * pd.temperature / pd.load,
+            "thermal": 4 * K_B * pd.load_temperature / pd.load,
+            "thermal_ref": 4 * K_B * pd.temperature / pd.load,
             "load": pd.load,
             "temperature": pd.temperature,
+            "load_temperature": pd.load_temperature,
             "saturation": pd.saturation,
             "pd_bw": pd.bandwidth,
             "alpha": alpha,
@@ -325,12 +429,51 @@ def capture() -> dict:
             "triggered": bool(res.triggered),
             "every": EVERY,
             "zoom": list(ZOOM),
+            # the room
+            "clock": clock,
+            "clock_source": setup.clock_source,
+            "reference": REFERENCE_TEMPERATURE,
+            "room_range": list(ROOM_RANGE),
+            "setpoint": room.setpoint,
+            "gain": room.gain,
+            "time_lapse": room.time_lapse,
+            "mod_freq": fg2.ch1_freq,
+            "mod_vpp": fg2.ch1_vpp,
+            "v_mod": float(v_mod[0]),
+            "room": t_room,
+            "warming": warming_now,
+            "cord_len": cord.length,
+            "tcd": FIBER_TCD,
+            "cord_shift": delay_now - delay_ref,
+            "turn_per_k": turn_per_k,
+            "n_trace_calls": [count[None], count[REFERENCE_TEMPERATURE]],
+            "delay_ref": q.delay,
+            "delay_warm": w.delay,
+            "drift": path.drift,
+            "per_k": path.delay_per_kelvin,
+            "mod_drift": drift_im,
+            "mod_per_k": slope_im,
+            "record": span_t,
+            "motion_end": float(warming[-1]),
+            "rate": float(warming[-1]) / span_t,
+            "slide_max": float(np.max(np.abs(slide))),
+            "carrier_max": float(
+                2 * math.pi * (C0 / ld.wavelength) * np.max(np.abs(slide))
+            ),
+            "moved_max": float(np.max(np.abs(moved))),
+            "moved_emits": moved_emits,
+            "t_step": float(np.spacing(np.min(np.abs(emit)))),
         },
         "route": [
             {"port": c["port"], "w": c["w"], "delay": c["delay"], "mods": c["mods"]}
             for c in route
         ],
+        "swing_s": _r(swing_t, 6),
+        "swing_C": _r(swing, 7),
+        "warming_nK": _r(warming[sl] * 1e9, 5),
         "phase": _r(phi[0, sl] - phi[0, 0], 4),
+        # × amp and the carrier's lag, before the modulator
+        "amp_uW": _r(np.abs(f0[sl]) ** 2 * 1e6),
         "volts": _r(volts[sl], 5),
         "trans": _r(trans[sl], 5),
         "p_uW": _r(np.abs(field[sl]) ** 2 * 1e6),

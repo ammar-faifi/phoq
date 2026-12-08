@@ -98,7 +98,7 @@ Benches and measurements:
 - [delay_line.py](examples/delay_line.py): a pulse train split in two, one arm through a 1 km
   spool.
 - [modulated_link.py](examples/modulated_link.py): an intensity modulator at quadrature, driven
-  by the generator's sine.
+  by the generator's sine, in a room a second generator swings.
 - [connector_cascade.py](examples/connector_cascade.py): patch cords through mating sleeves, and
   what each mating costs.
 - [mzi_interference.py](examples/mzi_interference.py): a fiber Mach–Zehnder swept through its

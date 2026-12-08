@@ -469,6 +469,8 @@ def test_a_reference_room_changes_no_example():
         runs = []
         for room in (False, True):
             setup = Setup.load(examples / name)
+            if setup.room is not None:
+                setup.remove(setup.room)  # modulated_link.py's own, which an AWG drives
             if room:
                 setup.add(RoomTemperatureController("RTC-9"))
             results = Runner(setup, seed=3).run()
