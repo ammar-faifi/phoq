@@ -1,14 +1,15 @@
 """Data for the engine walkthrough: ``setup.run()`` on examples/modulated_link.py, a
-CW laser through an intensity modulator to a photodiode that a scope watches, in a room
-an AWG swings. The walk goes from Runner.run through the room's temperature at the lab
-clock, trace() and _enter() with a patch cord's _span() at that temperature, and the two
-reference traces _mark_room() adds, to synthesize() with the room's motion over the
-record, the modulator's drive_voltage() and transmission(), and Photodiode.detect() with
-its load at the room's temperature, every intermediate value kept. trace() runs as it
-is, with every _enter() call recorded and tagged with the trace it belongs to; the rest
-is replayed line by line with the scope's own time grid and random draws, checked
-against each function and, at the end, against the CH1 and CH2 traces setup.run()
-itself returns."""
+CW laser through an intensity modulator and a 10 km spool to a photodiode that a scope
+watches, in a room an AWG swings. The walk goes from Runner.run through the room's
+temperature at the lab clock, trace() and _enter() with the fiber's _span() at that
+temperature, and the two reference traces _mark_room() adds, to synthesize() with the
+room's motion over the record, the modulator's drive_voltage() and transmission(), and
+Photodiode.detect() with its load at the room's temperature, every intermediate value
+kept. trace() runs as it is, with every _enter() call recorded and tagged with the
+trace it belongs to; the rest is replayed line by line with the scope's own time grid
+and random draws, checked against each function and, at the end, against the CH1 and
+CH2 traces setup.run() itself returns. Last, fresh runs at other lab clocks show the
+room's drift in the scope's traces."""
 
 import cmath
 import importlib
@@ -99,6 +100,9 @@ EVERY = 10
 ZOOM = (2000, 2200)
 """20 ns of bins at full resolution, for the noise."""
 
+SWING_RUNS = 9
+"""Runs across one swing of FG-2, for the drift in the scope's traces."""
+
 LAG_TOLERANCE = 1e-15
 """[s] How closely CH1's lag behind CH2, from sine fits, must match the path's delay
 less the drift up to IM-1 and half a bin, plus the pole's group delay: tight enough to
@@ -156,7 +160,7 @@ def capture() -> dict:
         setup[n]
         for n in ("LD-1", "IM-1", "PD-1", "OSC-1", "FG-1", "PSU-1", "RTC-1", "FG-2")
     )
-    cord = setup["FIB-1"]
+    cord, spool = setup["FIB-1"], setup["SPL-1"]
 
     # the room at the lab clock: temperatures_at() on FG-2 CH1's voltage there
     clock = setup.clock
@@ -223,6 +227,21 @@ def capture() -> dict:
         abs((turned - turn_per_k * warming_now + math.pi) % (2 * math.pi) - math.pi)
         < 1e-6
     )
+
+    # SPL-1's _span(): 10 km and its splices, at the room's temperature and at the
+    # reference
+    (through_spl,) = spool.scatter(spool.ports["p1"], ld.wavelength)
+    spl_now = _span(spool.length, ld.wavelength, spool.splice_loss_db, warming_now)
+    assert spl_now == (through_spl.amp, through_spl.delay)
+    _, spl_ref = _span(spool.length, ld.wavelength, spool.splice_loss_db)
+    # the path's power: six matings, IM-1's loss, SPL-1's and the three cords'
+    matings = sum(1 for c in calls if c["refl"] == 0)
+    cords_t = math.prod(
+        abs(setup[n].scatter(setup[n].ports["a"], ld.wavelength)[0].amp) ** 2
+        for n in ("FIB-1", "FIB-2", "FIB-3")
+    )
+    gain = t_mate**matings * abs(in_im.amp) ** 2 * abs(through_spl.amp) ** 2 * cords_t
+    assert math.isclose(gain, abs(path.amp) ** 2, rel_tol=1e-12)
 
     # _mark_room(): what the room adds to the path, and how much more per kelvin
     (q,) = ref_net.paths[pd]
@@ -294,7 +313,9 @@ def capture() -> dict:
     # the slide against the resolution of the emission times themselves
     still = t[None, :] - delays[:, None]
     moved_emits = int(np.count_nonzero(emit != still))
-    assert moved_emits == 0, "the page says the slide moves no emission time"
+    # in units of a double's resolution there
+    moved_ulps = float(np.max(np.abs(emit - still) / np.spacing(np.abs(still))))
+    assert moved_emits > 0, "the page says the slide moves emission times"
 
     # Photodiode.detect(fields, dts, rng, t.size)
     before = rng.bit_generator.state
@@ -339,7 +360,37 @@ def capture() -> dict:
     # drive at the emission time plus the drift up to IM-1; the pole's group delay at
     # 10 MHz is (1 − α)/α bins
     pole_delay = (1 - alpha) / alpha * dts
-    assert abs(lag - (path.delay - drift_im - dts / 2 + pole_delay)) < LAG_TOLERANCE
+    period = 1 / f_rf
+    behind = path.delay - drift_im - dts / 2 + pole_delay
+    periods = math.floor(behind / period)
+    assert abs(lag - (behind - periods * period)) < LAG_TOLERANCE
+
+    # the same bench at other lab clocks over one swing of FG-2, each run with the
+    # setup's seed, so only the room changes: CH1's lag behind CH2 fitted to the scope's
+    # traces, against the run at 0 s, where the room is at 23 °C, and what the traced
+    # paths predict, the drift after IM-1
+    swing_bench = bench()
+    fit_ref = None
+    fit_clock = np.linspace(0.0, 1 / fg2.ch1_freq, SWING_RUNS)
+    fitted, predicted = [], []
+    for c in fit_clock:
+        swing_bench.clock = float(c)
+        res_c = swing_bench.run()["OSC-1"]
+        _, q1, _ = _sine(res_c.t, res_c["ch1"].data, f_rf)
+        _, q2, _ = _sine(res_c.t, res_c["ch2"].data, f_rf)
+        lag_c = ((q2 - (q1 + math.pi)) / (2 * math.pi * f_rf)) % period
+        fit_ref = lag_c if fit_ref is None else fit_ref
+        fitted.append((lag_c - fit_ref + period / 2) % period - period / 2)
+        (pc,) = E.trace(swing_bench).paths[swing_bench["PD-1"]]
+        predicted.append(pc.drift - pc.mod_drifts[0])
+    assert swing_bench.room.temperature_at(0.0) == REFERENCE_TEMPERATURE
+    line_clock = np.linspace(0.0, 1 / fg2.ch1_freq, 81)
+    line = []
+    for c in line_clock:
+        swing_bench.clock = float(c)
+        (pc,) = E.trace(swing_bench).paths[swing_bench["PD-1"]]
+        line.append(pc.drift - pc.mod_drifts[0])
+    fit_err = max(abs(a - b) for a, b in zip(fitted, predicted, strict=True))
 
     returned = net.returned[ld]
     route = [c for c in calls if c["refl"] == 0]
@@ -359,6 +410,14 @@ def capture() -> dict:
             "t_mate": t_mate,
             "r_back": r_back,
             "cord_delay": through.delay,
+            "spool_len": spool.length,
+            "spool_t": abs(through_spl.amp) ** 2,
+            "spool_db": -10 * math.log10(abs(through_spl.amp) ** 2),
+            "splice_db": spool.splice_loss_db,
+            "spool_delay": through_spl.delay,
+            "spool_shift": through_spl.delay - spl_ref,
+            "cords_t": cords_t,
+            "matings": matings,
             "cord_t": abs(through.amp) ** 2,
             "im_amp": in_im.amp,
             "il_db": im.insertion_loss_db,
@@ -462,6 +521,11 @@ def capture() -> dict:
             ),
             "moved_max": float(np.max(np.abs(moved))),
             "moved_emits": moved_emits,
+            "moved_ulps": moved_ulps,
+            "period": period,
+            "periods": periods,
+            "behind": behind,
+            "fit_err": fit_err,
             "t_step": float(np.spacing(np.min(np.abs(emit)))),
         },
         "route": [
@@ -474,6 +538,11 @@ def capture() -> dict:
         "phase": _r(phi[0, sl] - phi[0, 0], 4),
         # × amp and the carrier's lag, before the modulator
         "amp_uW": _r(np.abs(f0[sl]) ** 2 * 1e6),
+        # the drift in the scope's traces, across one swing of FG-2
+        "fit_clock": _r(fit_clock, 6),
+        "fit_ps": _r(np.array(fitted) * 1e12, 6),
+        "line_clock": _r(line_clock, 6),
+        "line_ps": _r(np.array(line) * 1e12, 6),
         "volts": _r(volts[sl], 5),
         "trans": _r(trans[sl], 5),
         "p_uW": _r(np.abs(field[sl]) ** 2 * 1e6),

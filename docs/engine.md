@@ -81,9 +81,9 @@ flowchart LR
 
 The lab's Help (?) window links an animated walkthrough of this pipeline, line by line, on
 `examples/modulated_link.py` (`walkthroughs/engine.html`). An AWG swings that bench's room, so the
-walkthrough also steps through where the room's temperature enters a run: `_span()` for the patch
-cords, `_mark_room()`'s two reference traces, `_room_motion()` over the record and the photodiode's
-`load_temperature`.
+walkthrough also steps through where the room's temperature enters a run: `_span()` for the fiber,
+`_mark_room()`'s two reference traces, `_room_motion()` over the record and the photodiode's
+`load_temperature`. Its last step finds the spool's drift in the scope's traces.
 
 `trace()` runs once per snapshot of the setup and depends only on the setup. Everything random
 happens afterward, in `synthesize()` and the detector and instrument models, so one `Network` can

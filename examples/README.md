@@ -50,7 +50,7 @@ window walks through COW vacuum's reading line by line, under "Time stamps".
 | --- | --- | --- |
 | [basic_link.py](basic_link.py) | Laser → patch cord → photodiode → oscilloscope | [Quick start](../README.md#quick-start) |
 | [delay_line.py](delay_line.py) | A coupler splits a pulse train; one arm runs through a 1 km spool | — |
-| [modulated_link.py](modulated_link.py) | An intensity modulator at quadrature, driven by the generator's 10 MHz sine, on the scope, in a room a second generator swings ±1 K every 1000 s | [Driving modulators](../docs/README.md#driving-modulators), [Room temperature](../docs/README.md#room-temperature) |
+| [modulated_link.py](modulated_link.py) | An intensity modulator at quadrature, driven by the generator's 10 MHz sine, over a 10 km spool to the scope, in a room a second generator swings ±1 K every 1000 s: CH1 slides ±374 ps against the drive | [Driving modulators](../docs/README.md#driving-modulators), [Room temperature](../docs/README.md#room-temperature) |
 | [connector_cascade.py](connector_cascade.py) | Patch cords cascaded through mating sleeves: what every connection costs | [Fiber connectors](../docs/README.md#fiber-connectors) |
 | [mzi_interference.py](mzi_interference.py) | A fiber Mach–Zehnder: the phase shifter swept, both output ports recorded | — |
 | [iq_modulator.py](iq_modulator.py) | 16-QAM from a dual-parallel MZM, read back by a homodyne receiver | [IQ modulator](../docs/README.md#iq-modulator) |

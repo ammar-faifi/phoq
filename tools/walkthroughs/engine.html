@@ -123,7 +123,7 @@ footer code { font-family: var(--font-mono); font-size: .92em; }
   <header class="top">
     <div class="eyebrow">phoq · src/phoq/engine.py · examples/modulated_link.py</div>
     <h1>Engine Run, Line by Line</h1>
-    <p class="lede">How phoq gets from a setup to the current a detector puts out, on the simplest bench with a modulator, <code>examples/modulated_link.py</code>, in a room that an AWG swings. The walk follows <code>setup.run()</code> through <code>trace()</code>, which finds every route the light takes, and <code>synthesize()</code>, which puts each route's field on a time grid, then through the modulator's <code>drive_voltage()</code> and <code>transmission()</code> to <code>Photodiode.detect()</code>. The room's code is in red: <code>temperatures_at()</code> turns the lab clock into a temperature, <code>_span()</code> sets a patch cord's delay and phase at it, <code>_mark_room()</code> marks what it adds to each path, and <code>_room_motion()</code> and <code>load_temperature</code> carry it into <code>synthesize()</code> and <code>detect()</code>. Every curve on the screen is the array that line produced: the lines were replayed with <code>setup.run()</code>'s own random draws, checked against the functions themselves, and give the CH1 trace <code>setup.run()</code> returns, sample for sample.</p>
+    <p class="lede">How phoq gets from a setup to the current a detector puts out, on a modulated link over a 10 km spool, <code>examples/modulated_link.py</code>, in a room that an AWG swings. The walk follows <code>setup.run()</code> through <code>trace()</code>, which finds every route the light takes, and <code>synthesize()</code>, which puts each route's field on a time grid, then through the modulator's <code>drive_voltage()</code> and <code>transmission()</code> to <code>Photodiode.detect()</code>. The room's code is in red: <code>temperatures_at()</code> turns the lab clock into a temperature, <code>_span()</code> sets the fiber's delay and phase at it, <code>_mark_room()</code> marks what it adds to each path, and <code>_room_motion()</code> and <code>load_temperature</code> carry it into <code>synthesize()</code> and <code>detect()</code>. The last step runs the bench again at other lab clocks, to find the room's drift in the scope's traces. Every curve on the screen is the array that line produced: the lines were replayed with <code>setup.run()</code>'s own random draws, checked against the functions themselves, and give the CH1 trace <code>setup.run()</code> returns, sample for sample.</p>
     <pre class="bench" id="bench"></pre>
   </header>
 
@@ -159,7 +159,7 @@ footer code { font-family: var(--font-mono); font-size: .92em; }
       </div>
     </div>
   </div>
-  <footer>Keys: ← and → step, Space plays or pauses. Data: the first <code>setup.run()</code> of <code>examples/modulated_link.py</code> as it stands, the first summary <code>uv run phoq run examples/modulated_link.py</code> prints: the setup's seed, so the same random start, phase walk and noise, and the lab clock the script sets, so the same room. The walk stops where the photocurrent reaches the scope; the oscilloscope walkthrough follows <code>acquire()</code> from there, <code>docs/engine.md</code> covers the engine in full, and the Room temperature section of <code>docs/README.md</code> covers the room.</footer>
+  <footer>Keys: ← and → step, Space plays or pauses. Data: the first <code>setup.run()</code> of <code>examples/modulated_link.py</code> as it stands, the first summary <code>uv run phoq run examples/modulated_link.py</code> prints: the setup's seed, so the same random start, phase walk and noise, and the lab clock the script sets, so the same room. The last step's runs repeat that seed at nine lab clocks. The walk stops where the photocurrent reaches the scope; the oscilloscope walkthrough follows <code>acquire()</code> from there, <code>docs/engine.md</code> covers the engine in full, and the Room temperature section of <code>docs/README.md</code> covers the room.</footer>
 </div>
 
 <script id="data" type="application/json">/*DATA*/</script>
@@ -269,10 +269,17 @@ const mHz = (f) => `${fx(f * 1e3, 0)} mHz`;
 const NU = 299792458 / N.wavelength;                  // the light's frequency [Hz]
 const turned = N.turn_per_k * N.warming;               // FIB-1's phase turn [rad]
 const loadPct = (N.load_temperature / N.temperature - 1) * 100;
-const behind = N.drift - N.mod_drift;                  // FIB-2's share: CH1 against CH2
+const behind = N.drift - N.mod_drift;                  // the room's share after IM-1: CH1 against CH2
+// a time in fs, ps, ns or µs, whichever unit holds it
+const tm = (s, d = 1) => { const a = Math.abs(s); return a < 1e-12 ? `${fx(s * 1e15, d)} fs` : a < 1e-9 ? `${fx(s * 1e12, d)} ps` : a < 1e-6 ? `${fx(s * 1e9, d)} ns` : `${fx(s * 1e6, d)} µs`; };
+const spoolTurn = N.turn_per_k * N.spool_len / N.cord_len;   // SPL-1's phase per kelvin [rad/K]
+const swing = Math.max(...D.line_ps.map(Math.abs));    // the lag's swing over FG-2's cycle [ps]
+const WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+const word = (n) => WORDS[n] ?? `${n}`;
+const km = (m) => `${fx(m / 1e3, 0)} km`;
 
 document.getElementById("bench").textContent =
-  `LD-1 CW ${fx(N.power_dbm, 0)} dBm (${uW(N.power)}) at ${(N.wavelength * 1e9).toFixed(0)} nm, ${(N.linewidth / 1e3).toFixed(0)} kHz linewidth → FIB-1 1 m → IM-1 (Vπ ${N.v_pi} V, ${N.extinction_db} dB extinction, ${N.il_db} dB loss) → FIB-2 1 m → PD-1 (${N.resp} A/W, ${N.pd_bw / 1e9} GHz, ${N.load} Ω) → OSC-1 CH1\n` +
+  `LD-1 CW ${fx(N.power_dbm, 0)} dBm (${uW(N.power)}) at ${(N.wavelength * 1e9).toFixed(0)} nm, ${(N.linewidth / 1e3).toFixed(0)} kHz linewidth → FIB-1 1 m → IM-1 (Vπ ${N.v_pi} V, ${N.extinction_db} dB extinction, ${N.il_db} dB loss) → FIB-2 1 m → SPL-1 ${km(N.spool_len)} → FIB-3 1 m → PD-1 (${N.resp} A/W, ${N.pd_bw / 1e9} GHz, ${N.load} Ω) → OSC-1 CH1\n` +
   `FG-1 CH1: ${N.rf_vpp} Vpp sine at ${MHz(N.rf_freq)} → IM-1 rf · PSU-1 CH1: ${N.bias.toFixed(3)} V = Vπ/2 → IM-1 bias · FG-1 CH2 → OSC-1 CH2\n` +
   `OSC-1: ${(N.timebase * 1e9).toFixed(0)} ns/div, ${N.fs / 1e9} GS/s, ${N.scope_bw / 1e9} GHz front end, sync trigger, CH1 ${(N.ch1_scale * 1e6).toFixed(0)} µA/div, CH2 ${N.ch2_scale} V/div; seed ${N.seed}\n` +
   `RTC-1: setpoint ${N.setpoint} °C, ${N.gain} K/V ← FG-2 CH1: ${N.mod_vpp} Vpp sine at ${mHz(N.mod_freq)} · lab clock ${N.clock} s, ${N.clock_source}: the room at ${degC(N.room)}`;
@@ -294,24 +301,24 @@ const S = [
   { m: "_enter", at: "scatter", sc: "bench", t: "scatter(): where the light goes next", route: 3, parts: ["IM-1"], card: ["FIB-1: a → b, |amp|² " + N.cord_t.toFixed(5) + ", +" + ns(N.cord_delay), "IM-1: p1 → p2, amp " + N.im_amp.toFixed(3) + " (" + N.il_db + " dB)", "      mods += (IM-1, " + ns(N.mod_at) + ")"],
     p: `_enter() first books the power at the port, for the lab's light-flow animation and its readouts. Then it asks the part where light entering that port goes: scatter() returns one Transfer per exit. FIB-1, a meter of fiber, sends it to its b end with a phase, no loss to speak of, and ${ns(N.cord_delay)} of delay, both at the room's temperature. IM-1 adds its ${N.il_db} dB insertion loss (amplitude × ${N.im_amp.toFixed(3)}) and names itself a modulator. The trace can't know the voltage at any instant, so it notes (IM-1, ${ns(N.mod_at)}): apply IM-1's factor at the time the light passes it.`,
     c: [["FIB-1", `+${ns(N.cord_delay)}`], ["IM-1", `× ${N.im_amp.toFixed(3)}`], ["mods", `(IM-1, ${ns(N.mod_at)})`]] },
-  { m: "_span", at: "span", sc: "span", t: "A patch cord at the room's temperature",
-    p: `FIB-1's scatter() calls _span() with the cord's length L and its thermal_offset, how far the room is above the reference: ${fx(N.warming, 3)} K. SMF-28's group delay grows by κ = ${fx(N.tcd * 1e15, 1)} fs per meter and kelvin, as Slavík et al. measured at 1535 nm, and _span() moves the phase with it through the effective index n. FIB-1's ${N.cord_len} m therefore runs ${fem(N.cord_shift, 2)} late, and its phase 2πnL/λ, with λ the wavelength, turns by ${fx(N.turn_per_k, 1)} rad per kelvin: ${fx(turned, 1)} rad here. FIB-2 adds the same. One path's power never shows the phase: it matters where two paths of one laser meet.`,
-    c: [["thermal_offset", `+${fx(N.warming, 3)} K`], ["delay", `+${fem(N.cord_shift, 2)}`], ["phase", `+${fx(turned, 1)} rad`]] },
-  { m: "_enter", at: "path", sc: "bench", t: "PD-1: the route becomes a Path", route: 4, parts: ["PD-1"], card: ["Path(LD-1, amp " + N.path_amp.toFixed(3) + ", delay " + ns(N.path_delay) + ",", "     mods ((IM-1, " + ns(N.mod_at) + "),), port 'inp')", "|amp|² = " + N.t_mate.toFixed(3) + "⁴ × " + IL.toFixed(3) + " = " + N.path_gain.toFixed(3)],
-    p: `After FIB-2, another ${ns(N.cord_delay)}, and the fourth mating, the light enters PD-1, a detector: the route ends there as a Path from LD-1, with amplitude ${N.path_amp.toFixed(3)}, delay ${ns(N.path_delay)} and one modulator, IM-1 at ${ns(N.mod_at)}. |amp|² = ${N.t_mate.toFixed(3)}⁴ (four matings) × ${IL.toFixed(3)} (${N.il_db} dB) = ${N.path_gain.toFixed(3)}: ${uW(R[R.length - 1].w)} of the laser's ${uW(N.power)} reach PD-1, before the modulator's transmission.`,
-    c: [["delay", ns(N.path_delay)], ["|amp|²", N.path_gain.toFixed(3)], ["at PD-1", uW(R[R.length - 1].w)]] },
-  { m: "_enter", at: "returned", sc: "bench", t: "The reflections end at the laser", route: 4, back: true,
-    p: `Each of the four matings sent ${p10(N.r_back)} back. Those entries travel back to LD-1, where _enter() adds them to net.returned: ${nW(N.returned_total)} in all. report() turns them into LD-1's Back-reflection readout in the lab, ${dB(N.returned_total / N.power, 1)}, the strongest at ${site(strongest[0])} (${dB(strongest[1] / N.power, 1)}). Light reflected a second time would head for PD-1 again at ${p10(N.r_back ** 2)} of the power, below the ${p10(N.min_twice)} the trace keeps, so PD-1 has exactly ${N.n_paths === 1 ? "one path" : N.n_paths + " paths"}. In all, _enter() ran ${N.n_calls} times.`,
+  { m: "_span", at: "span", sc: "span", t: "Fiber at the room's temperature",
+    p: `Every stretch of SMF-28 on the path calls _span() from its scatter(): the three 1 m cords, and SPL-1, whose ${N.splice_db} dB of splices come in as extra_db. Each passes its length L and its thermal_offset, how far the room is above the reference: ${fx(N.warming, 3)} K. The group delay grows by κ = ${fx(N.tcd * 1e15, 1)} fs per meter and kelvin, as Slavík et al. measured at 1535 nm, and _span() moves the phase with it through the effective index n. FIB-1 runs ${fem(N.cord_shift, 2)} late; SPL-1's ${km(N.spool_len)} run ${tm(N.spool_shift, 1)} late, and their phase 2πnL/λ, with λ the wavelength, turns by ${sci(spoolTurn)} rad per kelvin. One path's power never shows the phase: it matters where two paths of one laser meet.`,
+    c: [["thermal_offset", `+${fx(N.warming, 3)} K`], ["FIB-1", `+${fem(N.cord_shift, 2)}`], ["SPL-1", `+${tm(N.spool_shift, 1)}`]] },
+  { m: "_enter", at: "path", sc: "bench", t: "PD-1: the route becomes a Path", route: 6, parts: ["PD-1"], card: ["Path(LD-1, amp " + N.path_amp.toFixed(3) + ", delay " + tm(N.path_delay, 3) + ",", "     mods ((IM-1, " + ns(N.mod_at) + "),), port 'inp')", "|amp|² = " + N.t_mate.toFixed(3) + sup(N.matings) + " × " + IL.toFixed(3) + " × " + N.spool_t.toFixed(3) + " = " + N.path_gain.toFixed(3)],
+    p: `After FIB-2, SPL-1 with its ${tm(N.spool_delay, 2)} of fiber, FIB-3 and the ${N.matings === 6 ? "sixth" : N.matings + "th"} mating, the light enters PD-1, a detector: the route ends there as a Path from LD-1, with amplitude ${N.path_amp.toFixed(3)}, delay ${tm(N.path_delay, 3)} and one modulator, IM-1 at ${ns(N.mod_at)}. |amp|² = ${N.t_mate.toFixed(3)}${sup(N.matings)} (${word(N.matings)} matings) × ${IL.toFixed(3)} (IM-1's ${N.il_db} dB) × ${N.spool_t.toFixed(3)} (SPL-1's ${N.spool_db.toFixed(1)} dB: ${km(N.spool_len)} of fiber and its splices) = ${N.path_gain.toFixed(3)}, the cords' own loss rounding away: ${uW(R[R.length - 1].w)} of the laser's ${uW(N.power)} reach PD-1, before the modulator's transmission.`,
+    c: [["delay", tm(N.path_delay, 3)], ["|amp|²", N.path_gain.toFixed(3)], ["at PD-1", uW(R[R.length - 1].w)]] },
+  { m: "_enter", at: "returned", sc: "bench", t: "The reflections end at the laser", route: 6, back: true,
+    p: `Each of the ${word(N.matings)} matings sent ${p10(N.r_back)} back. Those entries travel back to LD-1, where _enter() adds them to net.returned: ${nW(N.returned_total)} in all. report() turns them into LD-1's Back-reflection readout in the lab, ${dB(N.returned_total / N.power, 1)}, the strongest at ${site(strongest[0])} (${dB(strongest[1] / N.power, 1)}). Light reflected a second time would head for PD-1 again at ${p10(N.r_back ** 2)} of the power, below the ${p10(N.min_twice)} the trace keeps, so PD-1 has exactly ${N.n_paths === 1 ? "one path" : N.n_paths + " paths"}. In all, _enter() ran ${N.n_calls} times.`,
     c: [["returned", nW(N.returned_total)], ["paths to PD-1", `${N.n_paths}`], ["_enter calls", `${N.n_calls}`]] },
-  { m: "trace", at: "traced", sc: "bench", t: "trace() notes the room, then marks it", parts: ["RTC-1"], room: true, card: ["net.room = " + degC(N.room), "_mark_room(setup, net)"],
+  { m: "trace", at: "traced", sc: "bench", t: "trace() notes the room, then marks it", parts: ["RTC-1", "SPL-1"], room: true, card: ["net.room = " + degC(N.room), "_mark_room(setup, net)"],
     p: `With every route found, trace() notes the temperature the network was traced at, net.room = ${degC(N.room)}, and hands the network to _mark_room(). That marks each path with the share of its delay the room adds, which calibrations made at the reference leave out: a time tagger's delay compensation and, here, FG-1's aligned time base both hold at ${N.reference} °C. phoq never corrects a drift by itself.`,
     c: [["net.room", degC(N.room)]] },
   { m: "_mark_room", at: "held", sc: "marks", t: `Two more traces: at ${N.reference} °C and ${N.reference + 1} °C`,
-    p: `_mark_room() returns at once inside one of its own traces, and for a room held at the reference, which adds nothing. Here FG-2 moves the room, so it traces the setup twice more, with held_at() making every part read ${N.reference} °C, then ${N.reference + 1} °C, whatever FG-2 does. The room changes no loss, so each trace makes the same ${N.n_trace_calls[1]} _enter() calls and finds the same paths in the same order. setup._room_traces keeps the two until the setup changes, so later runs reuse them. PD-1's path takes ${ns(N.delay_ref, 4)} at ${N.reference} °C and ${fem(N.delay_warm - N.delay_ref, 1)} more at ${N.reference + 1} °C.`,
-    c: [["traces", `3 × ${N.n_trace_calls[1]} _enter() calls`], [`at ${N.reference} °C`, ns(N.delay_ref, 4)], [`at ${N.reference + 1} °C`, `+${fem(N.delay_warm - N.delay_ref, 1)}`]] },
+    p: `_mark_room() returns at once inside one of its own traces, and for a room held at the reference, which adds nothing. Here FG-2 moves the room, so it traces the setup twice more, with held_at() making every part read ${N.reference} °C, then ${N.reference + 1} °C, whatever FG-2 does. The room changes no loss, so each trace makes the same ${N.n_trace_calls[1]} _enter() calls and finds the same paths in the same order. setup._room_traces keeps the two until the setup changes, so later runs reuse them. PD-1's path takes ${tm(N.delay_ref, 4)} at ${N.reference} °C and ${tm(N.delay_warm - N.delay_ref, 1)} more at ${N.reference + 1} °C.`,
+    c: [["traces", `3 × ${N.n_trace_calls[1]} _enter() calls`], [`at ${N.reference} °C`, tm(N.delay_ref, 4)], [`at ${N.reference + 1} °C`, `+${tm(N.delay_warm - N.delay_ref, 1)}`]] },
   { m: "_mark_room", at: "marks", sc: "marks", t: "What the room adds, and how much per kelvin",
-    p: `Path by path, the three traces give two numbers. drift is the delay now less the delay at ${N.reference} °C: ${fem(N.drift, 2)}, two meters of cord ${fx(N.warming, 3)} K above the reference. delay_per_kelvin is the delay at ${N.reference + 1} °C less the delay at ${N.reference} °C: ${fem(N.per_k, 1)}/K, which synthesize() uses within the record. mod_drifts and mod_delay_per_kelvin are the same up to IM-1, where only FIB-1 counts: ${fem(N.mod_drift, 2)} and ${fem(N.mod_per_k, 1)}/K. The difference over 1 K is exact for fiber, whose delay grows linearly with temperature.`,
-    c: [["drift", fem(N.drift, 2)], ["per kelvin", `${fem(N.per_k, 1)}/K`], ["at IM-1", fem(N.mod_drift, 2)]] },
+    p: `Path by path, the three traces give two numbers. drift is the delay now less the delay at ${N.reference} °C: ${tm(N.drift, 1)}, nearly all of it SPL-1's, ${fx(N.warming, 3)} K above the reference. delay_per_kelvin is the delay at ${N.reference + 1} °C less the delay at ${N.reference} °C: ${tm(N.per_k, 1)}/K, which synthesize() uses within the record. mod_drifts and mod_delay_per_kelvin are the same up to IM-1, where only FIB-1 counts: ${fem(N.mod_drift, 2)} and ${fem(N.mod_per_k, 1)}/K. The difference over 1 K is exact for fiber, whose delay grows linearly with temperature.`,
+    c: [["drift", tm(N.drift, 1)], ["per kelvin", `${tm(N.per_k, 1)}/K`], ["at IM-1", fem(N.mod_drift, 2)]] },
   { m: "synthesize", at: "grid", sc: "grid", t: "The scope's time grid",
     p: `OSC-1's acquire() calls synthesize(net, {PD-1}, t, dt, rng). Its time grid t is a row of bins, each dt = ${ps(N.dts)} wide, and every field is averaged over its bin. The screen's ${(N.n * N.dt * 1e6).toFixed(0)} µs record is ${N.n.toLocaleString("en-US")} samples at a sample interval of ${ps(N.dt)}, simulated ${N.k} bins per sample so the scope's ${N.scope_bw / 1e9} GHz front end is resolved, plus ${N.warm} bins of warm-up for the filters: ${N.nsim.toLocaleString("en-US")} bins. CW light gives the sync trigger no clock, so the sweep starts at a random time, ${(N.t0 * 1e3).toFixed(3)} ms. synthesize() then groups PD-1's paths by laser and starts the generators that drive a modulator on them: ${N.gens.join(" and ")}.`,
     c: [["bins", N.nsim.toLocaleString("en-US")], ["dt", ps(N.dts)], ["sample interval", ps(N.dt)]] },
@@ -319,11 +326,11 @@ const S = [
     p: `synthesize() asks _room_motion() how far the room is above net.room at each time of the grid. The record's first sample sits at the lab clock, so a bin at time t is read at setup.clock + (t − t₀), with t₀ the grid's first time. FG-2's sine is rising there, so the room warms by ${fx(N.rate * 1e3, 2)} mK/s: ${fx(N.motion_end * 1e9, 2)} nK over the ${fx(N.record * 1e6, 3)} µs record. For a room held still, or with no controller, _room_motion() returns None and synthesize() skips every line that follows from it.`,
     c: [["rate", `${fx(N.rate * 1e3, 2)} mK/s`], ["over the record", `${fx(N.motion_end * 1e9, 2)} nK`]] },
   { m: "synthesize", at: "slide", sc: "ladder", t: "The slide: the delay follows the room",
-    p: `slide is each path's delay_per_kelvin times that warming: what the room adds to the path's delay since the record's first bin. Here it reaches ${sci(N.slide_max)} s. A double holds a time near ${fx(N.t0 * 1e3, 2)} ms only to ${sci(N.t_step)} s, so the emission times computed next don't move: ${N.moved_emits} of ${N.nsim.toLocaleString("en-US")} change. Only the carrier's phase feels it, a few lines down. At the room's real pace a microsecond record is an instant. A time lapse, which runs the room's drive faster inside the records too, is where these lines matter.`,
-    c: [["slide", `≤ ${sci(N.slide_max)} s`], ["emit changed", `${N.moved_emits} bins`]] },
+    p: `slide is each path's delay_per_kelvin times that warming: what the room adds to the path's delay since the record's first bin. Here it reaches ${sci(N.slide_max)} s. A double holds a time near ${fx(N.t0 * 1e3, 2)} ms to ${sci(N.t_step)} s, so the emission times computed next do move: ${N.moved_emits.toLocaleString("en-US")} of ${N.nsim.toLocaleString("en-US")}, by at most ${N.moved_ulps.toFixed(0)} times that resolution, ${sci(N.slide_max / N.dts)} of a bin. The carrier's phase feels it more, a few lines down. At the room's real pace a microsecond record is an instant. A time lapse, which runs the room's drive faster inside the records too, is where these lines matter.`,
+    c: [["slide", `≤ ${sci(N.slide_max)} s`], ["emit moved", `${N.moved_emits.toLocaleString("en-US")} bins`]] },
   { m: "synthesize", at: "emit", sc: "delays", room: true, t: "When did this light leave the laser?",
-    p: `The light in a bin at PD-1 left LD-1 one path delay earlier, ${ns(N.path_delay)} with the room's ${fem(N.drift, 1)}, and earlier still by the slide: emit = t − delay − slide is the start of each bin's emission, and mid = emit + ${ps(N.dts / 2)} its center. A setup with several paths gets one row per path here, each with its own delay and slide.`,
-    c: [["delay", ns(N.path_delay)], ["mid", `emit + ${ps(N.dts / 2)}`]] },
+    p: `The light in a bin at PD-1 left LD-1 one path delay earlier, ${tm(N.path_delay, 3)} with the room's ${tm(N.drift, 1)}, and earlier still by the slide: emit = t − delay − slide is the start of each bin's emission, and mid = emit + ${ps(N.dts / 2)} its center. A setup with several paths gets one row per path here, each with its own delay and slide.`,
+    c: [["delay", tm(N.path_delay, 3)], ["mid", `emit + ${ps(N.dts / 2)}`]] },
   { m: "synthesize", at: "field", sc: "phase", t: "The laser's field",
     p: `field_ is the laser's complex field E, in √W, so that |E|² is a power. envelope() is the square root of the power averaged over each bin: √(${uW(N.power)}) = ${N.envelope.toFixed(4)} √W, the same in every bin for CW light. phase() starts at a random angle and adds a random walk whose variance grows by 2π·Δν per second, with Δν = ${(N.linewidth / 1e3).toFixed(0)} kHz the laser's linewidth: ${N.phase_rms.toFixed(2)} rad rms over this ${(N.n * N.dt * 1e6).toFixed(0)} µs sweep. One path's |E|² never sees the phase; it matters where two paths of one laser meet, as in an unbalanced interferometer. LD-1 has no excess RIN, so intensity_factor() returns None.`,
     c: [["envelope", `${N.envelope.toFixed(4)} √W`], ["Δν", `${(N.linewidth / 1e3).toFixed(0)} kHz`], ["phase span", `${N.phase_span.toFixed(2)} rad`]] },
@@ -352,8 +359,11 @@ const S = [
     p: `Shot noise has the one-sided density 2qI, with q the electron's charge: ${sci(N.shot)} A²/Hz at ${uA(N.i_mean, 0)}. The load's thermal noise has 4k_B·T/R, with k_B Boltzmann's constant, T = ${fx(N.load_temperature, 3)} K the load's temperature and R = ${N.load} Ω: ${sci(N.thermal)} A²/Hz, ${(N.thermal / N.shot).toFixed(0)} times more. White noise in ${ps(N.dts)} bins has the rms √(density/2dt): ${uA(N.rms_before, 2)}. Then the ${N.pd_bw / 1e9} GHz pole, a first-order low-pass whose coefficient per bin is alpha = 1 − exp(−2π·${N.pd_bw / 1e9} GHz·${ps(N.dts)}) = ${N.alpha.toFixed(3)}. ${N.pd_bw / 1e9} GHz is the grid's Nyquist frequency, 1/(2dt), so the pole barely smooths: ${uA(N.rms_after, 2)} rms after it. The two lines after these, a soft saturation near ${(N.saturation * 1e3).toFixed(0)} mA, leave tens of µA alone.`,
     c: [["thermal ÷ shot", `${(N.thermal / N.shot).toFixed(0)}`], ["rms", `${uA(N.rms_before, 2)} → ${uA(N.rms_after, 2)}`]] },
   { m: "run", at: "acquire", sc: "screen", t: "Back in OSC-1",
-    p: `acquire() runs this current through its ${N.scope_bw / 1e9} GHz front end and keeps every ${N.k === 2 ? "2nd" : N.k + "th"} bin: ${N.n.toLocaleString("en-US")} samples at ${N.fs / 1e9} GS/s, the CH1 trace setup.run() returns, ${uA(N.ch1_mean)} on average. CH2 reads FG-1 CH2 at the scope's own time. CH1 is an inverted copy of the drive, ${ns(N.lag, 3)} behind CH2. The light reaching PD-1 left the laser ${ns(N.path_delay, 3)} earlier, and FG-1's aligned time base reads the drive at that emission time plus the ${fem(N.mod_drift, 1)} drift up to IM-1. It reads it at each bin's center, ${ps(N.dts / 2)} in, while CH2 reads its bins' starts, and the photodiode's pole adds ${(N.pole_delay * 1e12).toFixed(1)} ps: ${ns(N.path_delay, 3)} − ${fem(N.mod_drift, 1)} − ${ps(N.dts / 2)} + ${(N.pole_delay * 1e12).toFixed(1)} ps = ${ns(N.lag, 3)}. Against ${N.reference} °C, CH1 lags ${fem(behind, 1)} more: FIB-2's share alone, since the aligned drive follows FIB-1's. The sweep is untriggered, as the summary prints: CW light gives the sync trigger no clock. The oscilloscope walkthrough follows acquire() from here.`,
-    c: [["CH1 mean", uA(N.ch1_mean)], ["CH1 behind CH2", ns(N.lag, 3)], [`vs ${N.reference} °C`, `+${fem(behind, 1)}`]] },
+    p: `acquire() runs this current through its ${N.scope_bw / 1e9} GHz front end and keeps every ${N.k === 2 ? "2nd" : N.k + "th"} bin: ${N.n.toLocaleString("en-US")} samples at ${N.fs / 1e9} GS/s, the CH1 trace setup.run() returns, ${uA(N.ch1_mean)} on average. CH2 reads FG-1 CH2 at the scope's own time. CH1 is an inverted copy of the drive, ${ns(N.lag, 3)} behind CH2, within one ${ns(N.period, 0)} period of it. The light reaching PD-1 left the laser ${tm(N.path_delay, 4)} earlier, and FG-1's aligned time base reads the drive at that emission time plus the ${fem(N.mod_drift, 1)} drift up to IM-1. It reads it at each bin's center, ${ps(N.dts / 2)} in, while CH2 reads its bins' starts, and the photodiode's pole adds ${(N.pole_delay * 1e12).toFixed(1)} ps: ${tm(N.behind, 4)} in all, ${N.periods} whole periods and ${ns(N.lag, 3)}. Against ${N.reference} °C, CH1 lags ${tm(behind, 1)} more: the room's share after IM-1, nearly all of it SPL-1's, since the aligned drive follows FIB-1's. The sweep is untriggered, as the summary prints: CW light gives the sync trigger no clock. The oscilloscope walkthrough follows acquire() from here.`,
+    c: [["CH1 mean", uA(N.ch1_mean)], ["CH1 behind CH2", ns(N.lag, 3)], [`vs ${N.reference} °C`, `+${tm(behind, 1)}`]] },
+  { m: "run", at: "acquire", sc: "drift", t: "The drift, in the scope's traces",
+    p: `The same bench, run again at ${word(D.fit_clock.length)} lab clocks across FG-2's swing, each a fresh setup.run() with the setup's seed: the random start, phase walk and noise repeat, and only the room changes. So the dots are repeat runs, not this run's arrays. Sine fits at ${MHz(N.rf_freq)} give CH1's lag behind CH2 in each, against the run at 0 s, where the room is at ${N.reference} °C. The line is what the traced paths predict at each clock, drift less mod_drifts: the room's share after IM-1. The lag swings ±${fx(swing, 1)} ps, and the fits follow the line to ${tm(N.fit_err, 2)}. At ${(N.timebase * 1e9).toFixed(0)} ns/div that swing is ${fx(swing * 1e-12 / N.timebase * 100, 1)} % of a division: the screen won't show it, but the traces hold it.`,
+    c: [["swing", `±${fx(swing, 1)} ps`], ["fits vs paths", `≤ ${tm(N.fit_err, 2)}`]] },
 ];
 for (const s of S) {
   const r = D.lines[s.at];
@@ -454,6 +464,14 @@ function card(lines, x, y, color) {
   lines.forEach((l, i) => label(l, x0 + 10, y + 7 + lh * (i + 0.5), i ? C.strong : color));
 }
 const range = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+// round tick values in [lo, hi]: steps of 1, 2 or 5 times a power of ten
+function nice(lo, hi, count = 5) {
+  const raw = (hi - lo) / count, mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 5, 10].map((m) => m * mag).find((v) => v >= raw);
+  const out = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + step * 1e-9; v += step) out.push(+v.toFixed(9));
+  return out;
+}
 const ticks = (vals, f) => vals.map((v) => [v, f(v)]);
 
 /* ---------- derived arrays ---------- */
@@ -464,21 +482,30 @@ const tZoom = range(D.zoom_clean_uA.length, (i) => (N.zoom[0] + i - N.warm) * N.
 
 /* ---------- the bench, as a diagram ---------- */
 const PARTS = {
-  "LD-1": [0.03, 0.30, 0.15, 0.46],
-  "IM-1": [0.34, 0.31, 0.48, 0.45],
-  "PD-1": [0.66, 0.31, 0.76, 0.45],
+  "LD-1": [0.02, 0.30, 0.12, 0.46],
+  "IM-1": [0.21, 0.31, 0.33, 0.45],
+  "SPL-1": [0.42, 0.29, 0.54, 0.47],
+  "PD-1": [0.64, 0.31, 0.73, 0.45],
   "OSC-1": [0.84, 0.24, 0.98, 0.62],
-  "PSU-1": [0.14, 0.72, 0.28, 0.88],
-  "FG-1": [0.36, 0.72, 0.52, 0.88],
+  "PSU-1": [0.08, 0.72, 0.22, 0.88],
+  "FG-1": [0.30, 0.72, 0.44, 0.88],
   "FG-2": [0.62, 0.72, 0.76, 0.88],
   "RTC-1": [0.84, 0.72, 0.98, 0.88],
 };
-const JOINTS = [0.15, 0.34, 0.48, 0.66];                // LD-1|FIB-1.a, FIB-1.b|IM-1.p1, IM-1.p2|FIB-2.a, FIB-2.b|PD-1
-const JOINT_PORT = ["LD-1.out", "FIB-1.b", "IM-1.p2", "FIB-2.b"];
+// the matings in the light's order, each named by the port the light leaves through
+const JOINTS = [0.12, 0.21, 0.33, 0.42, 0.54, 0.64];
+const JOINT_PORT = ["LD-1.out", "FIB-1.b", "IM-1.p2", "FIB-2.b", "SPL-1.p2", "FIB-3.b"];
+// what the light crosses between them: a cord, or a part it passes through
+const SEGS = [["FIB-1", 0.12, 0.21], [null, 0.21, 0.33], ["FIB-2", 0.33, 0.42], [null, 0.42, 0.54], ["FIB-3", 0.54, 0.64]];
 const ROW = 0.38;
+{
+  // the diagram's matings are the trace's reflection sites, all of them
+  let sum = 0;
+  for (const k of JOINT_PORT) { if (!(k in back)) throw new Error(`no reflection from ${k}`); sum += back[k]; }
+  if (Math.abs(sum - N.returned_total) > 1e-9 * N.returned_total) throw new Error("the matings' reflections don't add up to net.returned");
+}
 function bench(t, s) {
   ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
-  const P = (x, y) => [x * W, y * H];
   const hiAll = !s.parts && !s.route && !s.back;
   const lit = (name) => hiAll || (s.parts || []).includes(name);
   const ROOM = css("--m-room");
@@ -491,14 +518,14 @@ function bench(t, s) {
   // electrical: PD-1 → CH1, FG-1 CH1 → rf, PSU-1 CH1 → bias, FG-1 CH2 → CH2, FG-2 CH1 → MOD IN
   ctx.save(); ctx.strokeStyle = rgba(C.c4, 0.55); ctx.lineWidth = 1.3;
   const wire = (pts) => { ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(x * W, y * H) : ctx.moveTo(x * W, y * H))); ctx.stroke(); };
-  wire([[0.76, ROW], [0.84, ROW]]);
-  wire([[0.45, 0.72], [0.45, 0.45]]);
-  wire([[0.21, 0.72], [0.21, 0.62], [0.38, 0.62], [0.38, 0.45]]);
-  wire([[0.52, 0.80], [0.57, 0.80], [0.57, 0.54], [0.84, 0.54]]);
+  wire([[0.73, ROW], [0.84, ROW]]);
+  wire([[0.32, 0.72], [0.32, 0.45]]);
+  wire([[0.15, 0.72], [0.15, 0.62], [0.24, 0.62], [0.24, 0.45]]);
+  wire([[0.44, 0.80], [0.58, 0.80], [0.58, 0.54], [0.84, 0.54]]);
   wire([[0.76, 0.80], [0.84, 0.80]]);
   ctx.restore();
-  label("rf", 0.455 * W, 0.50 * H, C.c4, "left", sz() - 1);
-  label("bias", 0.375 * W, 0.50 * H, C.c4, "right", sz() - 1);
+  label("rf", 0.325 * W, 0.50 * H, C.c4, "left", sz() - 1);
+  label("bias", 0.235 * W, 0.50 * H, C.c4, "right", sz() - 1);
   label("CH1", 0.845 * W, ROW * H - 9, C.c4, "left", sz() - 1);
   label("CH2", 0.845 * W, 0.54 * H - 9, C.c4, "left", sz() - 1);
   if (!compact()) label("MOD IN", 0.80 * W, 0.80 * H - 10, C.c4, "center", sz() - 1);
@@ -506,10 +533,8 @@ function bench(t, s) {
   // in the room's color while it sets their delay
   const hops = s.route ? Math.min(s.route, s.route * ease(t) + 1) : 0;
   const seg = (x0, x1, on) => { ctx.strokeStyle = on ? C.light : s.room ? ROOM : rgba(C.tr, 0.55); ctx.lineWidth = on || s.room ? 3 : 2; ctx.beginPath(); ctx.moveTo(x0 * W, ROW * H); ctx.lineTo(x1 * W, ROW * H); ctx.stroke(); };
-  seg(0.15, 0.34, hops >= 2); seg(0.48, 0.66, hops >= 4);
-  if (hops >= 3) seg(0.34, 0.48, true);
-  label("FIB-1 · 1 m", 0.245 * W, (ROW - 0.06) * H, C.tr, "center", sz() - 1);
-  label("FIB-2 · 1 m", 0.57 * W, (ROW - 0.06) * H, C.tr, "center", sz() - 1);
+  SEGS.forEach(([cord, x0, x1], i) => { if (cord || hops >= i + 2) seg(x0, x1, hops >= i + 2); });
+  SEGS.forEach(([cord, x0, x1]) => { if (cord) label(compact() ? cord : `${cord} · 1 m`, (x0 + x1) / 2 * W, (ROW - 0.06) * H, C.tr, "center", sz() - 1); });
   // parts
   for (const [name, [x0, y0, x1, y1]] of Object.entries(PARTS)) {
     const on = lit(name);
@@ -518,21 +543,23 @@ function bench(t, s) {
     ctx.fillStyle = on ? rgba(C.tr, 0.14) : rgba(C.c4, 0.08);
     ctx.strokeStyle = on ? C.tr : rgba(C.c4, 0.6); ctx.lineWidth = on ? 1.8 : 1.1;
     ctx.beginPath(); ctx.roundRect(x0 * W, y0 * H, (x1 - x0) * W, (y1 - y0) * H, 5); ctx.fill(); ctx.stroke();
-    label(name, (x0 + x1) / 2 * W, (y0 + y1) / 2 * H, on ? C.strong : C.text, "center", sz() + 1, 600);
+    // the boxes are narrow on a phone: a smaller name
+    label(name, (x0 + x1) / 2 * W, (y0 + y1) / 2 * H, on ? C.strong : C.text, "center", compact() ? sz() - 2 : sz() + 1, 600);
   }
+  label(km(N.spool_len), 0.48 * W, 0.505 * H, s.room ? ROOM : C.text, "center", sz() - 1);
   // matings
   JOINTS.forEach((x, i) => { ctx.fillStyle = hops > i ? C.light : C.c4; ctx.beginPath(); ctx.arc(x * W, ROW * H, 4, 0, 7); ctx.fill(); });
   if (s.back) {
     const e = ease(t);
     JOINTS.forEach((x, i) => {
-      const w = back[JOINT_PORT[i]] ?? 0, y = (0.18 - i * 0.03) * H;
-      if (e < i / 4) return;
+      const w = back[JOINT_PORT[i]], y = (0.21 - i * 0.03) * H;
+      if (e < i / JOINTS.length) return;
       ctx.save(); ctx.strokeStyle = C.c2; ctx.setLineDash([4, 4]); ctx.lineWidth = 1.2;
-      ctx.beginPath(); ctx.moveTo(x * W, ROW * H - 5); ctx.lineTo(x * W, y); ctx.lineTo(0.09 * W, y); ctx.stroke(); ctx.restore();
-      arrow(0.09 * W, y, 0.09 * W, 0.30 * H - 2, C.c2, 1.2);
+      ctx.beginPath(); ctx.moveTo(x * W, ROW * H - 5); ctx.lineTo(x * W, y); ctx.lineTo(0.07 * W, y); ctx.stroke(); ctx.restore();
+      arrow(0.07 * W, y, 0.07 * W, 0.30 * H - 2, C.c2, 1.2);
       if (!compact()) label(nW(w), x * W + 5, y - 7, C.c2, "left", sz() - 1);
     });
-    label(`LD-1 gets back ${nW(N.returned_total)}`, 0.03 * W, 0.53 * H, C.c2, "left", sz(), 600);
+    label(`LD-1 gets back ${nW(N.returned_total)}`, 0.02 * W, 0.53 * H, C.c2, "left", sz(), 600);
   }
   // on a phone the card would cover the parts; the caption's chips carry the same numbers
   if (s.card && W >= 560) card(s.card, 0.03 * W, 0.04 * H, css(MC[s.m]));
@@ -585,21 +612,33 @@ const scenes = {
     if (e > 0.8) label(`${N.warm} + ${N.k} × ${N.n.toLocaleString("en-US")} = ${N.nsim.toLocaleString("en-US")} bins${compact() ? "" : `, ${(N.nsim * N.dts * 1e6).toFixed(3)} µs`}`, f.X(nb / 2), f.Y(compact() ? 0.25 : 2.85), C.strong, "center", sz() + 1, 600);
   },
   delays(t, s) {
-    const d = N.path_delay * 1e9, m = N.mod_at * 1e9, e = ease(t), ROOM = css("--m-room");
-    const f = frame({ x: [-d - 2, 2], y: [0, 3.6], nx: 12, ny: 4, xt: ticks([-d, -d + m, 0], (v) => (v ? fx(v, 2) : "0")), title: "TIME, ns FROM A BIN AT PD-1", right: s.room ? (compact() ? "" : "what the room adds, in fs") : "one path" });
+    const e = ease(t), ROOM = css("--m-room");
+    // not to scale: a few ns to IM-1, then SPL-1's tens of µs, the axis broken between
+    const X = [1, 3.2, 9];
+    const xt = compact() ? [[X[0], `−${tm(N.path_delay, 3)}`], [X[2], "0"]] : [[X[0], `−${tm(N.path_delay, 3)}`], [X[1], `−${tm(N.path_delay - N.mod_at, 3)}`], [X[2], "0"]];
+    const f = frame({ x: [0, 10], y: [0, 3.6], nx: 10, ny: 4, xt, title: "TIME FROM A BIN AT PD-1, NOT TO SCALE", right: compact() ? "" : s.room ? "what the room adds" : "one path" });
     const rows = [["LD-1 emits", 2.8], ["IM-1 passes", 1.8], ["PD-1 receives", 0.8]];
     for (const [name, y] of rows) { hline(f, y, rgba(C.c4, 0.5), [2, 4]); label(name, f.L + 8, f.Y(y) - 10, C.text, "left"); }
-    const pts = [[-d, 2.8], [-d + m, 1.8], [0, 0.8]];
+    const pts = [[X[0], 2.8], [X[1], 1.8], [X[2], 0.8]];
     const k = Math.min(2, e * 2.4);
     for (let i = 0; i < Math.floor(k); i++) arrow(f.X(pts[i][0]), f.Y(pts[i][1]), f.X(pts[i + 1][0]), f.Y(pts[i + 1][1]), C.light, 2);
     dots(f, pts.map((p) => p[0]), pts.map((p) => p[1]), C.light, 5);
-    label(`emit = t − ${ns(N.path_delay)} − slide`, f.X(-d) + 8, f.Y(compact() ? 3.45 : 3.25), C.light, "left", sz(), 600);
-    label(`t_mod = mid + ${ns(N.mod_at)}`, f.X(-d + m) + 8, f.Y(2.25), C.light, "left", sz(), 600);
-    label("t: the bin", f.X(0) - 8, f.Y(1.25), C.light, "right", sz(), 600);
+    // the break: SPL-1 and the cords take nearly all of the path's time
+    if (k >= 2) {
+      const bx = compact() ? 5.2 : 6, by = 1.8 - (bx - X[1]) / (X[2] - X[1]), px = f.X(bx), py = f.Y(by);
+      ctx.save(); ctx.fillStyle = C.bg; ctx.fillRect(px - 7, py - 9, 14, 18);
+      ctx.strokeStyle = C.light; ctx.lineWidth = 1.6;
+      for (const dx of [-4, 4]) { ctx.beginPath(); ctx.moveTo(px + dx - 4, py + 8); ctx.lineTo(px + dx + 4, py - 8); ctx.stroke(); }
+      ctx.restore();
+      if (!compact()) label(`+${tm(N.path_delay - N.mod_at, 3)}`, px + 12, py - 14, C.light, "left", sz(), 600);
+    }
+    label(`emit = t − ${tm(N.path_delay, 3)} − slide`, f.X(X[0]) + 8, f.Y(compact() ? 3.45 : 3.25), C.light, "left", sz(), 600);
+    label(`t_mod = mid + ${ns(N.mod_at)}`, f.X(X[1]) + 8, f.Y(2.25), C.light, "left", sz(), 600);
+    label("t: the bin", f.X(X[2]) - 8, f.Y(1.25), C.light, "right", sz(), 600);
     if (s.room && e > 0.6) {
       // what the room adds to each delay: far too little to show on this axis
-      label(`FIB-1: +${fem(N.mod_drift, 2)}`, f.X(-d + m) - 10, f.Y(1.5), ROOM, "right", sz(), 600);
-      label(compact() ? `+${fem(N.drift, 2)}` : `FIB-1 and FIB-2: +${fem(N.drift, 2)}`, f.X(0) - 8, f.Y(0.42), ROOM, "right", sz(), 600);
+      if (!compact()) label(`FIB-1: +${fem(N.mod_drift, 2)}`, f.X(X[1]) - 10, f.Y(1.5), ROOM, "right", sz(), 600);
+      label(compact() ? `+${tm(N.drift, 1)}` : `the room: +${tm(N.drift, 1)}, nearly all SPL-1's`, f.X(X[2]) - 8, f.Y(0.42), ROOM, "right", sz(), 600);
     }
   },
   room(t) {
@@ -614,27 +653,28 @@ const scenes = {
     }
   },
   span(t) {
-    const ROOM = css("--m-room"), e = ease(t), k = N.tcd * N.cord_len * 1e15;    // fs per kelvin
-    const x0 = N.reference - 1.2, x1 = N.reference + 1.2, y0 = N.cord_shift * 1e15;
-    const f = frame({ x: [x0, x1], y: [-50, 50], nx: 12, ny: 5, xt: ticks([22, 22.5, 23, 23.5, 24], (v) => v.toFixed(1)), yt: ticks([-40, -20, 0, 20, 40], (v) => `${v}`), title: "FIB-1's ADDED DELAY [fs] vs ROOM [°C]", right: compact() ? "" : `κ·L = ${fx(k, 1)} fs/K` });
-    hline(f, 0, rgba(C.c4, 0.6), [2, 4]);
+    const ROOM = css("--m-room"), e = ease(t), k = N.tcd * N.spool_len * 1e12;   // ps per kelvin
+    const x0 = N.reference - 1.2, x1 = N.reference + 1.2, y0 = N.spool_shift * 1e12, lim = Math.ceil(k * 1.2 / 100) * 100;
+    const f = frame({ x: [x0, x1], y: [-lim, lim], nx: 12, ny: 6, xt: ticks([22, 22.5, 23, 23.5, 24], (v) => v.toFixed(1)), yt: ticks(nice(-lim, lim, 4), (v) => `${v}`), title: "SPL-1's ADDED DELAY [ps] vs ROOM [°C]", right: compact() ? "" : `κ·L = ${fx(k, 1)} ps/K` });
+    hline(f, 0, rgba(C.c4, 0.6), [2, 4], compact() ? "" : `FIB-1: +${fem(N.cord_shift, 2)}, flat at this scale`, "right");
     vline(f, N.reference, rgba(C.c4, 0.9), [5, 4], `${N.reference} °C: nominal`, "top");
     line(f, [x0, x1], [k * (x0 - N.reference), k * (x1 - N.reference)], ROOM, 2.2, e);
     if (e > 0.5) {
       dots(f, [N.room], [y0], C.tr, 5.5);
       // above the dot and to its left, where the line isn't
-      if (compact()) label(`+${fem(N.cord_shift, 2)}`, f.X(N.room) - 12, f.Y(y0) - 14, C.tr, "right", sz(), 600);
+      if (compact()) label(`+${tm(N.spool_shift, 1)}`, f.X(N.room) - 12, f.Y(y0) - 14, C.tr, "right", sz(), 600);
       else {
-        label(`phase: +${fx(turned, 1)} rad`, f.X(N.room) - 12, f.Y(y0) - 14 - sz() * 1.6, C.tr, "right", sz(), 600);
-        label(`${degC(N.room)}: +${fem(N.cord_shift, 2)}`, f.X(N.room) - 12, f.Y(y0) - 14, C.tr, "right", sz() + 1, 600);
+        label(`phase: +${sci(spoolTurn * N.warming)} rad`, f.X(N.room) - 12, f.Y(y0) - 14 - sz() * 1.6, C.tr, "right", sz(), 600);
+        label(`${degC(N.room)}: +${tm(N.spool_shift, 1)}`, f.X(N.room) - 12, f.Y(y0) - 14, C.tr, "right", sz() + 1, 600);
       }
     }
   },
   marks(t, s) {
     const ROOM = css("--m-room"), e = ease(t), shares = s.at === "marks";
     const ref = N.reference, hot = ref + 1;
-    const rows = [["PD-1", N.per_k * 1e15, N.drift * 1e15, C.light], ["IM-1", N.mod_per_k * 1e15, N.mod_drift * 1e15, C.c2]];
-    const f = frame({ x: [ref - 0.25, hot + 0.3], y: [-12, 92], nx: 11, ny: 5, xt: ticks([ref, N.room, hot], (v) => fx(v, v === N.room ? 3 : 0)), yt: ticks([0, 20, 40, 60, 80], (v) => `${v}`), title: "ADDED DELAY [fs] vs ROOM [°C]", right: compact() ? "" : "a dot per trace" });
+    const rows = [["PD-1", N.per_k * 1e12, N.drift * 1e12, C.light], ["IM-1", N.mod_per_k * 1e12, N.mod_drift * 1e12, C.c2]];
+    const top = Math.ceil(N.per_k * 1e12 * 1.25 / 50) * 50;
+    const f = frame({ x: [ref - 0.25, hot + 0.3], y: [-top * 0.12, top], nx: 11, ny: 5, xt: ticks([ref, N.room, hot], (v) => fx(v, v === N.room ? 3 : 0)), yt: ticks(nice(0, top, 4), (v) => `${v}`), title: "ADDED DELAY [ps] vs ROOM [°C]", right: compact() ? "" : "a dot per trace" });
     hline(f, 0, rgba(C.c4, 0.6), [2, 4]);
     vline(f, ref, rgba(C.c4, 0.8), [4, 4], compact() ? "" : `held_at(${ref})`, "top");
     vline(f, hot, rgba(C.c4, 0.8), [4, 4], compact() ? "" : `held_at(${hot})`, "top");
@@ -645,14 +685,13 @@ const scenes = {
       dots(f, [N.room], [now], ROOM, 4.5);
       label(name, f.X(hot) + 10, f.Y(k) + 14, color, "left", sz(), 600);
     }
-    if (!shares) label(`${N.n_trace_calls[1]} _enter() calls in each trace`, f.L + 8, f.Y(-6), C.text, "left");
-    if (shares && e > 0.3) arrow(f.X(N.room), f.Y(0), f.X(N.room), f.Y(N.drift * 1e15) + 7, ROOM, 1.4);
+    if (!shares) label(`${N.n_trace_calls[1]} _enter() calls in each trace`, f.L + 8, f.Y(-top * 0.06), C.text, "left");
+    if (shares && e > 0.3) arrow(f.X(N.room), f.Y(0), f.X(N.room), f.Y(N.drift * 1e12) + 7, ROOM, 1.4);
     // on a phone the labels would cover the lines; the caption's chips carry the numbers
     if (shares && e > 0.3 && !compact()) {
-      label(`drift ${fem(N.drift, 2)}`, f.X(N.room) - 16, f.Y(N.drift * 1e15) - 8, ROOM, "right", sz(), 600);
-      label(`mod_drifts ${fem(N.mod_drift, 2)}`, f.X(N.room) - 16, f.Y(N.mod_drift * 1e15) - 8, ROOM, "right", sz(), 600);
-      label(`${fem(N.per_k, 1)}/K`, f.X(hot) - 12, f.Y(N.per_k * 1e15) - 14, C.light, "right", sz(), 600);
-      label(`${fem(N.mod_per_k, 1)}/K`, f.X(hot) - 12, f.Y(N.mod_per_k * 1e15) - 14, C.c2, "right", sz(), 600);
+      label(`drift ${tm(N.drift, 1)}`, f.X(N.room) - 16, f.Y(N.drift * 1e12) - 8, ROOM, "right", sz(), 600);
+      label(`mod_drifts ${fem(N.mod_drift, 2)}: flat`, f.X(N.room) + 10, f.Y(0) - 12, C.c2, "left", sz(), 600);
+      label(`${tm(N.per_k, 1)}/K`, f.X(hot) - 12, f.Y(N.per_k * 1e12) - 14, C.light, "right", sz(), 600);
     }
   },
   motion(t) {
@@ -665,7 +704,7 @@ const scenes = {
   ladder(t) {
     const ROOM = css("--m-room"), e = ease(t);
     const bars = [["a bin, dt", N.dts, C.c4], ["the drift at PD-1", N.drift, ROOM], ["a double's resolution near t", N.t_step, C.c2], ["the slide, at most", N.slide_max, ROOM]];
-    const f = frame({ x: [-23, -9], y: [0, 4], nx: 14, ny: 4, xt: ticks(compact() ? [-22, -18, -14, -10] : [-22, -20, -18, -16, -14, -12, -10], (v) => `10${sup(v)}`), title: "TIMES ON A LOG SCALE [s]", right: compact() ? "" : "the slide sits below a double's resolution" });
+    const f = frame({ x: [-23, -9], y: [0, 4], nx: 14, ny: 4, xt: ticks(compact() ? [-22, -18, -14, -10] : [-22, -20, -18, -16, -14, -12, -10], (v) => `10${sup(v)}`), title: "TIMES ON A LOG SCALE [s]", right: compact() ? "" : "the slide: above a double's resolution, far below a bin" });
     bars.forEach(([name, v, color], i) => {
       const y = 3.5 - i, grow = Math.max(0, Math.min(1, e * 1.6 - i * 0.2)), x = -23 + (Math.log10(v) + 23) * grow;
       clipTo(f); ctx.fillStyle = rgba(color, 0.35); ctx.strokeStyle = color; ctx.lineWidth = 1.2;
@@ -721,12 +760,14 @@ const scenes = {
     label("full at 0 V", f.X(0.2), f.Y(1.01), C.c4, "left");
   },
   power(t) {
-    const f = frame({ x: sweepX, y: [20, 75], nx: 10, ny: 11, xt: sweepTicks, yt: ticks([20, 30, 40, 50, 60, 70], (v) => `${v}`), title: "|E|² AT PD-1 [µW] vs TIME [ns]", right: `${(N.wavelength * 1e9).toFixed(0)} nm, one path` });
+    const lo = N.p_min * 1e6, hi = N.p_max * 1e6, pad = (hi - lo) * 0.3;
+    const f = frame({ x: sweepX, y: [lo - pad, hi + pad], nx: 10, ny: 8, xt: sweepTicks, yt: ticks(nice(lo - pad, hi + pad), (v) => `${v}`), title: "|E|² AT PD-1 [µW] vs TIME [ns]", right: `${(N.wavelength * 1e9).toFixed(0)} nm, one path` });
     hline(f, N.p_mean * 1e6, rgba(C.c4, 0.9), [5, 4], `mean ${uW(N.p_mean)}`, "left");
     line(f, tSweep, D.p_uW, C.light, 1.8, ease(t));
   },
   current(t) {
-    const f = frame({ x: sweepX, y: [20, 70], nx: 10, ny: 10, xt: sweepTicks, yt: ticks([20, 30, 40, 50, 60, 70], (v) => `${v}`), title: "PD-1's CURRENT [µA] vs TIME [ns]", right: `ℜ = ${N.resp} A/W` });
+    const lo = N.i_min * 1e6, hi = N.i_max * 1e6, pad = (hi - lo) * 0.3;
+    const f = frame({ x: sweepX, y: [lo - pad, hi + pad], nx: 10, ny: 8, xt: sweepTicks, yt: ticks(nice(lo - pad, hi + pad), (v) => `${v}`), title: "PD-1's CURRENT [µA] vs TIME [ns]", right: `ℜ = ${N.resp} A/W` });
     hline(f, N.i_mean * 1e6, rgba(C.c4, 0.9), [5, 4], `mean ${uA(N.i_mean)}`, "left");
     line(f, tSweep, D.i_uA, C.tr, 1.8, ease(t));
   },
@@ -741,6 +782,20 @@ const scenes = {
       label("white: clean   cyan: + noise", f.L + 8, f.T + 12, C.text, "left");
       label("yellow: after the pole", f.L + 8, f.T + 12 + sz() * 1.4, C.text, "left");
     } else label(`white: clean   cyan: + noise, ${uA(N.rms_before, 2)} rms   yellow: after the pole, ${uA(N.rms_after, 2)}`, f.L + 8, f.T + 14, C.text, "left");
+  },
+  drift(t) {
+    const ROOM = css("--m-room"), e = ease(t), end = D.line_clock[D.line_clock.length - 1];
+    const lim = Math.ceil(swing * 1.25 / 100) * 100;
+    const f = frame({ x: [0, end], y: [-lim, lim], nx: 10, ny: 8, xt: ticks(nice(0, end), (v) => `${v}`), yt: ticks(nice(-lim, lim, 4), (v) => `${v}`), title: compact() ? "CH1's LAG, CHANGE [ps] vs CLOCK [s]" : "CH1's LAG BEHIND CH2, CHANGE [ps] vs LAB CLOCK [s]", right: compact() ? "" : "dots: sine fits · line: the traced paths" });
+    hline(f, 0, rgba(C.c4, 0.7), [4, 4], compact() ? "" : `${N.reference} °C`, "right");
+    line(f, D.line_clock, D.line_ps, ROOM, 2.2, e);
+    dots(f, D.fit_clock, D.fit_ps, C.tr, 5, Math.min(1, e * 1.3));
+    if (e > 0.8) {
+      // this walk's run, at the clock the script set
+      ctx.save(); ctx.strokeStyle = C.strong; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(f.X(N.clock), f.Y(behind * 1e12), 8, 0, 7); ctx.stroke(); ctx.restore();
+      label(compact() ? `${N.clock} s` : `this walk's run, ${N.clock} s: +${tm(behind, 1)}`, f.X(N.clock) + 12, f.Y(behind * 1e12) + 18, C.strong, "left", sz(), 600);
+    }
   },
   screen(t) {
     const x0 = D.scope_t_ns[0], x1 = x0 + 10 * N.timebase * 1e9;

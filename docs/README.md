@@ -347,10 +347,11 @@ The virtual lab's Help (?) window links six animated walkthroughs. The first fol
 `setup.run()` on `examples/modulated_link.py` through the engine: `trace()` finds the one route
 from the laser to the photodiode, `synthesize()` puts its field on the scope's time grid, the
 modulator's `drive_voltage()` and Mach–Zehnder `transmission()` scale it, and `Photodiode.detect()`
-turns it into a current. An AWG swings that bench's room, so the walk also shows each line where the
-room's temperature enters: the patch cords' delay and phase, the two reference traces that mark
-what the room adds to each path, the room's motion over the record, and the load's thermal noise.
-Three step through one acquisition of an instrument line by line, beside a
+turns it into a current. The bench's 10 km spool sits in a room an AWG swings, so the walk also
+shows each line where the room's temperature enters: the fiber's delay and phase, the two reference
+traces that mark what the room adds to each path, the room's motion over the record, and the load's
+thermal noise. Its last step runs the bench again at other lab clocks and finds the drift in the
+scope's traces. Three step through one acquisition of an instrument line by line, beside a
 screen that draws the array each line produces on a real bench: the RF spectrum analyzer's sweep,
 the oscilloscope's front end, edge trigger, ADC and measurements, and the photon counter's clicks,
 dead time and coincidences. The fifth follows COW vacuum's Bob as he folds his tagger's time stamps
@@ -756,10 +757,13 @@ until the setup changes, and are needed only while the room is driven or away fr
 A loop that holds a bench against the drift is the user's to write: read the clicks, then trim a
 channel's `chN_delay`.
 
-`examples/modulated_link.py` puts a modulated link in a room that an AWG swings ±1 K every 1000 s,
-and prints what the swing moves: the light reaches the photodiode 74.8 fs later per kelvin over the
-bench's 2 m of cord, and the load's thermal noise rises 0.33 % per kelvin. The engine walkthrough in
-the lab's Help (?) window steps through each line where the room enters that run.
+`examples/modulated_link.py` runs a modulated link over a 10 km spool in a room that an AWG swings
+±1 K every 1000 s. The spool delays the light by 374 ps more per kelvin, so CH1's photocurrent
+slides against the drive on CH2 by ±374 ps over a swing. That is 0.4 % of a division at the scope's
+100 ns/div, too little to see on the screen, but sine fits to the scope's traces at nine lab clocks
+follow the traced paths' drift; every run repeats the setup's seed, so only the room changes between
+them. The engine walkthrough in the lab's Help (?) window steps through each line where the room
+enters that run.
 
 With the controller at its setpoint and nothing on MOD IN, nothing moves at all, and every example
 gives the same numbers as without it. `tests/test_room.py` checks this on the QRNG, a modulated
