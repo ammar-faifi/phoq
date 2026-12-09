@@ -18,6 +18,7 @@ import warnings
 from importlib.metadata import PackageNotFoundError, version as _version
 
 from . import presets
+from .bom import BillOfMaterials, bill_of_materials
 from .core import Component, Param, Port, Setup, Transfer
 from .detectors import (
     BalancedPhotodetector,
@@ -62,6 +63,7 @@ __all__ = [
     "ArbitraryWaveformGenerator",
     "Attenuator",
     "BalancedPhotodetector",
+    "BillOfMaterials",
     "Component",
     "CounterResult",
     "Coupler",
@@ -97,6 +99,7 @@ __all__ = [
     "Sweep",
     "Trace",
     "Transfer",
+    "bill_of_materials",
     "presets",
     "report",
     "synthesize",

@@ -173,6 +173,9 @@ class PhaseModulator(_Modulator):
     label = "Phase modulator"
     description = "LiNbO₃, φ = π·V/Vπ, rf + bias inputs"
 
+    bom_params = ("v_pi", "v_pi_bias", "insertion_loss_db", "connector")
+    bom_if_set = ("v_pi_bias",)
+
     def response(self, volts):
         return np.exp(1j * np.pi * np.asarray(volts, dtype=float) / self.v_pi)
 
@@ -206,6 +209,15 @@ class IntensityModulator(_Modulator):
     prefix = "IM"
     label = "Intensity modulator"
     description = "Mach–Zehnder, T = ½[1 + k·cos(πV/Vπ + φ₀)], rf + bias inputs"
+
+    bom_params = (
+        "v_pi",
+        "v_pi_bias",
+        "extinction_db",
+        "insertion_loss_db",
+        "connector",
+    )
+    bom_if_set = ("v_pi_bias",)
 
     extinction_db = Param(30.0, unit="dB", label="Extinction ratio", min=0.1, max=80.0)
     phi0 = Param(
@@ -299,6 +311,16 @@ class IQModulator(_Modulator):
     inputs = ("p1", "rf_i", "rf_q")
     rf_ports = ("rf_i", "rf_q")
     bias_ports = ("bias_i", "bias_q", "bias_p")
+
+    bom_params = (
+        "v_pi",
+        "v_pi_bias",
+        "v_pi_phase",
+        "extinction_db",
+        "insertion_loss_db",
+        "connector",
+    )
+    bom_if_set = ("v_pi_bias", "v_pi_phase")
 
     v_pi_phase = Param(
         0.0,
@@ -572,6 +594,8 @@ class OpticalSwitch(FiberConnectors, Component):
     )
     inputs = ("a1", "a2", "ctrl")
     outputs = ("b1", "b2")
+
+    bom_params = ("insertion_loss_db", "crosstalk_db", "threshold", "connector")
 
     threshold = Param(
         1.0,

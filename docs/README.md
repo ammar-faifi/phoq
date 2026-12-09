@@ -156,6 +156,32 @@ instance and is autosaved. The default target is `<script>.json` next to the scr
 with `--save PATH`, or turn it off with `--no-save`. Serve that JSON to carry on, or press
 **Export .py** to get the setup back as a Python script (`setup.to_python()`).
 
+### Bill of materials
+
+`phoq export FILE --format bom` lists the parts a setup needs as a Markdown bill of materials. The
+lab's **BoM** button downloads the same file (`GET /api/export/bom`), and in Python it is
+`phoq.bill_of_materials(setup).to_markdown()`.
+
+```bash
+phoq export examples/modulated_link.py --format bom -o bom.md
+```
+
+Parts of one class, one product and one specification share a line, with their count and names:
+the modulated link's three 1 m FC/UPC patch cords are one line, FIB-1 to FIB-3. The specification
+lists what a buyer matches, such as a photodiode's bandwidth or a cord's connectors, not how the
+part is run, such as a scope's timebase; a part with nothing to list shows its class description.
+Each class names these parameters in `bom_params`. Those whose default means none or ideal, such as
+an oscilloscope's ADC resolution at 0, are also in `bom_if_set` and are listed only when set. The
+Product column names the preset the part was set up from, vendor and part number, with its
+datasheet under Sources, or *generic* when no product was chosen. A preset part whose datasheet
+values were edited says which, since the part number no longer describes it.
+
+The file also lists the electrical connections, one cable each, from output to input. The room
+temperature controller is the lab's climate rather than a part on the bench, so it gets its own
+Environment section. A last section names what the file leaves out: a protocol run's laptops and
+network, cable and connector types, the optical table and mounts, and parameters the settings don't
+use.
+
 ### Driving modulators
 
 Modulators have no drive settings of their own. Each has two electrical inputs whose voltages
@@ -1346,6 +1372,7 @@ to 0.1 dB, the variance of δ per bin, and that the noise is shared by every pat
 | POST | `/api/run` | acquire all instruments once |
 | POST | `/api/save` | write the autosave file now |
 | GET | `/api/export/python`, `/api/export/json` | the setup as code or JSON |
+| GET | `/api/export/bom` | the setup's bill of materials, as Markdown |
 | GET / POST | `/api/tasks` | analysis tasks; POST `{path}` loads a script's `@task` functions |
 | POST | `/api/tasks/{name}/{action}` | `restart`, `stop`, `start` or `clear` a task |
 | WS | `/ws` | streams `state`, `report`, `frame` (~15/s), `counter` (~1/s) and `console` (task output) |

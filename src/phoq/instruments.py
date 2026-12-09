@@ -244,6 +244,9 @@ class Oscilloscope(Component):
     description = "4 channels, sync / edge / free-run trigger"
     inputs = ("ch1", "ch2", "ch3", "ch4")
 
+    bom_params = ("bandwidth", "sample_rate", "max_points", "adc_bits")
+    bom_if_set = ("adc_bits",)
+
     running = Param(True, label="Run")
     timebase = Param(
         20e-9,
@@ -719,6 +722,9 @@ class PhotonCounter(Component):
     label = "Photon counter"
     description = "Time tagger, records clicks per pulse"
     inputs = ("ch1", "ch2", "ch3", "ch4")
+
+    bom_params = ("bin_rate",)
+    bom_if_set = ("bin_rate",)
 
     running = Param(True, label="Run")
     slots = Param(100_000, label="Time bins per run", min=1, max=100_000_000)
@@ -1377,6 +1383,8 @@ class SpectrumAnalyzer(Component):
     label = "RF spectrum analyzer"
     description = "Electrical spectrum: RBW, VBW, averaging, dBm into 50 Ω"
     inputs = ("inp",)
+
+    bom_params = ("noise_floor", "input_impedance")
 
     running = Param(True, label="Run")
     start_freq = Param(

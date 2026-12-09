@@ -36,6 +36,7 @@ pass your own script that defines `setup`. To use another server, open the page 
 | Switch and Ethernet cables | the parties' classical channel (TCP on localhost); the switch is visual only, its port LEDs blink when a laptop sends or receives |
 | Room temperature controller (shelf) | `RoomTemperatureController`: its screen shows the room's temperature from every report, amber while MOD IN drives it. The lab clock (`setup.clock`) runs with the wall clock, so an AWG on MOD IN drifts the room in real time (a protocol run steps it block by block, by the time taggers' stream or by `--block-period`), sped up by the controller's Time lapse. The inspector's Lab clock row says where the clock comes from. A setup has at most one, so the toolbox greys it out once one is in |
 | Export .py | downloads `setup.to_python()` |
+| BoM | downloads the bill of materials, `phoq.bill_of_materials(setup).to_markdown()`: the parts counted with their specifications, products and datasheets, the electrical connections and what it leaves out |
 
 Moving or rotating parts (`R`) only changes the layout. That is remembered in this browser per
 setup, and **Auto layout** re-arranges everything along the light path.

@@ -246,13 +246,19 @@ def cmd_serve(args) -> None:
 
 def cmd_export(args) -> None:
     setup = _load(args.file)
-    text = setup.to_python() if args.format == "python" else None
     if args.format == "json":
         import json
 
         text = json.dumps(setup.to_dict(), indent=2, ensure_ascii=False) + "\n"
+    elif args.format == "bom":
+        from .bom import bill_of_materials
+
+        text = bill_of_materials(setup).to_markdown()
+    else:
+        text = setup.to_python()
     if args.output:
-        Path(args.output).write_text(text)
+        # µ, Ω and π: the same bytes on every system
+        Path(args.output).write_text(text, encoding="utf-8")
         print(f"wrote {args.output}")
     else:
         print(text)
@@ -451,11 +457,18 @@ def main(argv: list[str] | None = None) -> None:
     p.set_defaults(fn=cmd_serve)
 
     p = sub.add_parser(
-        "export", parents=[common], help="convert a setup to JSON or Python"
+        "export",
+        parents=[common],
+        help="convert a setup to JSON or Python, or list its parts (--format bom)",
     )
     p.add_argument("file")
-    p.add_argument("--format", choices=("json", "python"), default="python")
-    p.add_argument("-o", "--output")
+    p.add_argument(
+        "--format",
+        choices=("json", "python", "bom"),
+        default="python",
+        help="python (default), json, or bom: a bill of materials in Markdown",
+    )
+    p.add_argument("-o", "--output", help="write to this file instead of printing")
     p.set_defaults(fn=cmd_export)
 
     p = sub.add_parser(

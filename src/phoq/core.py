@@ -133,6 +133,23 @@ class Param:
             )
         return value
 
+    def format(self, value) -> str:
+        """``value`` with its unit, as a person reads it: in the display unit when
+        there is one (1550 nm), with an SI prefix for a plain unit (5 GHz), and as it
+        is in decibels or a compound unit (3 dB, 0.9 A/W)."""
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return str(value)
+        if self.display:
+            unit, scale = self.display
+            return f"{value * scale:.4g} {unit}"
+        if not self.unit:
+            return f"{value:g}"
+        if self.unit.startswith("dB") or ("/" in self.unit and self.unit != "S/s"):
+            return f"{value:g} {self.unit}"
+        from .units import fmt_si
+
+        return fmt_si(float(value), self.unit)
+
     def spec(self) -> dict:
         return {
             "name": self.name,
@@ -241,6 +258,15 @@ class Component:
 
     spectral_curves: ClassVar[dict[str, str]] = {}
     """Datasheet curves a preset may give: name → unit."""
+
+    bom_params: ClassVar[tuple[str, ...]] = ()
+    """Parameters the bill of materials lists for this part (:mod:`phoq.bom`): what a
+    buyer matches, a photodiode's bandwidth, not how the part is run, a scope's
+    timebase."""
+
+    bom_if_set: ClassVar[tuple[str, ...]] = ()
+    """Those of ``bom_params`` listed only away from their default, which means none
+    or ideal: an oscilloscope's ADC resolution, 0 = no quantization."""
 
     registry: ClassVar[dict[str, type[Component]]] = {}
     aliases: ClassVar[dict[str, str]] = {}
@@ -390,6 +416,23 @@ class Component:
         """Parameters worth showing for the current settings
         (the visualizer hides the rest)."""
         return [k for k in self.param_specs() if not k.startswith("connector")]
+
+    def bom_spec(self) -> list[tuple[str, str]]:
+        """(label, value) pairs that say which part this is, for its line in a bill of
+        materials: its ``bom_params`` in order, less those the current settings don't
+        use (a CW laser's pulse width) and those of ``bom_if_set`` at their default."""
+        used = set(self.ui_fields())
+        specs = self.param_specs()
+        out = []
+        for key in self.bom_params:
+            p, value = specs[key], self._values[key]
+            # the inspector never shows connectors, but every one is on the bench
+            if not key.startswith("connector") and key not in used:
+                continue
+            if key in self.bom_if_set and value == p.default:
+                continue
+            out.append((p.label, p.format(value)))
+        return out
 
     def connector_of(self, port: str) -> str:
         """Connector type on an optical port: the part's ``connector`` setting, else

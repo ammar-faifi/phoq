@@ -74,6 +74,10 @@ phoq serve --protocol examples/mpqkd         # MP-QKD: Alice, Bob and Charlie as
 phoq run --protocol bb84 --party examples/bb84/eve.py   # decoy-state BB84 with an eavesdropper
 ```
 
+```bash
+phoq export examples/modulated_link.py --format bom -o bom.md   # its bill of materials
+```
+
 [docs/README.md](docs/README.md#command-line) explains every command and option.
 
 ## Examples
@@ -151,7 +155,8 @@ has the table, the file format and how to add your lab's own.
 
 Subclass `Component`, declare `Param`s, create ports in `_build`, and describe the optics in
 `scatter`. The class registers itself, shows up in the visualizer's toolbox and inspector, and
-gets a generic 3D model until you add one in `src/phoq/web/js/parts.js`.
+gets a generic 3D model until you add one in `src/phoq/web/js/parts.js`. Name the parameters a
+buyer would match in `bom_params`, for the bill of materials.
 
 ```python
 import math

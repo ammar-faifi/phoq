@@ -106,6 +106,14 @@ class _Responsive:
             c.peak if c is not None else peak_responsivity(self.material)
         ) * self._scale()
 
+    def bom_spec(self):
+        out = super().bom_spec()
+        if self.ref_responsivity > 0:
+            # a datasheet responsivity, quoted at its wavelength, after the material
+            at = type(self).ref_wavelength.format(self.ref_wavelength)
+            out.insert(1, ("Responsivity", f"{self.ref_responsivity:g} A/W at {at}"))
+        return out
+
 
 class Photodiode(_Responsive, _Detector):
     """Fiber-coupled PIN photodiode; its ``rf`` output carries the photocurrent [A].
@@ -121,6 +129,8 @@ class Photodiode(_Responsive, _Detector):
     description = "InGaAs / Si / Ge / GaAs PIN, BNC output"
     outputs = ("rf",)
     signal_unit = "A"
+
+    bom_params = ("material", "bandwidth", "load", "saturation", "connector")
 
     bandwidth = Param(
         1e9,
@@ -265,6 +275,8 @@ class BalancedPhotodetector(_Responsive, _Detector):
     inputs = ("inp_plus", "inp_minus")
     outputs = ("rf",)
     signal_unit = "V"
+
+    bom_params = ("material", "gain", "cmrr_db", "connector")
 
     gain = Param(
         1e4,
@@ -481,6 +493,15 @@ class SinglePhotonDetector(_Detector):
     signal_unit = "V"
     spectral_curves = {"efficiency": ""}
 
+    bom_params = (
+        "efficiency",
+        "dark_count_rate",
+        "dead_time",
+        "timing_jitter",
+        "connector",
+    )
+    bom_if_set = ("timing_jitter",)
+
     efficiency = Param(0.25, label="Detection efficiency", min=0.0, max=1.0)
     ref_wavelength = Param(
         1550e-9,
@@ -561,6 +582,15 @@ class SinglePhotonDetector(_Detector):
         if self.curve("efficiency") is not None:
             fields.insert(1, "ref_wavelength")
         return fields
+
+    def bom_spec(self):
+        label = type(self).efficiency.label
+        at = type(self).ref_wavelength.format(self.ref_wavelength)
+        # a percentage, and at λ_ref when a datasheet curve gives the rest
+        value = f"{100 * self.efficiency:.3g} %"
+        if self.curve("efficiency") is not None:
+            value += f" at {at}"
+        return [(k, value if k == label else v) for k, v in super().bom_spec()]
 
     def info(self):
         return _curve_info(self.curve("efficiency"), "Spectral PDE")
@@ -722,6 +752,8 @@ class PowerMeter(_Detector):
     label = "Power meter"
     description = "InGaAs head, reads average power"
     signal_unit = "W"
+
+    bom_params = ("cal_wavelength", "connector")
 
     cal_wavelength = Param(
         1550e-9,

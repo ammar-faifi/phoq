@@ -44,6 +44,7 @@ export class Api {
   loadScript(path) { return this.req('POST', '/api/tasks', { path }); }
   save() { return this.req('POST', '/api/save'); }
   exportPython() { return this.req('GET', '/api/export/python'); }
+  exportBom() { return this.req('GET', '/api/export/bom'); }
 
   /** Open (and keep re-opening) the live update socket. */
   open() {

@@ -582,6 +582,13 @@ def create_app(
     def export_json():
         return guarded(session.setup.to_dict)
 
+    @app.get("/api/export/bom", response_class=PlainTextResponse)
+    def export_bom():
+        from .bom import bill_of_materials
+
+        text = guarded(lambda: bill_of_materials(session.setup).to_markdown())
+        return PlainTextResponse(text, media_type="text/markdown; charset=utf-8")
+
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket):
         await ws.accept()

@@ -61,6 +61,7 @@ export class UI {
     this.buildTablePicker();
     $('btn-view').onclick = () => lab.resetView();
     $('btn-export').onclick = () => this.exportPython();
+    $('btn-bom').onclick = () => this.exportBom();
     $('btn-help').onclick = () => this.toggleHelp(true);
     $('help-close').onclick = () => this.toggleHelp(false);
     this.help.addEventListener('click', (e) => { if (e.target === this.help) this.toggleHelp(false); });
@@ -229,15 +230,21 @@ export class UI {
     setTimeout(() => el.remove(), cls === 'err' ? 5000 : 2600);
     while (this.toastEl.children.length > 4) this.toastEl.lastChild.remove();
   }
+  /** Save text as a file named after the setup: `<setup>${suffix}`. */
+  download(text, type, suffix) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type }));
+    a.download = `${(this.lab.state?.name ?? 'setup').replace(/\W+/g, '_').toLowerCase()}${suffix}`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
   async exportPython() {
-    try {
-      const text = await this.lab.api.exportPython();
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([text], { type: 'text/x-python' }));
-      a.download = `${(this.lab.state?.name ?? 'setup').replace(/\W+/g, '_').toLowerCase()}.py`;
-      a.click();
-      URL.revokeObjectURL(a.href);
-    } catch (e) { this.toast(`Export failed: ${e.message}`, 'err'); }
+    try { this.download(await this.lab.api.exportPython(), 'text/x-python', '.py'); }
+    catch (e) { this.toast(`Export failed: ${e.message}`, 'err'); }
+  }
+  async exportBom() {
+    try { this.download(await this.lab.api.exportBom(), 'text/markdown', '_bom.md'); }
+    catch (e) { this.toast(`Bill of materials failed: ${e.message}`, 'err'); }
   }
 
   // ---- inspector -------------------------------------------------------------------------

@@ -66,6 +66,9 @@ class ArbitraryWaveformGenerator(Component):
     outputs = CHANNELS
     signal_unit = "V"
 
+    bom_params = ("rise_time", "jitter")
+    bom_if_set = ("rise_time", "jitter")
+
     trigger = Param(
         "aligned",
         choices=TRIGGERS,
@@ -379,6 +382,8 @@ class DCPowerSupply(Component):
     description = "2 outputs, ±30 V"
     outputs = CHANNELS
     signal_unit = "V"
+
+    bom_params = ()
 
     ch1_enabled = Param(True, label="CH1 output")
     ch1_voltage = Param(0.0, unit="V", label="CH1 voltage", min=-30.0, max=30.0)

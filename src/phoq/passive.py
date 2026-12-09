@@ -49,6 +49,8 @@ class Fiber(Component):
     outputs = ("b",)
     is_cord = True
 
+    bom_params = ("length", "connector_a", "connector_b")
+
     length = Param(
         1.0, unit="m", min=0.05, max=100.0, presets=(0.5, 1.0, 1.5, 2.0, 3.0, 5.0)
     )
@@ -75,6 +77,12 @@ class Fiber(Component):
     def info(self):
         return {"Propagation delay": fmt_si(self.delay, "s")}
 
+    def bom_spec(self):
+        # a cord is the same part whichever end is called A
+        ends = "–".join(sorted((self.connector_a, self.connector_b)))
+        # cords come in lengths like 0.5 m, not 500 mm
+        return [("Length", f"{self.length:g} m"), ("Connectors", ends)]
+
 
 class FiberSpool(FiberConnectors, Component):
     """Long fiber on a spool (delay line / transmission link) with two FC bulkheads."""
@@ -85,6 +93,8 @@ class FiberSpool(FiberConnectors, Component):
     description = "1–100 km SMF-28 delay line"
     inputs = ("p1",)
     outputs = ("p2",)
+
+    bom_params = ("length", "splice_loss_db", "connector")
 
     length = Param(
         10e3,
@@ -141,6 +151,8 @@ class MatingSleeve(Component):
     outputs = ("p2",)
     is_adaptor = True
 
+    bom_params = ()
+
     def _build(self):
         self.add_port("p1", "optical", "bidi", "side 1")
         self.add_port("p2", "optical", "bidi", "side 2")
@@ -196,6 +208,8 @@ class FiberTerminator(FiberConnectors, Component):
     inputs = ("p",)
     is_plug = True
 
+    bom_params = ("connector",)
+
     connector = Param(
         "FC/APC",
         choices=CONNECTORS,
@@ -234,6 +248,8 @@ class Attenuator(FiberConnectors, Component):
     inputs = ("p1",)
     outputs = ("p2",)
 
+    bom_params = ("insertion_loss_db", "connector")
+
     attenuation_db = Param(10.0, unit="dB", label="Attenuation", min=0.0, max=80.0)
     insertion_loss_db = Param(0.6, unit="dB", label="Insertion loss", min=0.0, max=10.0)
 
@@ -269,6 +285,8 @@ class Coupler(FiberConnectors, Component):
     description = "Fiber beam splitter, adjustable ratio"
     inputs = ("a1", "a2")
     outputs = ("b1", "b2")
+
+    bom_params = ("ratio", "excess_loss_db", "connector")
 
     ratio = Param(0.5, label="Split ratio (bar)", min=0.0, max=1.0)
     excess_loss_db = Param(0.15, unit="dB", label="Excess loss", min=0.0, max=10.0)
@@ -316,6 +334,8 @@ class PhaseShifter(FiberConnectors, Component):
     inputs = ("p1",)
     outputs = ("p2",)
 
+    bom_params = ("insertion_loss_db", "connector")
+
     phase = Param(0.0, unit="rad", min=-100.0, max=100.0)
     insertion_loss_db = Param(0.1, unit="dB", label="Insertion loss", min=0.0, max=10.0)
 
@@ -355,6 +375,15 @@ class OpticalDelayLine(FiberConnectors, Component):
     description = "Variable free-space delay, 0–330 ps"
     inputs = ("p1",)
     outputs = ("p2",)
+
+    bom_params = (
+        "max_delay",
+        "insertion_delay",
+        "resolution",
+        "insertion_loss_db",
+        "connector",
+    )
+    bom_if_set = ("resolution",)
 
     delay = Param(
         0.0,
@@ -495,6 +524,8 @@ class Isolator(FiberConnectors, Component):
     description = "One-way, 40 dB isolation"
     inputs = ("p1",)
     outputs = ("p2",)
+
+    bom_params = ("isolation_db", "insertion_loss_db", "connector")
 
     insertion_loss_db = Param(0.5, unit="dB", label="Insertion loss", min=0.0, max=10.0)
     isolation_db = Param(40.0, unit="dB", label="Isolation", min=0.0, max=100.0)

@@ -57,6 +57,8 @@ class RoomTemperatureController(Component):
     is_room: ClassVar[bool] = True
     """The setup reads the room temperature from it."""
 
+    bom_params = ()
+
     setpoint = Param(
         REFERENCE_TEMPERATURE,
         unit="°C",

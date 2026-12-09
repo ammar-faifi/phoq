@@ -45,6 +45,7 @@
         <button id="btn-layout" title="Re-arrange the parts along the light path">Auto layout</button>
         <button id="btn-view" title="Reset the camera">Reset view</button>
         <button id="btn-export" title="Download this setup as a Python script">Export .py</button>
+        <button id="btn-bom" title="Download the bill of materials: every part, counted, as Markdown">BoM</button>
         <button id="btn-help" class="icon" title="Help (H)">?</button>
       </div>
     </header>
@@ -190,7 +191,7 @@
       <h2 id="help-title">A live view of your Python setup</h2>
       <ol>
         <li><b>Python is the lab.</b> Components, connections and all physics live in the <code>phoq</code> objects on the server. This page shows them and sends your edits back.</li>
-        <li><b>Edit.</b> Select anything to change its parameters. Each change sets the attribute on the Python instance and is autosaved to JSON (<b>Export .py</b> downloads it as a script).</li>
+        <li><b>Edit.</b> Select anything to change its parameters. Each change sets the attribute on the Python instance and is autosaved to JSON (<b>Export .py</b> downloads it as a script, <b>BoM</b> its bill of materials in Markdown).</li>
         <li><b>Patch fibers.</b> Drag a yellow fiber's connector near a port. Free ports light up, and it snaps in when close. Drag it away to unplug.</li>
         <li><b>Measure.</b> Wire a detector's electrical output to an oscilloscope or photon counter (Inspector → Electrical connections). Traces are computed in Python and streamed here.</li>
       </ol>

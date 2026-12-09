@@ -36,6 +36,18 @@ class Laser(FiberConnectors, Component):
     description = "DFB laser, fiber output, CW or modulated"
     outputs = ("out",)
 
+    bom_params = (
+        "wavelength",
+        "power_dbm",
+        "mode",
+        "rep_rate",
+        "pulse_width",
+        "linewidth",
+        "rin_db_hz",
+        "connector",
+    )
+    bom_if_set = ("rin_db_hz",)
+
     enabled = Param(True, label="Emission")
     wavelength = Param(
         1550e-9,
