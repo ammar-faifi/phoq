@@ -708,9 +708,12 @@ function buildModulator(p) {
   p._height = 4.5;
 }
 
+/** One period of each shape, `d` the duty cycle: a square wave rises at the period's start,
+ *  a pulse sits at its center (ArbitraryWaveformGenerator._shape). */
 const SHAPE_GLYPH = {
   sine: (g, x, y, w, h) => { g.beginPath(); for (let i = 0; i <= 24; i++) { const px = x + (i / 24) * w, py = y - h * Math.sin((i / 24) * Math.PI * 2); i ? g.lineTo(px, py) : g.moveTo(px, py); } g.stroke(); },
-  square: (g, x, y, w, h) => { g.beginPath(); g.moveTo(x, y + h); g.lineTo(x, y - h); g.lineTo(x + w / 2, y - h); g.lineTo(x + w / 2, y + h); g.lineTo(x + w, y + h); g.lineTo(x + w, y - h); g.stroke(); },
+  square: (g, x, y, w, h, d = 0.5) => { g.beginPath(); g.moveTo(x, y + h); g.lineTo(x, y - h); g.lineTo(x + d * w, y - h); g.lineTo(x + d * w, y + h); g.lineTo(x + w, y + h); g.lineTo(x + w, y - h); g.stroke(); },
+  pulse: (g, x, y, w, h, d = 0.5) => { const a = x + (1 - d) * w / 2, b = x + (1 + d) * w / 2; g.beginPath(); g.moveTo(x, y + h); g.lineTo(a, y + h); g.lineTo(a, y - h); g.lineTo(b, y - h); g.lineTo(b, y + h); g.lineTo(x + w, y + h); g.stroke(); },
   triangle: (g, x, y, w, h) => { g.beginPath(); g.moveTo(x, y + h); g.lineTo(x + w / 2, y - h); g.lineTo(x + w, y + h); g.stroke(); },
   ramp: (g, x, y, w, h) => { g.beginPath(); g.moveTo(x, y + h); g.lineTo(x + w, y - h); g.lineTo(x + w, y + h); g.stroke(); },
   dc: (g, x, y, w) => { g.beginPath(); g.moveTo(x, y); g.lineTo(x + w, y); g.stroke(); },
@@ -797,12 +800,14 @@ function drawGeneratorDisplay(display, comp) {
     g.font = `700 ${c.height * 0.17}px ui-monospace, Menlo, monospace`;
     g.fillText(ch.toUpperCase(), 14, y);
     g.lineWidth = 3;
-    (SHAPE_GLYPH[shape] ?? SHAPE_GLYPH.dc)(g, 72, y, 46, c.height * 0.11);
+    const d = comp.params[`${ch}_duty`];
+    (SHAPE_GLYPH[shape] ?? SHAPE_GLYPH.dc)(g, 72, y, 46, c.height * 0.11, d);
     const freq = fmtSI(comp.params[`${ch}_freq`], 'Hz');
+    const duty = shape === 'square' || shape === 'pulse' ? `  ${Number((100 * d).toPrecision(3))} %` : '';
     const text = !on ? 'output off'
       : shape === 'dc' ? `${comp.params[`${ch}_offset`].toFixed(2)} V`
       : shape === 'pattern' ? `${freq}  ${patternLevels(comp, ch)}`
-      : `${freq}  ${comp.params[`${ch}_vpp`].toFixed(2)} Vpp`;
+      : `${freq}  ${comp.params[`${ch}_vpp`].toFixed(2)} Vpp${duty}`;
     const size = c.height * 0.15, font = (px) => `500 ${px}px ui-monospace, Menlo, monospace`;
     g.font = font(size);
     const room = c.width - 134 - 10, width = g.measureText(text).width;

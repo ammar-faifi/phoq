@@ -78,6 +78,23 @@ def test_awg_square_wave_takes_the_rise_time_too():
     assert (whole.min(), whole.max()) == pytest.approx((-1.0, 1.0), abs=1e-6)
 
 
+def test_awg_pulse_takes_the_rise_time_on_both_edges_around_its_center():
+    awg = ArbitraryWaveformGenerator(
+        ch1_shape="pulse", ch1_freq=1e9, ch1_vpp=2.0, ch1_duty=0.3, rise_time=50e-12
+    )
+    # pulse 0 spans −150 … +150 ps: it rises at −150 ps
+    t = np.linspace(-0.4e-9, 0.0, 4001)
+    v = awg.voltage("ch1", t)
+    assert crossing(t, v, 0.0) == pytest.approx(-150e-12, abs=0.1e-12)
+    assert crossing(t, v, 0.8) - crossing(t, v, -0.8) == pytest.approx(50e-12, rel=1e-3)
+    assert v[-1] == pytest.approx(1.0, abs=1e-9)
+    # and falls at +150 ps, read backward in time as a rise
+    t = np.linspace(0.4e-9, 0.0, 4001)
+    v = awg.voltage("ch1", t)
+    assert crossing(t, v, 0.0) == pytest.approx(150e-12, abs=0.1e-12)
+    assert crossing(t, v, -0.8) - crossing(t, v, 0.8) == pytest.approx(50e-12, rel=1e-3)
+
+
 def test_awg_jitter_moves_every_edge_by_its_own_gaussian():
     awg = ArbitraryWaveformGenerator(jitter=5e-12)
     awg.set_pattern("ch1", np.tile([0.0, 1.0], 3000), rate=2e9)

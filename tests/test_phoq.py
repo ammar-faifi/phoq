@@ -259,6 +259,59 @@ def test_generator_describes_pattern_levels():
     assert fg.describe("ch2") == "off" and fg.describe("ch1").startswith("pattern")
 
 
+def test_generator_pulse_is_centered_on_its_period():
+    """Pulse k is centered on t = k / f, like symbol k of a pattern, and is the duty
+    cycle wide; a square wave of the same duty cycle rises at t = k / f instead."""
+    fg = ArbitraryWaveformGenerator(
+        ch1_shape="pulse", ch1_freq=1e6, ch1_vpp=2.0, ch1_offset=1.0, ch1_duty=0.2
+    )
+    t = (np.arange(-1000, 1000) + 0.5) * 0.5e-9  # one period, samples off the edges
+    v = fg.voltage("ch1", t)
+    assert set(np.unique(v)) == {0.0, 2.0}
+    assert np.array_equal(v == 2.0, np.abs(t) < 0.1e-6)
+    assert fg.describe("ch1") == "pulse 1 MHz · 2.00 Vpp · 20 % duty"
+    # both move it, so the inspector shows both, the delay on the aligned time base too
+    assert {"ch1_duty", "ch1_phase", "ch1_delay"} <= set(fg.ui_fields())
+    # a phase of 90° moves it a quarter period earlier, a delay later by that time
+    fg.ch1_phase = 90.0
+    assert np.array_equal(fg.voltage("ch1", t) == 2.0, np.abs(t + 0.25e-6) < 0.1e-6)
+    fg.set(ch1_phase=0.0, ch1_delay=0.25e-6)
+    assert np.array_equal(fg.voltage("ch1", t) == 2.0, np.abs(t - 0.25e-6) < 0.1e-6)
+    fg.set(ch1_shape="square", ch1_delay=0.0)
+    assert np.array_equal(fg.voltage("ch1", t) == 2.0, (t > 0) & (t < 0.2e-6))
+    assert fg.describe("ch1") == "square 1 MHz · 2.00 Vpp · 20 % duty"
+
+
+def test_a_pulse_gates_the_whole_laser_pulse_it_meets_and_a_square_wave_half():
+    """On the aligned time base at the laser's repetition rate, drive pulse k is
+    centered on laser pulse k at the modulator: a 20 ns gate lets all of a 2 ns laser
+    pulse through. A square wave of the same duty cycle opens at the laser pulse's
+    center and lets its second half through, and the first half at the null's leak."""
+    s = Setup(seed=1)
+    laser = s.add(Laser(mode="pulsed", rep_rate=10e6, pulse_width=2e-9))
+    im = s.add(IntensityModulator())
+    pd = s.add(Photodiode())
+    awg = s.add(ArbitraryWaveformGenerator(ch2_enabled=False))
+    s.connect(laser.out, im.p1)
+    s.connect(im.p2, pd.inp, length=5.0)
+    s.connect(awg.ch1, im.rf)
+    # high 0 V, the most light; low −Vπ, the null
+    awg.set(ch1_freq=10e6, ch1_vpp=im.v_pi, ch1_offset=-im.v_pi / 2, ch1_duty=0.2)
+    dt = 5e-12
+    t = np.arange(20_000) * dt  # one period at the photodiode
+
+    def energy(**params) -> float:
+        awg.set(**params)
+        fields = synthesize(trace(s), [pd], t, dt, np.random.default_rng(1))[pd]
+        return dt * sum(float(np.sum(np.abs(E) ** 2)) for E in fields.values())
+
+    full = energy(ch1_enabled=False)  # 0 V on the modulator: the most light
+    assert energy(ch1_enabled=True, ch1_shape="pulse") == pytest.approx(full, rel=1e-6)
+    leak = im.t_min / im.t_max
+    # within the light of one 5 ps sample at the laser pulse's peak
+    assert energy(ch1_shape="square") == pytest.approx(full / 2 * (1 + leak), rel=5e-3)
+
+
 def test_intensity_modulator_transfer_curve():
     im = IntensityModulator(extinction_db=20)  # ER = 100 → arm imbalance k = 99/101
     assert im.transmission(0.0) == pytest.approx(

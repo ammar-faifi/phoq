@@ -41,7 +41,7 @@ Units are SI throughout: meters, seconds, hertz and watts. Powers use `power_dbm
 | Passive | `Attenuator`, `Coupler` (2×2 fused fiber coupler; `BeamSplitter` is its deprecated old name), `PhaseShifter`, `Isolator`, `MatingSleeve` (FC–FC adapter joining two cords), `FiberTerminator` (cap for an unused port: plugs straight in, absorbs), `OpticalDelayLine` (variable free-space delay: dial, carrier phase, Gaussian-beam coupling loss) |
 | Modulators | `PhaseModulator` (φ = π·V/Vπ), `IntensityModulator` (Mach–Zehnder, extinction) — voltage comes only through their `rf` and `bias` inputs; `IQModulator` (dual-parallel MZM: `rf_i`, `rf_q` and three DC biases, `bias_i`, `bias_q`, `bias_p`); `OpticalSwitch` (2×2, bar below the threshold voltage on `ctrl`, cross above: a pattern routes pulse by pulse) |
 | Detectors | `Photodiode`, `BalancedPhotodetector` (two FC inputs whose photocurrents subtract before a switchable-gain amplifier: RF OUTPUT, and a MONITOR output per diode), `SinglePhotonDetector`, `PowerMeter` |
-| Instruments | `Oscilloscope` (with an optional ADC resolution, `adc_bits`), `SpectrumAnalyzer` (RF spectrum in dBm: RBW, averaging, detectors, trace average and max hold, Lorentzian and short-delay linewidth fits), `PhotonCounter` (time tagger: per-channel input delays, sub-bins for pulses shorter than a bin), `ArbitraryWaveformGenerator` (2 outputs: dc / sine / square / triangle / ramp / loaded pattern; `FunctionGenerator` is its deprecated old name), `DCPowerSupply` (2 outputs, ±30 V), `RoomTemperatureController` (the room's temperature, which every part sits at; one per setup, with a BNC modulation input an AWG drives) |
+| Instruments | `Oscilloscope` (with an optional ADC resolution, `adc_bits`), `SpectrumAnalyzer` (RF spectrum in dBm: RBW, averaging, detectors, trace average and max hold, Lorentzian and short-delay linewidth fits), `PhotonCounter` (time tagger: per-channel input delays, sub-bins for pulses shorter than a bin), `ArbitraryWaveformGenerator` (2 outputs: dc / sine / square / pulse / triangle / ramp / loaded pattern; `FunctionGenerator` is its deprecated old name), `DCPowerSupply` (2 outputs, ±30 V), `RoomTemperatureController` (the room's temperature, which every part sits at; one per setup, with a BNC modulation input an AWG drives) |
 
 Run `phoq catalog` for every port and parameter.
 
@@ -215,12 +215,27 @@ fibers' delay and meet the pattern that much off. Use *laser* to set `chN_delay`
 channel to look at the drive. Patterns are data, not parameters: they are not saved in the JSON
 setup and have to be loaded by code.
 
+A square wave and a pulse spend a fraction `chN_duty` of each period, the duty cycle, at the high
+level (offset + Vpp/2) and the rest at the low level. A square wave rises at the start of each
+period. Pulse k is centered on t = k / f, f being `chN_freq`, like symbol k of a pattern: on the
+*aligned* time base at the laser's repetition rate each drive pulse is centered on the laser pulse
+it meets, so a modulator gated by it passes the whole pulse, where a square wave would switch at
+the pulse's center. `chN_phase` and `chN_delay` move a pulse off center: a phase of 90° a quarter
+period earlier, a delay later by that time. The lab's inspector shows a pulse's delay on every
+time base, as it does a pattern's.
+
+```python
+psu.ch1_voltage = 0.0                             # no bias: 0 V is the most light
+fg.set(ch1_shape="pulse", ch1_freq=laser.rep_rate, ch1_duty=0.2,
+       ch1_vpp=im.v_pi, ch1_offset=-im.v_pi / 2)  # 0 V for 20 % of each period, the null (−Vπ) between
+```
+
 The generator's edges are ideal unless you give it a `rise_time` and a `jitter`. The rise time
-(10–90 %) turns every edge of a pattern or a square wave into an error-function step, rising and
-falling alike, around the edge's nominal time. The jitter (RMS) moves every edge by its own
-Gaussian time error, drawn anew for each acquisition. A modulator takes the drive at the center of
-each simulated bin, so the edges show wherever the bins are finer than they are: on a scope, or on
-a photon counter with sub-bins (`oversample`).
+(10–90 %) turns every edge of a pattern, a square wave or a pulse into an error-function step,
+rising and falling alike, around the edge's nominal time. The jitter (RMS) moves every edge by its
+own Gaussian time error, drawn anew for each acquisition. A modulator takes the drive at the
+center of each simulated bin, so the edges show wherever the bins are finer than they are: on a
+scope, or on a photon counter with sub-bins (`oversample`).
 
 ## Post-processing clicks with your own script
 

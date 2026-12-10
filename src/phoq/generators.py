@@ -13,7 +13,12 @@ from .core import Component, Param
 from .units import GAUSS_RISE, fmt_si, seq125, side_stream
 
 CHANNELS = ("ch1", "ch2")
-SHAPES = ("dc", "sine", "square", "triangle", "ramp", "pattern")
+SHAPES = ("dc", "sine", "square", "pulse", "triangle", "ramp", "pattern")
+DUTY_DOC = (
+    "Square and pulse: the fraction of each period at the high level. A square wave"
+    " rises at the period's start; a pulse is centered on it"
+)
+"""The duty cycle's tooltip, the same on both outputs."""
 TRIGGERS = ("aligned", "laser", "free")
 
 
@@ -49,8 +54,16 @@ class ArbitraryWaveformGenerator(Component):
     with a random start each acquisition. Symbol k of a pattern is centered on t = k /
     rate.
 
-    ``rise_time`` and ``jitter`` are the output's. Every edge of a pattern or of a
-    square wave is an error-function step with that 10–90 % rise time, rising and
+    Square waves and pulses spend a fraction ``chN_duty`` of each period, the duty
+    cycle, at the high level and the rest at the low level. A square wave rises at the
+    start of each period. Pulse k is centered on t = k / f, f being ``chN_freq``, like
+    symbol k of a pattern: on the aligned time base at the laser's repetition rate,
+    each pulse is centered on the laser pulse it meets, as a pulse carver needs, where
+    a square wave would switch at that pulse's center. ``chN_phase`` and ``chN_delay``
+    move a pulse off center.
+
+    ``rise_time`` and ``jitter`` are the output's. Every edge of a pattern, a square
+    wave or a pulse is an error-function step with that 10–90 % rise time, rising and
     falling alike, and is moved by its own Gaussian time error of that RMS. Both are
     zero by default: ideal steps on an ideal clock.
 
@@ -62,7 +75,9 @@ class ArbitraryWaveformGenerator(Component):
     category = "instrument"
     prefix = "AWG"
     label = "Arbitrary waveform generator"
-    description = "2-channel AWG: dc / sine / square / triangle / ramp / pattern"
+    description = (
+        "2-channel AWG: dc / sine / square / pulse / triangle / ramp / pattern"
+    )
     outputs = CHANNELS
     signal_unit = "V"
 
@@ -87,8 +102,8 @@ class ArbitraryWaveformGenerator(Component):
         max=1e-3,
         display=("ps", 1e12),
         doc=(
-            "Of every edge of a pattern or a square wave, rising and falling alike: an"
-            " error-function step. 0 = ideal steps"
+            "Of every edge of a pattern, a square wave or a pulse, rising and falling"
+            " alike: an error-function step. 0 = ideal steps"
         ),
     )
     jitter = Param(
@@ -99,8 +114,8 @@ class ArbitraryWaveformGenerator(Component):
         max=1e-6,
         display=("ps", 1e12),
         doc=(
-            "Random timing jitter: every edge of a pattern or a square wave moves by"
-            " its own Gaussian time error. 0 = an ideal clock"
+            "Random timing jitter: every edge of a pattern, a square wave or a pulse"
+            " moves by its own Gaussian time error. 0 = an ideal clock"
         ),
     )
     ch1_enabled = Param(True, label="CH1 output")
@@ -116,7 +131,7 @@ class ArbitraryWaveformGenerator(Component):
     )
     ch1_vpp = Param(2.0, unit="V", label="CH1 amplitude (pk-pk)", min=0.0, max=20.0)
     ch1_offset = Param(0.0, unit="V", label="CH1 offset", min=-10.0, max=10.0)
-    ch1_duty = Param(0.5, label="CH1 duty cycle", min=0.01, max=0.99)
+    ch1_duty = Param(0.5, label="CH1 duty cycle", min=0.01, max=0.99, doc=DUTY_DOC)
     ch1_phase = Param(0.0, unit="deg", label="CH1 phase", min=-360.0, max=360.0)
     ch1_delay = Param(
         0.0, unit="s", label="CH1 delay", min=-1e-3, max=1e-3, display=("ns", 1e9)
@@ -134,7 +149,7 @@ class ArbitraryWaveformGenerator(Component):
     )
     ch2_vpp = Param(2.0, unit="V", label="CH2 amplitude (pk-pk)", min=0.0, max=20.0)
     ch2_offset = Param(0.0, unit="V", label="CH2 offset", min=-10.0, max=10.0)
-    ch2_duty = Param(0.5, label="CH2 duty cycle", min=0.01, max=0.99)
+    ch2_duty = Param(0.5, label="CH2 duty cycle", min=0.01, max=0.99, doc=DUTY_DOC)
     ch2_phase = Param(0.0, unit="deg", label="CH2 phase", min=-360.0, max=360.0)
     ch2_delay = Param(
         0.0, unit="s", label="CH2 delay", min=-1e-3, max=1e-3, display=("ns", 1e9)
@@ -160,11 +175,13 @@ class ArbitraryWaveformGenerator(Component):
             if shape != "dc":
                 fields += [f"{ch}_freq", f"{ch}_vpp"]
             fields.append(f"{ch}_offset")
-            if shape == "square":
+            if shape in ("square", "pulse"):
                 fields.append(f"{ch}_duty")
-            if shape in ("sine", "triangle", "ramp"):
+            # a pulse's phase moves it off the center of its period
+            if shape in ("sine", "pulse", "triangle", "ramp"):
                 fields.append(f"{ch}_phase")
-            if self.trigger != "aligned" or shape == "pattern":
+            # a pattern's or a pulse's delay trims it against the laser's pulses
+            if self.trigger != "aligned" or shape in ("pattern", "pulse"):
                 fields.append(f"{ch}_delay")
         return fields
 
@@ -268,10 +285,12 @@ class ArbitraryWaveformGenerator(Component):
                 return offset + amp * self._pattern_edges(ch, pat, tau * f, f)
             return offset + amp * pat[np.rint(tau * f).astype(np.int64) % pat.size]
         cycles = tau * f + g("phase") / 360.0
+        if shape == "pulse":  # pulse k centered on k / f, as symbol k of a pattern
+            cycles = cycles + 0.5 * g("duty")
         frac = cycles - np.floor(cycles)
         if shape == "sine":
             return offset + amp * np.sin(2 * np.pi * cycles)
-        if shape == "square":
+        if shape in ("square", "pulse"):
             if self.rise_time > 0 or self.jitter > 0:
                 return offset + amp * self._square_edges(ch, cycles, g("duty"), f)
             return offset + amp * np.where(frac < g("duty"), 1.0, -1.0)
@@ -312,7 +331,7 @@ class ArbitraryWaveformGenerator(Component):
 
     def _square_edges(self, ch: str, cycles, duty: float, f: float) -> np.ndarray:
         """The square wave (±1) at ``cycles`` with the output's edges: cycle n rises at n
-        and falls at n + duty."""
+        and falls at n + duty. A pulse is the same wave, half a duty cycle earlier."""
         n = np.floor(cycles).astype(np.int64)
         salt = CHANNELS.index(ch) << 44
         v = np.full(np.shape(cycles), -1.0)
@@ -332,6 +351,10 @@ class ArbitraryWaveformGenerator(Component):
         if shape == "dc":
             return f"dc {getattr(self, f'{ch}_offset'):+.2f} V"
         freq = fmt_si(getattr(self, f"{ch}_freq"), "Hz")
+        if shape in ("square", "pulse"):
+            duty = 100 * getattr(self, f"{ch}_duty")
+            vpp = getattr(self, f"{ch}_vpp")
+            return f"{shape} {freq} · {vpp:.2f} Vpp · {duty:.3g} % duty"
         if shape != "pattern":
             return f"{shape} {freq} · {getattr(self, f'{ch}_vpp'):.2f} Vpp"
         if self.patterns[ch] is None:

@@ -598,8 +598,8 @@ with the time average of synthesized fields: 0.1085 mW against 0.1091 ± 0.0016 
   inputs and no internal monitor photodiodes.
 - Generators have no output impedance. Their `rise_time` is an error-function step on every edge and
   their `jitter` an independent Gaussian time error per edge: no overshoot or ringing, no
-  data-dependent or periodic jitter, no amplitude noise. Both are 0 by default, and only patterns
-  and square waves have edges to shape.
+  data-dependent or periodic jitter, no amplitude noise. Both are 0 by default, and only patterns,
+  square waves and pulses have edges to shape.
 
 **Detectors**
 
