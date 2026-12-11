@@ -124,13 +124,14 @@ if __name__ == "__main__":
     )
 
     # Move the bias to the null and drive 0 → Vπ with a 30 % duty square wave: a pulse
-    # carver.
+    # carver. The electrodes see Vπ, dark, while the wave is low, and 2Vπ, the most
+    # light again, for the 30 % it is high.
     psu.ch1_voltage = im.v_pi
     fg.set(
         ch1_shape="square",
         ch1_freq=5e6,
         ch1_vpp=im.v_pi,
-        ch1_offset=-im.v_pi / 2,
+        ch1_offset=im.v_pi / 2,
         ch1_duty=0.3,
     )
     print("\nas a pulse carver (bias at the null):")
