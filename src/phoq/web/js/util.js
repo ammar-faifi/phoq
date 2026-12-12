@@ -83,20 +83,6 @@ export function fmtSI(v, unit = '', digits = 3) {
   return `${Number((v / 1e-15).toPrecision(digits))} f${unit}`;
 }
 
-const PLAIN_UNITS = new Set(['dB', 'dBm', 'rad', 'deg', 'div', 'K', 'Ω', '']);
-
-/** Display a parameter value using its spec (unit, display scaling such as meters → nm). */
-export function fmtParam(value, spec) {
-  if (spec.type === 'bool') return value ? 'on' : 'off';
-  if (typeof value !== 'number') return String(value);
-  if (spec.display) return `${Number((value * spec.display[1]).toPrecision(5))} ${spec.display[0]}`;
-  if (PLAIN_UNITS.has(spec.unit)) {
-    const s = Math.abs(value) >= 1e5 || (value !== 0 && Math.abs(value) < 1e-3) ? value.toExponential(2) : Number(value.toPrecision(4)).toString();
-    return `${s} ${spec.unit}`.trim();
-  }
-  return fmtSI(value, spec.unit);
-}
-
 /** Wavelength → color: true color in the visible, false color for the infrared bands. */
 export function wavelengthColor(m) {
   const nm = m * 1e9;
@@ -135,10 +121,15 @@ export class EditGuard {
     this.active = null;   // the control in use
     this.stale = false;   // a rebuild waits for it
     this.quiet = false;   // the rebuild giving the focus back is not the user
-    const start = (e) => { if (!this.quiet && e.target.matches?.('select, input, textarea')) this.active = e.target; };
+    const start = (e) => {
+      if (this.quiet) return;
+      const el = e.target.closest?.('.numbox')?.querySelector('input') ?? e.target;   // a number box's ▾ is part of it
+      if (el.matches?.('select, input, textarea')) this.active = el;
+    };
     const done = () => {
       this.active = null;
-      if (this.stale) { this.stale = false; rebuild(); }
+      // a tick later, once a Tab has moved the focus on: rebuilt under it, the focus would go back
+      if (this.stale) { this.stale = false; setTimeout(rebuild); }
     };
     for (const ev of ['pointerdown', 'keydown', 'focusin']) root.addEventListener(ev, start);
     root.addEventListener('change', done);

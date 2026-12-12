@@ -1,7 +1,8 @@
 // Side panels: toolbox (from the Python catalog), inspector (from each component's Param specs),
 // warnings, toasts, help and the server-connection banner. Every edit goes to the API.
-import { fmtSI, fmtParam, esc, wavelengthColor, fmtTable, TABLE, TABLES, TABLE_PRESETS, TABLE_LIMITS, connectorCss, EditGuard } from './util.js';
+import { fmtSI, esc, wavelengthColor, fmtTable, TABLE, TABLES, TABLE_PRESETS, TABLE_LIMITS, connectorCss, EditGuard } from './util.js';
 import { suggestTableSize } from './layout.js';
+import { NumBox, closeNumMenu } from './numfield.js';
 
 const svg = (body) => `<svg viewBox="0 0 32 32" width="28" height="28" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
 export const ICONS = {
@@ -251,9 +252,12 @@ export class UI {
   render() {
     const lab = this.lab;
     const comp = lab.state?.components.find((c) => c.name === lab.selected);
-    if (!comp) { this.renderOverview(); return; }
+    if (!comp) { closeNumMenu(); this.renderOverview(); return; }
     if (this.guard.hold()) { this.updateReadouts(); return; }
-    const focused = document.activeElement?.closest?.('#inspector-body') ? document.activeElement.dataset.key : null;
+    closeNumMenu();
+    // the control to give the focus back to: a slider and its number box share a key
+    const act = document.activeElement?.closest?.('#inspector-body') ? document.activeElement : null;
+    const focused = act?.dataset.key ? `[data-key="${act.dataset.key}"]${act.dataset.ctl ? `[data-ctl="${act.dataset.ctl}"]` : ''}` : null;
     let html = `<div class="insp-head"><div class="ico">${ICONS[comp.type] ?? GENERIC}</div><div><b>${esc(comp.name)}</b><small>${esc(comp.label)} · <code>${esc(comp.type)}</code></small></div></div>`;
     html += this.presetHtml(comp);
     for (const key of comp.fields) html += this.fieldHtml(comp, key);
@@ -271,7 +275,7 @@ export class UI {
       <p class="hint-py">Python: <code>setup[${esc(JSON.stringify(comp.name))}]</code></p>`;
     this.body.innerHTML = html;
     this.bind(comp);
-    if (focused) this.guard.refocus(this.body.querySelector(`[data-key="${focused}"]`));
+    if (focused) this.guard.refocus(this.body.querySelector(focused));
     this.updateReadouts();
   }
 
@@ -317,16 +321,13 @@ export class UI {
     if (spec.type === 'str') {
       return `<div class="field"${doc}><label for="${id}">${name}</label><input type="text" ${attrs} value="${esc(v)}" placeholder="auto"/></div>`;
     }
-    if (spec.presets) {
-      const opts = [...new Set([...spec.presets, v])].sort((a, b) => a - b);
-      return `<div class="field"${doc}><label for="${id}">${name}</label><select ${attrs} data-num="1">${opts.map((o) => `<option value="${o}" ${o === v ? 'selected' : ''}>${esc(fmtParam(o, spec))}</option>`).join('')}</select></div>`;
-    }
-    if (!spec.display && spec.min !== null && spec.max !== null && spec.max - spec.min <= 1000 && spec.type === 'float') {
+    // every number is a number box (numfield.js, built in bind); a slider stays beside its box
+    const box = `<span data-box="${key}"></span>`;
+    if (!spec.presets && !spec.display && spec.min !== null && spec.max !== null && spec.max - spec.min <= 1000 && spec.type === 'float') {
       const step = spec.max - spec.min <= 1 ? 0.001 : spec.max - spec.min <= 20 ? 0.05 : 0.5;
-      return `<div class="field"${doc}><label for="${id}">${name}<output data-out="${key}">${esc(fmtParam(v, spec))}</output></label><input type="range" ${attrs} min="${spec.min}" max="${spec.max}" step="${step}" value="${v}"/></div>`;
+      return `<div class="field slider"${doc}><label for="${id}">${name}${box}</label><input type="range" data-key="${key}" data-ctl="range" aria-label="${esc(spec.label)}" min="${spec.min}" max="${spec.max}" step="${step}" value="${v}"/></div>`;
     }
-    const scale = spec.display ? spec.display[1] : 1;
-    return `<div class="field"${doc}><label for="${id}">${name}<span class="unit">${esc(spec.display ? spec.display[0] : spec.unit)}</span></label><input type="number" ${attrs} data-scale="${scale}" value="${Number((v * scale).toPrecision(8))}" step="any"/></div>`;
+    return `<div class="field"${doc}><label for="${id}">${name}</label>${box}</div>`;
   }
 
   wireHtml(comp, port) {
@@ -348,19 +349,26 @@ export class UI {
 
   bind(comp) {
     const lab = this.lab;
+    const boxes = new Map();
+    for (const root of this.body.querySelectorAll('[data-box]')) {
+      const key = root.dataset.box, spec = this.specOf(comp, key);
+      const range = this.body.querySelector(`[data-key="${key}"][data-ctl="range"]`);
+      const box = new NumBox(root, {
+        id: `f-${key}`, key, aria: spec.label, menu: !!spec.presets, step: range ? Number(range.step) : undefined,
+        commit: (v) => lab.setParams(comp.name, { [key]: v }),
+        error: (msg) => this.toast(msg, 'err'),
+      });
+      box.set(comp.params[key], { spec });
+      boxes.set(key, box);
+    }
     for (const el of this.body.querySelectorAll('[data-key]')) {
-      const key = el.dataset.key, spec = this.specOf(comp, key);
-      const value = () => {
-        if (el.type === 'checkbox') return el.checked;
-        if (el.dataset.num || el.type === 'range') return Number(el.value);
-        if (el.type === 'number') return Number(el.value) / Number(el.dataset.scale || 1);
-        return el.value;
-      };
-      const send = () => lab.setParams(comp.name, { [key]: spec.type === 'int' ? Math.round(value()) : value() });
+      if (el.dataset.ctl === 'box') continue;   // a number box sends its own value
+      const key = el.dataset.key;
+      const value = () => (el.type === 'checkbox' ? el.checked : el.type === 'range' ? Number(el.value) : el.value);
+      const send = () => lab.setParams(comp.name, { [key]: value() });
       if (el.type === 'range') {
         el.addEventListener('input', () => {
-          const out = this.body.querySelector(`[data-out="${key}"]`);
-          if (out) out.textContent = fmtParam(value(), spec);
+          boxes.get(key)?.show(value());
           clearTimeout(this.throttle.get(key));
           this.throttle.set(key, setTimeout(send, 90));
         });

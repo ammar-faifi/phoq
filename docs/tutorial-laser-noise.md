@@ -256,12 +256,11 @@ Now make the laser noisier: Excess RIN **−120 dBc/Hz**.
 The PDB450C's INPUT− is 3.2 % less responsive than INPUT+ (its CMRR is 30 dB). With a 50:50
 coupler the two photocurrents differ by that much, so the residue RIN·ΔI² gets through: the
 non-zero DC on RF OUTPUT is the giveaway. Set the coupler's split ratio to **0.492** to give
-INPUT− the extra light: drag the slider, or click it and step with the arrow keys (0.001 per
-press). The DC drops to millivolts and the excess RIN cancels again. The reading even lands 0.4 dB
-below section 5's, which still carried a trace of the −130 dBc/Hz excess RIN. That is Park's
-precision balancing. Set the Excess RIN back to −130 dBc/Hz and the split back to **0.5**: the
-readings in sections 8 and 9 are for the plain 50:50 coupler, and at 0.492 they come out up to
-0.5 dB lower.
+INPUT− the extra light: type it into the box beside its slider. The DC drops to millivolts and the
+excess RIN cancels again. The reading even lands 0.4 dB below section 5's, which still carried a
+trace of the −130 dBc/Hz excess RIN. That is Park's precision balancing. Set the Excess RIN back
+to −130 dBc/Hz and the split back to **0.5**: the readings in sections 8 and 9 are for the plain
+50:50 coupler, and at 0.492 they come out up to 0.5 dB lower.
 
 ## 8. What the analyzer shows
 

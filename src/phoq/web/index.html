@@ -107,7 +107,7 @@
         <div class="scope-body">
           <canvas id="scope-canvas" width="1000" height="640"></canvas>
           <div class="scope-controls">
-            <label class="ctl">Time/div <select id="scope-tb"></select></label>
+            <label class="ctl">Time/div <span id="scope-tb"></span></label>
             <div class="ctl">H-pos
               <span class="stepper">
                 <button data-h="-1" title="Earlier (double-click: reset)">◀</button>
@@ -116,23 +116,25 @@
               </span>
             </div>
             <label class="ctl">Trigger <select id="scope-trig"></select></label>
-            <label class="ctl">Level <input id="scope-level" type="number" step="any" /> <span id="scope-level-unit">mA</span></label>
-            <label class="ctl" title="Analog front-end bandwidth (−3 dB)">BW <select id="scope-bw"></select></label>
-            <label class="ctl" title="Sample rate; the record memory caps it at slow timebases">Sample <select id="scope-fs"></select></label>
+            <label class="ctl">Level <span id="scope-level"></span></label>
+            <label class="ctl" title="Analog front-end bandwidth (−3 dB)">BW <span id="scope-bw"></span></label>
+            <label class="ctl" title="Sample rate; the record memory caps it at slow timebases">Sample <span id="scope-fs"></span></label>
           </div>
           <div class="scope-controls esa-controls">
             <label class="ctl">Input <select id="esa-src" aria-label="Analyzer input"></select></label>
-            <label class="ctl">Start <input id="esa-start" type="number" step="any" min="0" aria-label="Start frequency" /> MHz</label>
-            <label class="ctl">Stop <select id="esa-stop" aria-label="Stop frequency"></select></label>
-            <label class="ctl" title="Resolution bandwidth (noise bandwidth of the window)">RBW <select id="esa-rbw"></select></label>
-            <label class="ctl" title="Video bandwidth: smooths the noise within each sweep, without moving its level; Auto follows the RBW">VBW <select id="esa-vbw" aria-label="Video bandwidth"></select></label>
+            <label class="ctl">Start <span id="esa-start"></span></label>
+            <label class="ctl">Stop <span id="esa-stop"></span></label>
+            <label class="ctl" title="Resolution bandwidth (noise bandwidth of the window)">RBW <span id="esa-rbw"></span></label>
+            <div class="ctl" title="Video bandwidth: smooths the noise within each sweep, without moving its level; Auto follows the RBW">VBW <span id="esa-vbw"></span>
+              <label class="check"><input id="esa-vbw-auto" type="checkbox" />Auto</label></div>
             <label class="ctl" title="peak for tones, RMS for noise">Detector <select id="esa-det"></select></label>
             <label class="ctl">Trace <select id="esa-trace"></select></label>
-            <label class="ctl" title="Sweep count: the sweeps in the trace average; from then on each new sweep weighs 1/count">Count <select id="esa-count" aria-label="Sweep count"></select></label>
+            <label class="ctl" title="Sweep count: the sweeps in the trace average; from then on each new sweep weighs 1/count">Count <span id="esa-count"></span></label>
             <label class="ctl" title="dBm in the RBW, dBm/Hz, or dBc/Hz relative to the DC at the input">Units <select id="esa-units"></select></label>
-            <label class="ctl">Ref <input id="esa-ref" type="number" step="any" aria-label="Reference level" /> <span id="esa-ref-unit">dBm</span></label>
-            <label class="ctl" title="Input attenuation: Auto follows the reference level; each dB raises the noise floor by a dB">Atten <select id="esa-atten" aria-label="Input attenuation"></select></label>
-            <label class="ctl">Scale <select id="esa-div" aria-label="dB per division"></select></label>
+            <label class="ctl">Ref <span id="esa-ref"></span></label>
+            <div class="ctl" title="Input attenuation: Auto follows the reference level; each dB raises the noise floor by a dB">Atten <span id="esa-atten"></span>
+              <label class="check"><input id="esa-atten-auto" type="checkbox" />Auto</label></div>
+            <label class="ctl">Scale <span id="esa-div"></span></label>
             <button id="esa-clear" title="Restart trace averaging / max hold">Clear trace</button>
           </div>
           <div id="scope-channels"></div>

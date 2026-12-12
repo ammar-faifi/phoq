@@ -36,7 +36,7 @@ class Param:
     """A validated, self-describing component setting.
 
     ``choices`` are enforced (for string options); ``presets`` are only suggested values
-    that the visualizer offers in a drop-down. ``display=(unit, scale)`` shows e.g.
+    that the lab lists under ▾ beside a number box. ``display=(unit, scale)`` shows e.g.
     meters as nanometers. ``renamed`` maps former choices to their new names: they still
     work, with a deprecation warning.
     """

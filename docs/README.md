@@ -156,6 +156,18 @@ instance and is autosaved. The default target is `<script>.json` next to the scr
 with `--save PATH`, or turn it off with `--no-save`. Serve that JSON to carry on, or press
 **Export .py** to get the setup back as a Python script (`setup.to_python()`).
 
+In the lab, settings are typed into number boxes, in the inspector and on the oscilloscope and
+analyzer controls alike. Type a value with or without its unit or SI prefix and press Enter:
+`6.25 MHz`, `6.25M` and `6.25e6` set the same frequency. A bare number is read in the unit shown
+beside the box, and one with a power of ten in the setting's own SI unit, as Python takes it; `u`
+stands for µ, and a phase in rad also takes `pi/2`. The unit beside a box follows the value
+(10 MHz, 40 µs), except beside a slider, where it stays the setting's own: 0.5 V on a bias, not
+500 mV. A value outside the setting's limits is refused, with the limit named, and never clamped.
+Esc puts back the value in force. ▾ lists a setting's common values (its `Param` presets). ↑/↓
+step through them, or by the step of the slider a setting keeps for tuning by eye, or else by 1
+in the unit shown. With Auto on, the analyzer's VBW and Atten boxes show, dimmed, the value Auto
+picked; Enter there takes it by hand.
+
 ### Bill of materials
 
 `phoq export FILE --format bom` lists the parts a setup needs as a Markdown bill of materials. The

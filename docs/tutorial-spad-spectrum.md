@@ -34,13 +34,12 @@ time, hold-off time, dark count rate, timing jitter, saturation) follow [RP Phot
 uv run phoq serve examples/spad_tones.py
 ```
 
-Open <http://localhost:8000>. The script builds the bench, because three of its settings are not
-on the lab's lists: the SPAD's 40 µs dead time, the analyzer's 50.13 MHz stop frequency and the
-second attenuator's 61.94 dB (its slider moves in 0.5 dB steps). A list offers its fixed steps and
-the current value, so once you leave one of these settings, only a restart of the server brings it
-back. Sections 3 to 5 leave them alone; section 6 moves the attenuator for good, so it comes last
-on this bench. The lab autosaves your edits to `examples/spad_tones.json`; add `--no-save` to start
-from the script's bench every time.
+Open <http://localhost:8000>. The script builds the bench and sets the second attenuator, the VOA,
+for the light the SPAD should get: 61.94 dB, which its box shows to every digit, 61.9425795714.
+Settings are typed into boxes: type a value, with or without its unit (`40 µs`, `40u`), and press
+Enter, or pick one of the common values under ▾. So a setting you change can be typed back,
+the VOA's too: 61.94 dB gives the readings quoted here. The lab autosaves your edits to
+`examples/spad_tones.json`; add `--no-save` to start from the script's bench every time.
 
 Section 7 moves to a second bench, built by [examples/spad_comb.py](../examples/spad_comb.py).
 
@@ -70,9 +69,9 @@ connections**, the detector's **SMA click out** goes to the analyzer's input, `E
 The instrument panel shows the analyzer, ESA; if it is hidden, click **Oscilloscope** in the top
 bar. If it covers a part you want to select, drag it aside by its title bar, or click its **–** to
 fold it to the title bar and its **+** to open it again. Its settings are Start **49.87** MHz,
-Stop **50.1 MHz** (50.13 MHz, rounded), RBW **1 kHz**, VBW **Auto**, Detector **RMS**, Trace
-**average**, Count **100**, Ref **0 dBm** and Scale **10 dB/div**: a ±130 kHz view around the
-laser's 50 MHz clock, in 1601 display points.
+Stop **50.13** MHz, RBW **1 kHz**, VBW **Auto**, Detector **RMS**, Trace **average**, Count
+**100**, Ref **0 dBm** and Scale **10 dB/div**: a ±130 kHz view around the laser's 50 MHz clock,
+in 1601 display points.
 
 The measurement box under the screen shows the **Peak level** and **Peak at**, the tallest point
 of the trace, and the **Median level**: where noise covers most of the span, the noise power in one
@@ -220,12 +219,11 @@ many more clicks and a wide view:
 | **Single-photon detector** `SPD` | Dead time **1 µs**, the shortest the PDM-IR's hold-off allows |
 | **RF spectrum analyzer** `ESA` | Start **0** MHz, Stop **1.25 GHz**, RBW **3 kHz**, VBW **Auto**, Detector **peak**, Trace **average**, Count **20**; 2001 display points |
 
-Again three settings are off the lab's lists or its slider's steps, and this tutorial leaves them
-alone: the analyzer's Stop and RBW, and the VOA. The detector reads **Photons / pulse 0.02** and
-**Expected click rate 250 kHz**, so a live SPAD waits W = 4 µs: four dead times, as on the first
-bench. It counts 1/(τd + W) = **200 kHz**, forty times as many clicks as section 4's. A sweep
-here takes about four seconds, so the 20-sweep average fills in a minute and a half; it runs on
-after that, and its readings wander by about ±0.2 dB.
+As on the first bench, the script sets the VOA: 55.92 dB, 55.9219796581 in its box. The detector
+reads **Photons / pulse 0.02** and **Expected click rate 250 kHz**, so a live SPAD waits W = 4 µs:
+four dead times, as on the first bench. It counts 1/(τd + W) = **200 kHz**, forty times as many
+clicks as section 4's. A sweep here takes about four seconds, so the 20-sweep average fills in a
+minute and a half; it runs on after that, and its readings wander by about ±0.2 dB.
 
 The screen shows a comb: lines at 50, 150, 250 MHz and every odd multiple of 50 MHz, each on top
 of an arch of pedestal. At every multiple of 100 MHz the trace dives toward the analyzer's own

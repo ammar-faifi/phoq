@@ -1,6 +1,7 @@
 // Oscilloscope display and window. Traces and measurements are computed by the Python server and
 // streamed as frames; this file only draws them and turns knob changes into API calls.
 import { fmtSI, CH_COLORS, esc, clamp, EditGuard } from './util.js';
+import { NumBox, readValue } from './numfield.js';
 
 const DIVX = 10, DIVY = 8, PRE_DIV = 1;
 const UNIT_OF = { Photodiode: 'A', SinglePhotonDetector: 'V', ArbitraryWaveformGenerator: 'V', DCPowerSupply: 'V' };
@@ -287,13 +288,8 @@ export class ScopePanel {
     this.ctx = this.canvas.getContext('2d');
     this.empty = $('scope-empty');
     this.body = this.el.querySelector('.scope-body');
-    this.tb = $('scope-tb');
     this.trig = $('scope-trig');
-    this.level = $('scope-level');
-    this.levelUnit = $('scope-level-unit');
     this.hposOut = $('scope-hpos');
-    this.bw = $('scope-bw');
-    this.fs = $('scope-fs');
     this.runBtn = $('scope-run');
     this.singleBtn = $('scope-single');
     this.chEl = $('scope-channels');
@@ -301,16 +297,18 @@ export class ScopePanel {
     this.current = null;
     this.lastMeas = 0;
 
-    const set = (params) => this.current && lab.setParams(this.current, params);
+    const set = (params) => (this.current ? lab.setParams(this.current, params) : null);
+    // a number box (numfield.js) for every number: `commit` sends what was typed or picked
+    const box = (el, aria, commit, o = {}) => new NumBox(el, { aria, commit, error: (msg) => lab.ui.toast(msg, 'err'), ...o });
     this.select.onchange = () => { this.current = this.select.value; this.sync(); };
-    this.tb.onchange = () => set({ timebase: Number(this.tb.value) });
+    this.tb = box($('scope-tb'), 'Time per division', (v) => set({ timebase: v }), { menu: true, suffix: '/div' });
     this.trig.onchange = () => {
       const [trigger, src] = this.trig.value.split(':');
       set({ trigger, trigger_source: src ?? '' });
     };
-    this.level.onchange = () => set({ trigger_level: Number(this.level.value) * (this.levelScale ?? 1) });
-    this.bw.onchange = () => set({ bandwidth: Number(this.bw.value) });
-    this.fs.onchange = () => set({ sample_rate: Number(this.fs.value) });
+    this.level = box($('scope-level'), 'Trigger level', (v) => set({ trigger_level: v }), { si: true });
+    this.bw = box($('scope-bw'), 'Analog bandwidth', (v) => set({ bandwidth: v }), { menu: true });
+    this.fs = box($('scope-fs'), 'Sample rate', (v) => set({ sample_rate: v }), { menu: true });
     this.el.querySelectorAll('[data-h]').forEach((b) => {
       b.onclick = () => { const c = this.comp(); if (c) set({ h_position: c.params.h_position + Number(b.dataset.h) * c.params.timebase }); };
       b.ondblclick = () => set({ h_position: 0 });
@@ -331,12 +329,13 @@ export class ScopePanel {
       row.innerHTML = `
         <label class="chname"><input type="checkbox" aria-label="CH${k + 1} on" /><span>CH${k + 1}</span></label>
         <select class="src" aria-label="CH${k + 1} input"></select>
-        <select class="scale" aria-label="CH${k + 1} scale"></select>
+        <span class="scale"></span>
         <span class="pos"><button data-d="1" title="Move trace up">▲</button><button data-d="-1" title="Move trace down">▼</button></span>`;
-      const on = row.querySelector('input'), src = row.querySelector('.src'), scale = row.querySelector('.scale');
+      const on = row.querySelector('input'), src = row.querySelector('.src');
       const ch = `ch${k + 1}`;
+      // the unit follows the channel's input; with none, a bare SI prefix: 2 m/div
+      const scale = box(row.querySelector('.scale'), `CH${k + 1} scale`, (v) => set({ [`${ch}_scale`]: v }), { menu: true, suffix: '/div', si: true });
       on.onchange = () => set({ [`${ch}_enabled`]: on.checked });
-      scale.onchange = () => set({ [`${ch}_scale`]: Number(scale.value) });
       src.onchange = async () => {
         const port = `${this.current}.${ch}`;
         const c = this.comp();
@@ -350,20 +349,25 @@ export class ScopePanel {
       this.chEl.appendChild(row);
       return { row, on, src, scale };
     });
-    this.esa = Object.fromEntries(['src', 'start', 'stop', 'rbw', 'vbw', 'det', 'trace', 'count', 'units', 'ref', 'ref-unit', 'atten', 'div'].map((k) => [k, $(`esa-${k}`)]));
+    const e = this.esa = {
+      src: $('esa-src'), det: $('esa-det'), trace: $('esa-trace'), units: $('esa-units'),
+      vbwAuto: $('esa-vbw-auto'), attenAuto: $('esa-atten-auto'),
+      start: box($('esa-start'), 'Start frequency', (v) => set({ start_freq: v })),
+      stop: box($('esa-stop'), 'Stop frequency', (v) => set({ stop_freq: v }), { menu: true }),
+      rbw: box($('esa-rbw'), 'Resolution bandwidth', (v) => set({ rbw: v }), { menu: true }),
+      // typing or picking a VBW or an attenuation turns its Auto off
+      vbw: box($('esa-vbw'), 'Video bandwidth', (v) => set({ auto_vbw: false, vbw: v }), { menu: true }),
+      count: box($('esa-count'), 'Sweep count', (v) => set({ sweep_count: v }), { menu: true }),
+      ref: box($('esa-ref'), 'Reference level', (v) => set({ ref_level: v })),
+      atten: box($('esa-atten'), 'Input attenuation', (v) => set({ auto_attenuation: false, attenuation: v }), { menu: true }),
+      div: box($('esa-div'), 'dB per division', (v) => set({ db_per_div: v }), { menu: true, suffix: '/div' }),
+    };
     this.label = this.el.querySelector('.scope-head .muted');
-    const e = this.esa;
-    e.start.onchange = () => set({ start_freq: Number(e.start.value) * 1e6 });
-    e.stop.onchange = () => set({ stop_freq: Number(e.stop.value) });
-    e.rbw.onchange = () => set({ rbw: Number(e.rbw.value) });
-    e.vbw.onchange = () => set(e.vbw.value === 'auto' ? { auto_vbw: true } : { auto_vbw: false, vbw: Number(e.vbw.value) });
+    e.vbwAuto.onchange = () => set({ auto_vbw: e.vbwAuto.checked });
+    e.attenAuto.onchange = () => set({ auto_attenuation: e.attenAuto.checked });
     e.det.onchange = () => set({ detector: e.det.value });
     e.trace.onchange = () => set({ trace: e.trace.value });
-    e.count.onchange = () => set({ sweep_count: Number(e.count.value) });
     e.units.onchange = () => set({ units: e.units.value });   // the server moves Ref with them
-    e.ref.onchange = () => set({ ref_level: Number(e.ref.value) });
-    e.atten.onchange = () => set(e.atten.value === 'auto' ? { auto_attenuation: true } : { auto_attenuation: false, attenuation: Number(e.atten.value) });
-    e.div.onchange = () => set({ db_per_div: Number(e.div.value) });
     e.src.onchange = async () => {
       const port = `${this.current}.inp`;
       const peer = this.comp()?.ports.find((p) => p.name === 'inp')?.peer;
@@ -396,26 +400,16 @@ export class ScopePanel {
 
     const p = c.params;
     const spec = (n) => this.lab.spec('Oscilloscope', n);
-    this.tb.innerHTML = (spec('timebase')?.presets ?? [p.timebase]).map((v) => `<option value="${v}">${fmtSI(v, 's')}/div</option>`).join('');
-    this.tb.value = String(p.timebase);
-    if (this.tb.value !== String(p.timebase)) this.tb.insertAdjacentHTML('beforeend', `<option value="${p.timebase}" selected>${fmtSI(p.timebase, 's')}/div</option>`);
+    this.tb.set(p.timebase, { spec: spec('timebase') });
     this.trig.innerHTML = ['<option value="sync">Laser SYNC</option>']
       .concat([1, 2, 3, 4].map((i) => `<option value="edge:ch${i}">CH${i} edge ↑</option>`), ['<option value="free">Free run</option>']).join('');
     this.trig.value = p.trigger === 'edge' ? `edge:${p.trigger_source || 'ch1'}` : p.trigger;
     const edgeCh = p.trigger === 'edge' ? Number((p.trigger_source || 'ch1').slice(2)) - 1 : -1;
     const unit = edgeCh >= 0 ? this.unitOf(c, edgeCh) : 'A';
-    this.levelScale = unit === 'A' ? 1e-3 : 1;
-    this.levelUnit.textContent = unit === 'A' ? 'mA' : unit;
-    this.level.value = Number((p.trigger_level / this.levelScale).toPrecision(3));
-    this.level.disabled = p.trigger !== 'edge';
+    this.level.set(p.trigger_level, { spec: spec('trigger_level'), unit, disabled: p.trigger !== 'edge' });
     this.hposOut.textContent = fmtSI(p.h_position, 's');
-    const fill = (sel, key, unit) => {
-      const vals = [...new Set([...(spec(key)?.presets ?? []), p[key]])].sort((a, b) => a - b);
-      sel.innerHTML = vals.map((v) => `<option value="${v}">${fmtSI(v, unit)}</option>`).join('');
-      sel.value = String(p[key]);
-    };
-    fill(this.bw, 'bandwidth', 'Hz');
-    fill(this.fs, 'sample_rate', 'S/s');
+    this.bw.set(p.bandwidth, { spec: spec('bandwidth') });
+    this.fs.set(p.sample_rate, { spec: spec('sample_rate') });
     this.runBtn.textContent = p.running ? 'RUN' : 'STOP';
     this.runBtn.classList.toggle('on', p.running);
     this.el.classList.toggle('stopped', !p.running);
@@ -441,9 +435,7 @@ export class ScopePanel {
         .filter(({ port }) => !port.peer || port.peer === `${c.name}.${ch}`)
         .map(({ comp, port }) => `<option value="${esc(comp.name)}.${esc(port.name)}">${esc(comp.name)} · ${esc(port.label)}</option>`).join('');
       r.src.value = peer ?? '';
-      const u = this.unitOf(c, k);
-      r.scale.innerHTML = (spec(`${ch}_scale`)?.presets ?? []).map((v) => `<option value="${v}">${fmtSI(v, u)}/div</option>`).join('');
-      r.scale.value = String(p[`${ch}_scale`]);
+      r.scale.set(p[`${ch}_scale`], { spec: spec(`${ch}_scale`), unit: this.unitOf(c, k) });
       r.row.classList.toggle('idle', !peer);
     });
   }
@@ -457,27 +449,25 @@ export class ScopePanel {
       sel.innerHTML = vals.map((v) => `<option value="${esc(v)}">${esc(fmt(v))}</option>`).join('');
       sel.value = String(p[key]);
     };
-    fill(e.stop, 'stop_freq', (v) => fmtSI(v, 'Hz'));
-    fill(e.rbw, 'rbw', (v) => fmtSI(v, 'Hz'));
-    const vbwUsed = c.info?.['VBW used']?.split(' (')[0];   // "100 kHz (auto)": the VBW in use
-    const vbws = [...new Set([...(spec('vbw')?.presets ?? []), p.vbw])].sort((a, b) => a - b);
-    e.vbw.innerHTML = [`<option value="auto">Auto${p.auto_vbw && vbwUsed ? ` · ${esc(vbwUsed)}` : ''}</option>`,
-      ...vbws.map((v) => `<option value="${v}">${esc(fmtSI(v, 'Hz'))}</option>`)].join('');
-    e.vbw.value = p.auto_vbw ? 'auto' : String(p.vbw);
+    e.start.set(p.start_freq, { spec: spec('start_freq') });
+    e.stop.set(p.stop_freq, { spec: spec('stop_freq') });
+    e.rbw.set(p.rbw, { spec: spec('rbw') });
+    // with Auto on, a box shows, dimmed, the value Auto picked: "100 kHz (auto)", "10 dB (auto)"
+    const vbwUsed = readValue(c.info?.['VBW used']);
+    const autoVbw = p.auto_vbw && Number.isFinite(vbwUsed);
+    e.vbw.set(autoVbw ? vbwUsed : p.vbw, { spec: spec('vbw'), auto: autoVbw });
+    e.vbwAuto.checked = p.auto_vbw;
     fill(e.det, 'detector', (v) => v.replace('rms', 'RMS'));
     fill(e.trace, 'trace', (v) => v);
-    fill(e.count, 'sweep_count', (v) => String(v));
-    e.count.closest('label').hidden = p.trace !== 'average';
+    e.count.set(p.sweep_count, { spec: spec('sweep_count') });
+    e.count.root.closest('.ctl').hidden = p.trace !== 'average';
     fill(e.units, 'units', (v) => v);
-    fill(e.div, 'db_per_div', (v) => `${v} dB/div`);
-    if (document.activeElement !== e.start) e.start.value = Number((p.start_freq / 1e6).toPrecision(6));
-    if (document.activeElement !== e.ref) e.ref.value = p.ref_level;
-    e['ref-unit'].textContent = p.units;
-    const auto = parseFloat(c.info?.['Input attenuation']);   // "10 dB (auto)": the step in use
-    const steps = [...new Set([...(spec('attenuation')?.presets ?? []), p.attenuation])].sort((a, b) => a - b);
-    e.atten.innerHTML = [`<option value="auto">Auto${p.auto_attenuation && Number.isFinite(auto) ? ` · ${auto} dB` : ''}</option>`,
-      ...steps.map((v) => `<option value="${v}">${v} dB</option>`)].join('');
-    e.atten.value = p.auto_attenuation ? 'auto' : String(p.attenuation);
+    e.div.set(p.db_per_div, { spec: spec('db_per_div') });
+    e.ref.set(p.ref_level, { spec: spec('ref_level'), unit: p.units });
+    const attUsed = readValue(c.info?.['Input attenuation']);
+    const autoAtt = p.auto_attenuation && Number.isFinite(attUsed);
+    e.atten.set(autoAtt ? attUsed : p.attenuation, { spec: spec('attenuation'), auto: autoAtt });
+    e.attenAuto.checked = p.auto_attenuation;
     const peer = c.ports.find((pt) => pt.name === 'inp')?.peer;
     const outs = this.lab.state.components.flatMap((d) => d.ports
       .filter((pt) => pt.kind === 'electrical' && pt.direction === 'out' && (!pt.peer || pt.peer === `${c.name}.inp`))

@@ -65,7 +65,7 @@ class RoomTemperatureController(Component):
         label="Setpoint",
         min=ROOM_RANGE[0],
         max=ROOM_RANGE[1],
-        # a typed value, not a slider: rooms are set to the millikelvin
+        # a display unit leaves the box without a slider: a setpoint is typed
         display=("°C", 1.0),
         doc=(
             "The room's temperature with 0 V on MOD IN. At 23 °C, the reference, every"

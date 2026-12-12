@@ -22,7 +22,7 @@ pass your own script that defines `setup`. To use another server, open the page 
 
 | Action | Effect in Python |
 | --- | --- |
-| Edit a parameter in the Inspector | `setattr(component, name, value)`, validated, then autosaved |
+| Edit a parameter in the Inspector (a number is typed, with or without its unit: `6.25M`) | `setattr(component, name, value)`, validated, then autosaved |
 | Drag a fiber connector onto a free port / away from it | `setup.connect(...)` / `setup.disconnect(...)` |
 | Pick a channel source in the scope window or Inspector | connects `pd.rf` ↔ `osc.chN` (a generator output can be viewed too) |
 | Inspector → Electrical connections on a modulator | plugs an AWG channel into `mod.rf` or a DC-supply output into `mod.bias`; the modulator has no drive of its own |
@@ -76,6 +76,7 @@ js/layout.js        automatic placement, a table per party
 js/scope.js         scope display (also the 3D screen texture) and scope window
 js/interaction.js   picking, dragging, port snapping, keyboard, toolbox drops
 js/ui.js            toolbox, generated inspector, warnings, toasts, help
+js/numfield.js      number boxes: typed values with units, ▾ common values, limits refused
 js/scene.js         renderer, camera, lights, tables, shelves
 js/textures.js      procedural canvas textures
 js/util.js          formatting helpers
