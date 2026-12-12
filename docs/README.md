@@ -1410,6 +1410,10 @@ to 0.1 dB, the variance of δ per bin, and that the noise is shared by every pat
 uv sync --all-extras && uv run pytest -q
 ```
 
+The lab's number boxes run in the browser, so their checks are a Node.js script,
+`tests/js/numfield.test.mjs`. pytest runs it where Node.js 18 or newer is installed and skips it
+elsewhere; `node tests/js/numfield.test.mjs` runs it alone.
+
 To release: set `version` in `pyproject.toml`, commit, tag it `vX.Y.Z` and push the tag. The
 publish workflow checks that the tag matches the version, runs the tests, builds the sdist and
 wheel with `uv build` and uploads them with PyPI *trusted publishing*, so no token is stored in
