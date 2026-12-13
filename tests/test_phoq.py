@@ -491,6 +491,32 @@ def test_scope_can_view_generator_output_and_chain_wires_rf():
     )
 
 
+def test_a_free_running_generators_outputs_share_one_start_on_the_scope():
+    """Both outputs of a free-running AWG, each viewed directly on the scope, start a
+    sweep at the same random point. So a one-pulse pattern on CH2 marks symbol 0 of
+    CH1's pattern, and an edge trigger on it holds the pattern still, sweep after
+    sweep. Each output used to draw a start of its own."""
+    bits = np.array([1, 1, 0, 1, 0, 0, 0, 0], dtype=float)
+    rate = 10e6
+    s = Setup()
+    fg = s.add(ArbitraryWaveformGenerator(trigger="free"))
+    fg.set_pattern("ch1", bits, rate=rate)
+    fg.set_pattern("ch2", np.eye(bits.size)[0], rate=rate)  # a 1 on symbol 0
+    osc = s.add(
+        Oscilloscope(
+            timebase=100e-9, trigger="edge", trigger_source="ch2", trigger_level=0.5
+        )
+    )
+    s.connect(fg.ch1, osc.ch1)
+    s.connect(fg.ch2, osc.ch2)
+    net, rng = trace(s), np.random.default_rng(7)
+    for _ in range(8):
+        res = osc.acquire(net, rng)
+        # CH1 at the center of each symbol from the trigger on
+        at = np.searchsorted(res.t, (np.arange(bits.size) + 0.5) / rate)
+        assert res.triggered and np.array_equal(res["ch1"].data[at] > 0.5, bits > 0.5)
+
+
 def test_single_shot_waits_for_edge_trigger_and_holds():
     s = Setup.from_chain(
         Laser(power_dbm=-78, rep_rate=1e6, pulse_width=100e-12, phase_randomized=True),

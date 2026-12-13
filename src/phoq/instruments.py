@@ -459,7 +459,9 @@ class Oscilloscope(Component):
         warm = min(4000, math.ceil(max(settle) / dts))
         t_sim = t0 + np.arange(-warm, total * k) * dts
         fields = synthesize(net, set(dets), t_sim, dts, rng)
-        driving = driving_generators(net, dets)
+        # synthesize() has started the generators that drive a modulator; one viewed
+        # only directly starts once below, so that its outputs keep one clock
+        started = driving_generators(net, dets)
         signals, balanced = {}, {}
         for ch, (d, port) in inputs.items():
             # its outputs share one noise realization
@@ -472,8 +474,9 @@ class Oscilloscope(Component):
             elif isinstance(d, SinglePhotonDetector):
                 raw = d.signal(fields[d], dts, rng, t_sim.size)
             else:  # a generator or supply output viewed directly
-                if d not in driving:
+                if d not in started:
                     d.start(rng)
+                    started.add(d)
                 raw = d.voltage(port, t_sim)
             signals[ch] = self._front_end(raw, dts)[warm::k][:total]
         t_s = t0 + np.arange(total) * dt

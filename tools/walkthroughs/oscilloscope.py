@@ -83,7 +83,7 @@ def capture() -> dict:
     warm = min(4000, math.ceil(max(settle) / dts))
     t_sim = t0 + np.arange(-warm, total * k) * dts
     fields = synthesize(net, set(dets), t_sim, dts, rng)
-    driving = driving_generators(net, dets)
+    started = driving_generators(net, dets)
     popt = sum(np.abs(E) ** 2 for E in fields[pd].values())
     raw = pd.detect(fields[pd], dts, rng, t_sim.size)
     fe = osc._front_end(raw, dts)
@@ -171,7 +171,7 @@ def capture() -> dict:
             "meas": {key: (None if v is None else float(v)) for key, v in meas.items()},
             "codes_min": int(codes.min()),
             "codes_max": int(codes.max()),
-            "n_driving": len(driving),
+            "n_started": len(started),
             "triggered": bool(res.triggered),
         },
         "popt_mW": _r(popt * 1e3),
