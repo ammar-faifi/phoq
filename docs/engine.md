@@ -423,7 +423,11 @@ acquisitions are independent records, not consecutive pieces of one record.
   (`ScopeResult.codes`). At 0 the samples are exact.
 - **Trigger.** *sync* puts $t = 0$ on a pulse of the laser feeding the inputs, with one division of
   pre-trigger. *edge* simulates twice the record and starts at the first rising crossing of the
-  level. *free* starts anywhere. Single shot (`arm()`, `single()`) keeps the first triggered record.
+  level. With no crossing there it waits on: fresh signal from where the search stopped, twice as
+  long each time, until the crossing comes or `EDGE_SEARCH` ($2^{18}$ simulated points: 15 to
+  26 µs of signal at the default settings, less at a higher bandwidth or sample rate) runs out,
+  which leaves the sweep untriggered. *free* starts anywhere. Single shot (`arm()`, `single()`)
+  keeps the first triggered record.
 - **Measurements.** Mean, extremes, peak-to-peak and RMS on every sample; frequency from hysteretic
   mid-level crossings, or from the FFT peak when the trace is coarsely sampled. Records over 2 000
   points go to the screen as a min/max envelope per column.

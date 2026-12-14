@@ -22,6 +22,13 @@ SCALES = seq125(1e-9, 10.0)
 DIV_Y = 8
 """Vertical divisions on the scope's screen, which its ADC spans."""
 
+EDGE_SEARCH = 2**18
+"""Most simulated points an edge-triggered sweep spends waiting for its edge, which
+bounds the time a sweep takes. Each stretch also simulates the record after its search,
+so the signal searched depends on the settings: 15 to 26 µs at the default 1 GHz,
+5 GS/s, by time base, but as little as 2 µs at 8 GHz or 4 µs at 50 GS/s. An edge rarer
+than that leaves the sweep untriggered, and the lab's status reads Auto."""
+
 CH_COLORS = ("#facc15", "#22d3ee", "#f472b6", "#4ade80")
 
 
@@ -425,6 +432,35 @@ class Oscilloscope(Component):
             )
         return sig
 
+    def _simulate(self, net, inputs, dets, t0, total, k, dts, warm, rng) -> dict:
+        """Each wired channel's ``total`` samples from ``t0`` on: the analog signal,
+        simulated k points per sample and from ``warm`` points earlier so that every
+        filter has settled, through the front end, then point-sampled. Each call is a
+        fresh stretch of signal: new noise, and the generators start again."""
+        t_sim = t0 + np.arange(-warm, total * k) * dts
+        fields = synthesize(net, set(dets), t_sim, dts, rng)
+        # synthesize() has started the generators that drive a modulator; one viewed
+        # only directly starts once below, so that its outputs keep one clock
+        started = driving_generators(net, dets)
+        signals, balanced = {}, {}
+        for ch, (d, port) in inputs.items():
+            # its outputs share one noise realization
+            if isinstance(d, BalancedPhotodetector):
+                if d not in balanced:
+                    balanced[d] = d.detect(fields[d], dts, rng, t_sim.size)
+                raw = balanced[d][port]  # the scope's input is high-impedance
+            elif isinstance(d, Photodiode):
+                raw = d.detect(fields[d], dts, rng, t_sim.size)
+            elif isinstance(d, SinglePhotonDetector):
+                raw = d.signal(fields[d], dts, rng, t_sim.size)
+            else:  # a generator or supply output viewed directly
+                if d not in started:
+                    d.start(rng)
+                    started.add(d)
+                raw = d.voltage(port, t_sim)
+            signals[ch] = self._front_end(raw, dts)[warm::k][:total]
+        return signals
+
     def acquire(self, net: Network, rng: np.random.Generator) -> ScopeResult:
         """One sweep.
 
@@ -457,41 +493,34 @@ class Oscilloscope(Component):
             if isinstance(d, (Photodiode, BalancedPhotodetector))
         ] + [6 / (2 * math.pi * self.bandwidth)]
         warm = min(4000, math.ceil(max(settle) / dts))
-        t_sim = t0 + np.arange(-warm, total * k) * dts
-        fields = synthesize(net, set(dets), t_sim, dts, rng)
-        # synthesize() has started the generators that drive a modulator; one viewed
-        # only directly starts once below, so that its outputs keep one clock
-        started = driving_generators(net, dets)
-        signals, balanced = {}, {}
-        for ch, (d, port) in inputs.items():
-            # its outputs share one noise realization
-            if isinstance(d, BalancedPhotodetector):
-                if d not in balanced:
-                    balanced[d] = d.detect(fields[d], dts, rng, t_sim.size)
-                raw = balanced[d][port]  # the scope's input is high-impedance
-            elif isinstance(d, Photodiode):
-                raw = d.detect(fields[d], dts, rng, t_sim.size)
-            elif isinstance(d, SinglePhotonDetector):
-                raw = d.signal(fields[d], dts, rng, t_sim.size)
-            else:  # a generator or supply output viewed directly
-                if d not in started:
-                    d.start(rng)
-                    started.add(d)
-                raw = d.voltage(port, t_sim)
-            signals[ch] = self._front_end(raw, dts)[warm::k][:total]
+        signals = self._simulate(net, inputs, dets, t0, total, k, dts, warm, rng)
         t_s = t0 + np.arange(total) * dt
         start = 0
         if edge:
             src = self.trigger_source or "ch1"
-            sig, pre = signals.get(src), n // 10
-            if sig is not None:
-                lv = self.trigger_level
-                hits = np.flatnonzero(
-                    (sig[pre + 1 : n + pre] >= lv) & (sig[pre : n + pre - 1] < lv)
-                )
+            pre, lv = n // 10, self.trigger_level
+            span, spent = n, warm + total * k  # samples searched, points simulated
+            while src in signals:
+                sig = signals[src]
+                rising = (sig[1:] >= lv) & (sig[:-1] < lv)  # from sample i to i + 1
+                hits = np.flatnonzero(rising[pre : pre + span - 1])
                 if hits.size:
                     start, triggered = int(hits[0]) + 1, True
                     t_trig = t_s[start + pre]
+                    break
+                # no edge yet: the scope waits on, through fresh signal from where
+                # this search stopped, twice as long each time, up to EDGE_SEARCH
+                room = (EDGE_SEARCH - spent - warm) // k - n
+                if room < n:
+                    break
+                t_trig = t0 = t0 + (span - 1) * dt
+                span = min(2 * span, room)
+                total = span + n
+                signals = self._simulate(
+                    net, inputs, dets, t0, total, k, dts, warm, rng
+                )
+                t_s = t0 + np.arange(total) * dt
+                spent += warm + total * k
         tt = t_s[start : start + n] - t_trig  # time relative to the trigger
         channels = {}
         for i in range(1, 5):
@@ -555,9 +584,9 @@ class Oscilloscope(Component):
         """Arm, wait for the first trigger and hold that sweep
         (``running`` stays False).
 
-        Each attempt looks at one window of signal; a sync or free-run trigger fires on
-        the first, an edge trigger whenever the source crosses the level. Returns None
-        if no trigger came.
+        Each attempt is one sweep; a sync or free-run trigger fires on the first, an
+        edge trigger whenever its source crosses the level within the sweep's wait
+        (EDGE_SEARCH). Returns None if no trigger came.
         """
         if not self.armed:
             self.arm()

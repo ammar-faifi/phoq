@@ -1054,10 +1054,19 @@ roughly as $\sqrt{f_\mathrm{BW}}$ when the bandwidth is reduced — the usual re
 20 MHz limit in.
 
 **Triggering.** *sync* places $t = 0$ on a laser pulse (one division of pre-trigger shows), *edge*
-searches a window twice the record for the first rising crossing of the level on the source
-channel, and *free* starts anywhere. The display marks the trigger instant with a triangle at the
-top and, for edge mode, the level with a "T" arrow on the right edge. **Single shot** (`arm()`,
-`single()`, the SINGLE button) waits for the first trigger, keeps that one record and stops.
+waits for the first rising crossing of the level on the source channel after a random instant,
+and *free* starts anywhere. The edge trigger first searches a window twice the record; with no
+crossing there, it simulates fresh signal from where the search stopped, twice as long each time,
+so edges further apart than the screen is wide still trigger every sweep, whatever the source. The
+wait is capped at `EDGE_SEARCH` = $2^{18}$ simulated points, which bounds the time a sweep takes.
+Each stretch also simulates the record after its search, so the signal searched depends on the
+settings: 15 to 26 µs at the default 1 GHz, 5 GS/s, by time base, but as little as 2 µs at 8 GHz
+or 4 µs at 50 GS/s; a long record at a high bandwidth spends the whole cap on its first window
+and does not wait at all. A rarer edge, such as a detector clicking a few thousand times a
+second, leaves the sweep untriggered and the status reads Auto. The display marks the
+trigger instant with a triangle at the top and, for edge mode, the level with a "T" arrow on the
+right edge. **Single shot** (`arm()`, `single()`, the SINGLE button) waits for the first trigger,
+keeps that one record and stops.
 
 **Measurements.** Mean, min, max, peak-to-peak and RMS come from the full record. Frequency is
 measured from hysteretic mid-level crossings (±20 % of the swing) when the signal is clean and

@@ -517,6 +517,39 @@ def test_a_free_running_generators_outputs_share_one_start_on_the_scope():
         assert res.triggered and np.array_equal(res["ch1"].data[at] > 0.5, bits > 0.5)
 
 
+@pytest.mark.parametrize("source", ["laser", "awg"])
+def test_an_edge_trigger_waits_for_edges_further_apart_than_the_screen(source):
+    """At 20 ns/div the screen spans 200 ns, and the trigger source rises once every
+    10 µs (a pulsed laser on a photodiode) or 800 ns (an AWG's one-pulse pattern). The
+    edge trigger waits for the next rise, as a real scope does, whatever the source, so
+    every sweep triggers with the rising edge at t = 0. It used to search one screen of
+    signal only, so most sweeps showed nothing. A level above the signal still leaves
+    the sweep untriggered."""
+    osc = Oscilloscope(timebase=20e-9, trigger="edge", trigger_source="ch1")
+    if source == "laser":
+        s = Setup.from_chain(
+            Laser(power_dbm=-20.0, rep_rate=100e3, pulse_width=20e-9),
+            Photodiode(),
+            osc,
+            seed=2,
+        )
+    else:
+        s = Setup()
+        fg = s.add(ArbitraryWaveformGenerator(trigger="free"))
+        fg.set_pattern("ch1", np.eye(8)[0], rate=10e6)  # 1 V for 100 ns in 800
+        s.add(osc)
+        s.connect(fg.ch1, osc.ch1)
+        osc.trigger_level = 0.5
+    net, rng, lv = trace(s), np.random.default_rng(3), osc.trigger_level
+    for _ in range(6):
+        res = osc.acquire(net, rng)
+        i, data = int(np.searchsorted(res.t, 0.0)), res["ch1"].data
+        assert res.triggered and res.t[i] == 0.0 and data[i] >= lv > data[i - 1]
+    osc.trigger_level = 2.0  # above the signal
+    res = osc.acquire(net, rng)
+    assert not res.triggered and res.t[0] == 0.0
+
+
 def test_single_shot_waits_for_edge_trigger_and_holds():
     s = Setup.from_chain(
         Laser(power_dbm=-78, rep_rate=1e6, pulse_width=100e-12, phase_randomized=True),

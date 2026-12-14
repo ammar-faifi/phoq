@@ -1,7 +1,7 @@
-"""Data for the oscilloscope walkthrough: Oscilloscope.acquire, with record, _front_end,
-_digitize and measure, replayed line by line on a pulsed laser → photodiode bench with
-an edge trigger and an 8-bit ADC, every intermediate array kept. The replay is checked
-against acquire() itself."""
+"""Data for the oscilloscope walkthrough: Oscilloscope.acquire, with record, _simulate,
+_front_end, _digitize and measure, replayed line by line on a pulsed laser → photodiode
+bench with an edge trigger and an 8-bit ADC, every intermediate array kept. The replay
+is checked against acquire() itself."""
 
 import math
 
@@ -16,6 +16,7 @@ SEED = 11
 REFS = {
     "record": "phoq.instruments:Oscilloscope.record",
     "acquire": "phoq.instruments:Oscilloscope.acquire",
+    "_simulate": "phoq.instruments:Oscilloscope._simulate",
     "_front_end": "phoq.instruments:Oscilloscope._front_end",
     "_digitize": "phoq.instruments:Oscilloscope._digitize",
     "measure": "phoq.instruments:measure",
@@ -89,11 +90,12 @@ def capture() -> dict:
     fe = osc._front_end(raw, dts)
     sig = fe[warm::k][:total]
     t_s = t0 + np.arange(total) * dt
-    pre = n // 10
-    lv = osc.trigger_level
-    hits = np.flatnonzero(
-        (sig[pre + 1 : n + pre] >= lv) & (sig[pre : n + pre - 1] < lv)
-    )
+    pre, lv = n // 10, osc.trigger_level
+    span, spent = n, warm + total * k
+    rising = (sig[1:] >= lv) & (sig[:-1] < lv)
+    hits = np.flatnonzero(rising[pre : pre + span - 1])
+    # what EDGE_SEARCH would still allow, had this stretch held no edge
+    room = (I.EDGE_SEARCH - spent - warm) // k - n
     start = int(hits[0]) + 1
     t_trig = t_s[start + pre]
     tt = t_s[start : start + n] - t_trig
@@ -172,6 +174,9 @@ def capture() -> dict:
             "codes_min": int(codes.min()),
             "codes_max": int(codes.max()),
             "n_started": len(started),
+            "edge_search": I.EDGE_SEARCH,
+            "spent": spent,
+            "room": room,
             "triggered": bool(res.triggered),
         },
         "popt_mW": _r(popt * 1e3),
