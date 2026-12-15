@@ -1071,10 +1071,15 @@ keeps that one record and stops.
 **Measurements.** Mean, min, max, peak-to-peak and RMS come from the full record. Frequency is
 measured from hysteretic mid-level crossings (±20 % of the swing) when the signal is clean and
 well sampled (swing > 8× the sample-to-sample noise estimate); otherwise from the spectral peak
-with parabolic interpolation, accepted only if that line carries over 20 % of the AC power — so a
-coarsely sampled or aliased sine still reads its (aliased) frequency, while flat noise reads none.
-Records longer than 2 000 points are drawn as a min/max envelope per screen column; the numbers
-always use every sample.
+with parabolic interpolation, accepted only if that line carries over 20 % of the AC power and
+makes at least two cycles in the record — so a coarsely sampled or aliased sine still reads its
+(aliased) frequency. A single pulse or edge reads none: the crossings find one rise, and its
+power sits in the lowest FFT bin (one cycle per record). A real scope reads none there either, as
+it needs a complete cycle on screen. Noise reads none while its swing stays within 8× the
+sample-to-sample estimate. Noise that the front end smooths, noise in a long record and data
+patterns pass as clean: the crossings time their edges, and the reading jumps from sweep to
+sweep. Records longer than 2 000 points are drawn as a min/max envelope per screen column; the
+numbers always use every sample.
 
 **ADC.** With `adc_bits` > 0, each channel is digitized: 2^bits levels across the screen's 8
 divisions about its offset, and samples off the screen read the end codes. `ScopeResult.codes(ch)`

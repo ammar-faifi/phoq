@@ -58,7 +58,12 @@ def measure(data: np.ndarray, dt: float) -> dict:
 
     A clean, well-sampled signal is timed by hysteretic mid-level crossings; a coarsely
     sampled one (where sample-to-sample steps look like noise) by its spectral peak,
-    which is also what an aliased signal shows. Flat noise reports no frequency.
+    which is also what an aliased signal shows. That peak must make two or more cycles
+    in the record: a lone pulse or edge gives one rise and puts its power in the lowest
+    bin, so it reads no frequency, as on a real scope without a full cycle on screen.
+    Noise passes as clean when the front end smooths it or the record is long; like a
+    data pattern, it then reads a value that jumps from sweep to sweep. Otherwise it
+    reads none.
     """
     mn, mx = float(data.min()), float(data.max())
     n = data.size
@@ -89,8 +94,9 @@ def measure(data: np.ndarray, dt: float) -> dict:
     spec = np.abs(np.fft.rfft(data - data.mean()))
     spec[0] = 0.0
     k = int(np.argmax(spec))
-    # one line dominates: periodic
-    if 0 < k < spec.size - 1 and spec[k] ** 2 > 0.2 * np.sum(spec**2):
+    # one line dominates: periodic. Bin 1, one cycle per record, is where a lone pulse,
+    # edge or drift puts its power, so the line must make two cycles or more.
+    if 1 < k < spec.size - 1 and spec[k] ** 2 > 0.2 * np.sum(spec**2):
         a, b, c = spec[k - 1], spec[k], spec[k + 1]
         denom = a - 2 * b + c
         out["freq"] = (k + (0.5 * (a - c) / denom if denom else 0.0)) / (n * dt)

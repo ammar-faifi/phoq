@@ -435,6 +435,24 @@ Each reference below was compared with the phoq code it covers (October–Decemb
     within 0.01 dB, and the cost of a sweep grows with the records.
   - Not modeled: the compression behind the reference-level advice (slides 9–10), and the Auto Peak
     and negative peak detectors (slide 11).
+- *Keysight, Infiniium oscilloscope online help, the Frequency and Period measurements (read
+  December 2026),
+  [frequency.htm](https://helpfiles.keysight.com/csg/d9300a/Help/Infiniium-UG/Content/Topics/Measurements/Time_Measurements/frequency.htm)
+  and
+  [period.htm](https://helpfiles.keysight.com/csg/d9300a/Help/Infiniium-UG/Content/Topics/Measurements/Time_Measurements/period.htm).*
+  The period is the time from the first detected edge to the next edge of the same type, taken at
+  the middle threshold (50 % by default), and neither is calculated unless a complete waveform
+  cycle is visible on the display. phoq's scope reads no frequency from a lone pulse or edge
+  either: `examples/delay_line.py` at 20 ns/div, one 20 ns pulse on screen, read 7.04 MHz from the
+  lowest FFT bin until the FFT line had to make two cycles in the record, and now reads none; a
+  test in `tests/test_phoq.py` checks it. The pages do not cover noise: by the edge-to-edge
+  definition a noise trace has edges at its crossings, and phoq times them, so its reading jumps
+  from sweep to sweep; whether a real scope shows such a reading or flags it, the pages do not
+  say. Differences: phoq times rising edges only and averages over every rise in the record,
+  where Measure One times the edges closest to the timebase reference; phoq's edges need ±20 % of
+  the swing of hysteresis about the middle, which the pages do not mention; and its FFT fallback,
+  for coarsely sampled traces, needs two cycles in the record. Not modeled: absolute thresholds,
+  Measure All's one result per cycle, and markers for an invalid or low-amplitude result.
 
 ## Repository layout
 

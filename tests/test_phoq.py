@@ -30,6 +30,7 @@ from phoq import (
     SinglePhotonDetector,
 )
 from phoq.engine import synthesize, trace
+from phoq.instruments import measure
 from phoq.parties import load_parties, load_protocol
 from phoq.timing import clicked_slots, fold
 from phoq.units import CONNECTOR_LOSS_DB, FIBER_DELAY, db_to_t, photon_energy
@@ -629,6 +630,43 @@ def test_scope_bandwidth_sample_rate_and_memory():
     ] == pytest.approx(2.0, rel=0.1)
     osc.sample_rate = 5e9
     assert s.run()["OSC-1"]["ch2"].meas["freq"] == pytest.approx(10e6, rel=0.02)
+
+
+def test_scope_reads_no_frequency_from_one_pulse():
+    # delay_line synced to its 100 kHz laser at 20 ns/div: one 20 ns pulse on CH1.
+    # A real scope needs a full cycle on screen; phoq used to read 7.04 MHz here,
+    # from the lowest FFT bin (one cycle per record).
+    s = Setup.load(EXAMPLES / "delay_line.py")
+    osc = s["OSC-1"]
+    osc.set(timebase=20e-9, trigger="sync")
+    tr = s.run()["OSC-1"]["ch1"]
+    assert tr.meas["pk_pk"] > 1e-3 and tr.meas["freq"] is None
+    # Two pulses on screen at 2 µs/div read the repetition rate.
+    osc.timebase = 2e-6
+    assert s.run()["OSC-1"]["ch1"].meas["freq"] == pytest.approx(100e3, rel=0.01)
+
+
+def test_measure_needs_two_cycles_for_a_frequency():
+    dt, n = 200e-12, 1000
+    t = np.arange(n) * dt
+    rng = np.random.default_rng(0)
+    hiss = 1e-3 * rng.standard_normal(n)
+    # A lone pulse and a lone edge: one rise, and their power in the lowest FFT bin.
+    pulse = np.exp(-0.5 * ((t - 60e-9) / 8.5e-9) ** 2) + hiss
+    edge = 1 / (1 + np.exp(-(t - 80e-9) / 1e-9)) + hiss
+    assert measure(pulse, dt)["freq"] is None
+    assert measure(edge, dt)["freq"] is None
+    # White noise in a short record: its swing stays within 8× the sample-to-sample
+    # estimate, and no FFT line dominates.
+    assert measure(rng.standard_normal(n), dt)["freq"] is None
+    # Exactly two cycles from phase 0: the crossings find one rise, and the FFT's bin 2
+    # reads the frequency.
+    two = np.sin(2 * np.pi * 2 * np.arange(n) / n)
+    assert measure(two, dt)["freq"] == pytest.approx(2 / (n * dt), rel=1e-3)
+    # A 9 MHz sine sampled at 10 MS/s reads its 1 MHz alias.
+    ts = np.arange(100) / 10e6
+    alias = measure(np.sin(2 * np.pi * 9e6 * ts), 1 / 10e6)["freq"]
+    assert alias == pytest.approx(1e6, rel=0.02)
 
 
 # ---- time tagger batches & analysis tasks --------------------------------------------

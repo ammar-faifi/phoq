@@ -429,8 +429,10 @@ acquisitions are independent records, not consecutive pieces of one record.
   which leaves the sweep untriggered. *free* starts anywhere. Single shot (`arm()`, `single()`)
   keeps the first triggered record.
 - **Measurements.** Mean, extremes, peak-to-peak and RMS on every sample; frequency from hysteretic
-  mid-level crossings, or from the FFT peak when the trace is coarsely sampled. Records over 2 000
-  points go to the screen as a min/max envelope per column.
+  mid-level crossings, or from the FFT peak when the trace is coarsely sampled, if that peak makes
+  two or more cycles in the record. A single pulse or edge reads none, as on a real scope; noise
+  and data patterns that pass as clean read a value that jumps from sweep to sweep. Records over
+  2 000 points go to the screen as a min/max envelope per column.
 
 ### Photon counter (time tagger)
 
