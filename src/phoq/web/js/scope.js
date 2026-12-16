@@ -27,6 +27,7 @@ export class ScopeDisplay {
     this.running = true;
     this.armed = false;        // single shot: waiting for the first trigger
     this.held = false;         // showing the sweep a single shot captured
+    this.trigDiv = PRE_DIV;    // the trigger instant, in divisions from the left edge
     this.dirty = true;
     this.g.fillStyle = '#03090b';
     this.g.fillRect(0, 0, this.W, this.H);
@@ -35,6 +36,13 @@ export class ScopeDisplay {
   setFrame(frame) {
     this.frame = frame;
     this.data = frame.channels.map((ch) => (ch.data ? decode(ch.data) : null));
+    this.dirty = true;
+  }
+
+  /** The scope's settings: H-pos moves the trigger instant from one division in, as it moves
+   *  the record; free run has no trigger instant, so its marker stays put. */
+  setParams(p) {
+    this.trigDiv = p.trigger === 'free' ? PRE_DIV : PRE_DIV - p.h_position / p.timebase;
     this.dirty = true;
   }
 
@@ -93,9 +101,15 @@ export class ScopeDisplay {
         g.fillText(String(k + 1), 2, y + 4);
       });
     }
-    const tx = PRE_DIV * dx;
+    // The trigger instant: a ▼ on the top edge, or, when H-pos puts it off screen, a ◀ or ▶ in
+    // the top corner on its side.
+    const tx = this.trigDiv * dx;
     g.fillStyle = '#fb923c';
-    g.beginPath(); g.moveTo(tx - 8, top); g.lineTo(tx + 8, top); g.lineTo(tx, top + 11); g.fill();
+    g.beginPath();
+    if (tx < -0.5) { g.moveTo(0, top + 8); g.lineTo(12, top); g.lineTo(12, top + 16); }
+    else if (tx > W + 0.5) { g.moveTo(W, top + 8); g.lineTo(W - 12, top); g.lineTo(W - 12, top + 16); }
+    else { g.moveTo(tx - 8, top); g.lineTo(tx + 8, top); g.lineTo(tx, top + 11); }
+    g.fill();
     // Edge trigger: a "T" arrow on the right edge at the trigger level, in the source channel's scale.
     if (f && f.trigger === 'edge') {
       const ch = f.channels[Number((f.trigger_source || 'ch1').slice(2)) - 1];
