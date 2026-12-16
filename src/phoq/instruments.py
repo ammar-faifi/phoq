@@ -27,7 +27,13 @@ EDGE_SEARCH = 2**18
 bounds the time a sweep takes. Each stretch also simulates the record after its search,
 so the signal searched depends on the settings: 15 to 26 µs at the default 1 GHz,
 5 GS/s, by time base, but as little as 2 µs at 8 GHz or 4 µs at 50 GS/s. An edge rarer
-than that leaves the sweep untriggered, and the lab's status reads Auto."""
+than that leaves the sweep untriggered, and the lab's status reads Auto.
+
+It also bounds how far from its edge H-pos may take the record within one stretch of
+signal: as many simulated points again, 26 µs at the default settings up to 400 ns/div
+but about 5 µs at 8 GHz and 50 GS/s. Every stretch searched then holds that signal too,
+outside the wait's count, so a sweep may take up to about twice as long as an untriggered
+one at H-pos 0. Further out, the record is simulated on its own."""
 
 CH_COLORS = ("#facc15", "#22d3ee", "#f472b6", "#4ade80")
 
@@ -438,15 +444,19 @@ class Oscilloscope(Component):
             )
         return sig
 
-    def _simulate(self, net, inputs, dets, t0, total, k, dts, warm, rng) -> dict:
+    def _simulate(
+        self, net, inputs, dets, t0, total, k, dts, warm, rng, restart=True
+    ) -> dict:
         """Each wired channel's ``total`` samples from ``t0`` on: the analog signal,
         simulated k points per sample and from ``warm`` points earlier so that every
         filter has settled, through the front end, then point-sampled. Each call is a
-        fresh stretch of signal: new noise, and the generators start again."""
+        fresh stretch of signal: new noise, and the generators start again, unless
+        ``restart`` is False, which keeps their clocks from the last start."""
         t_sim = t0 + np.arange(-warm, total * k) * dts
-        fields = synthesize(net, set(dets), t_sim, dts, rng)
-        # synthesize() has started the generators that drive a modulator; one viewed
-        # only directly starts once below, so that its outputs keep one clock
+        fields = synthesize(net, set(dets), t_sim, dts, rng, restart=restart)
+        # with restart, synthesize() has started the generators that drive a
+        # modulator; one viewed only directly starts once below, so that its outputs
+        # keep one clock
         started = driving_generators(net, dets)
         signals, balanced = {}, {}
         for ch, (d, port) in inputs.items():
@@ -460,7 +470,7 @@ class Oscilloscope(Component):
             elif isinstance(d, SinglePhotonDetector):
                 raw = d.signal(fields[d], dts, rng, t_sim.size)
             else:  # a generator or supply output viewed directly
-                if d not in started:
+                if restart and d not in started:
                     d.start(rng)
                     started.add(d)
                 raw = d.voltage(port, t_sim)
@@ -483,7 +493,20 @@ class Oscilloscope(Component):
         k = max(1, min(math.ceil(6 * self.bandwidth * dt), max(1, 200_000 // n)))
         dts = dt / k
         edge = self.trigger == "edge"
-        total = 2 * n if edge else n
+        # an edge-triggered record starts lead samples from its trigger sample: one
+        # division before it, moved by H-pos
+        pre = n // 10
+        lead = round(self.h_position / dt) - pre
+        # Each stretch searched for the edge holds the record too, as [before | span
+        # searched | after], so the record and the edge that triggered are one stretch
+        # of signal. That holds while the extra signal H-pos adds fits in EDGE_SEARCH;
+        # further out, the record gets a stretch of its own.
+        extra = max(lead, -lead - n, 0)
+        near = extra * k <= EDGE_SEARCH
+        before = max(0, -lead) if near else pre
+        after = max(0, lead + n) if near else n - pre
+        span = max(n, extra) if near else n
+        total = before + span + after if edge else n  # 2n at H-pos 0
         if self.trigger == "sync":
             laser = _sync_laser(net, dets, self.trigger_source)
             T = laser.period if laser else None
@@ -503,16 +526,15 @@ class Oscilloscope(Component):
         t_s = t0 + np.arange(total) * dt
         start = 0
         if edge:
-            src = self.trigger_source or "ch1"
-            pre, lv = n // 10, self.trigger_level
-            span, spent = n, warm + total * k  # samples searched, points simulated
+            src, lv = self.trigger_source or "ch1", self.trigger_level
+            spent = warm + (span + n) * k  # points simulated, H-pos's extra aside
             while src in signals:
                 sig = signals[src]
                 rising = (sig[1:] >= lv) & (sig[:-1] < lv)  # from sample i to i + 1
-                hits = np.flatnonzero(rising[pre : pre + span - 1])
+                hits = np.flatnonzero(rising[before : before + span - 1])
                 if hits.size:
-                    start, triggered = int(hits[0]) + 1, True
-                    t_trig = t_s[start + pre]
+                    trig, triggered = before + int(hits[0]) + 1, True
+                    start, t_trig = trig + lead, t_s[trig]
                     break
                 # no edge yet: the scope waits on, through fresh signal from where
                 # this search stopped, twice as long each time, up to EDGE_SEARCH
@@ -521,12 +543,21 @@ class Oscilloscope(Component):
                     break
                 t_trig = t0 = t0 + (span - 1) * dt
                 span = min(2 * span, room)
-                total = span + n
+                total = before + span + after
                 signals = self._simulate(
                     net, inputs, dets, t0, total, k, dts, warm, rng
                 )
                 t_s = t0 + np.arange(total) * dt
-                spent += warm + total * k
+                spent += warm + (span + n) * k
+            if triggered and not near:
+                # a stretch of its own, from H-pos after the trigger: the generators
+                # keep their clocks, but noise and the laser's phase are new, and a
+                # detector is no longer dead from the click that triggered
+                t0, start = t_trig + lead * dt, 0
+                signals = self._simulate(
+                    net, inputs, dets, t0, n, k, dts, warm, rng, restart=False
+                )
+                t_s = t0 + np.arange(n) * dt
         tt = t_s[start : start + n] - t_trig  # time relative to the trigger
         channels = {}
         for i in range(1, 5):

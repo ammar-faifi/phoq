@@ -551,6 +551,126 @@ def test_an_edge_trigger_waits_for_edges_further_apart_than_the_screen(source):
     assert not res.triggered and res.t[0] == 0.0
 
 
+def _rises(res, ch, level):
+    """Times at which a trace first reaches ``level`` from below."""
+    d = res[ch].data
+    return res.t[1:][(d[1:] >= level) & (d[:-1] < level)]
+
+
+def test_h_position_moves_an_edge_triggered_record_as_it_moves_a_synced_one():
+    """delay_line copies each 20 ns pulse onto CH2 through a 1 km spool, 4.9 µs after
+    CH1. At 20 ns/div, H-pos 4.9 µs moves the screen onto that copy, from -1 to +9
+    divisions about 4.9 µs after the trigger, for an edge on CH1 as for sync. Triggered
+    on the copy, H-pos -4.9 µs shows the pulse it was copied from. The edge trigger
+    used to ignore H-pos and always showed its own edge one division in."""
+    s = Setup.load(EXAMPLES / "delay_line.py")
+    osc = s["OSC-1"]
+    net, rng = trace(s), np.random.default_rng(5)
+    for trigger, source in (("sync", ""), ("edge", "ch1")):
+        osc.set(timebase=20e-9, h_position=4.9e-6, trigger=trigger)
+        osc.set(trigger_source=source, trigger_level=2.5e-4)
+        res = osc.acquire(net, rng)
+        ch1, ch2 = res["ch1"].data, res["ch2"].data
+        assert res.triggered and res.t[0] == pytest.approx(4.88e-6, abs=1e-12)
+        assert ch2.max() > 100 * ch1.max()
+        assert 4.88e-6 < _rises(res, "ch2", ch2.max() / 2)[0] < 4.95e-6
+    osc.set(h_position=-4.9e-6, trigger_source="ch2")
+    res = osc.acquire(net, rng)
+    ch1, ch2 = res["ch1"].data, res["ch2"].data
+    assert res.triggered and res.t[0] == pytest.approx(-4.92e-6, abs=1e-12)
+    assert ch1.max() > 100 * ch2.max()
+    assert -4.92e-6 < _rises(res, "ch1", ch1.max() / 2)[0] < -4.85e-6
+
+
+def test_an_edge_triggered_record_after_a_click_keeps_the_detectors_dead_time():
+    """Bright pulses at 1 MHz saturate an SPD with a 10 µs dead time: after each click
+    the next one comes on the first pulse after the dead time. Triggered on a click,
+    with H-pos 1.5 µs at 1 µs/div, the record spans 0.5 to 10.5 µs after it and shows
+    the next click at 10 µs, as on a real detector: the record and the click that
+    triggered are one stretch of signal. Simulated on its own, the record would show a
+    click at 1 µs, inside the dead time."""
+    s = Setup.from_chain(
+        Laser(power_dbm=-78, rep_rate=1e6, pulse_width=100e-12, phase_randomized=True),
+        SinglePhotonDetector(efficiency=0.2, dark_count_rate=0, dead_time=10e-6),
+        Oscilloscope(
+            timebase=1e-6,
+            h_position=1.5e-6,
+            trigger="edge",
+            trigger_source="ch1",
+            trigger_level=0.5,
+        ),
+        seed=9,
+    )
+    net, rng = trace(s), np.random.default_rng(4)
+    for _ in range(4):
+        res = s["OSC-1"].acquire(net, rng)
+        clicks = _rises(res, "ch1", 0.5)
+        assert res.triggered and res.t[0] == pytest.approx(0.5e-6, abs=1e-12)
+        assert clicks.size == 1 and clicks[0] == pytest.approx(10e-6, abs=5e-9)
+
+
+@pytest.mark.parametrize("lead", [0, 1, -5000, -5001])
+def test_h_position_puts_the_trigger_at_either_end_of_the_record(lead):
+    """At 100 ns/div the record holds n = 5000 samples. H-pos +1 div starts it on the
+    trigger sample (lead 0), and -9 div ends it on the sample before (lead -n); one
+    sample further, each record lies one sample off the trigger. The record starts
+    lead samples from the trigger sample, on either side."""
+    s = Setup()
+    fg = s.add(ArbitraryWaveformGenerator(trigger="free"))
+    fg.set_pattern("ch1", np.eye(8)[0], rate=10e6)  # 1 V for 100 ns in 800
+    osc = s.add(Oscilloscope(timebase=100e-9, trigger="edge", trigger_level=0.5))
+    s.connect(fg.ch1, osc.ch1)
+    _, n, dt = osc.record()
+    osc.h_position = (lead + n // 10) * dt
+    res = osc.acquire(trace(s), np.random.default_rng(3))
+    data = res["ch1"].data
+    assert res.triggered and n == 5000
+    assert res.t[0] == pytest.approx(lead * dt, abs=1e-15)
+    assert res.t[-1] == pytest.approx((lead + n - 1) * dt, abs=1e-15)
+    if lead == 0:
+        assert res.t[0] == 0.0 and data[0] >= 0.5
+    if lead == -n:
+        assert data[-1] < 0.5
+
+
+@pytest.mark.parametrize("periods", [10, 40, -40])
+def test_an_awg_pattern_keeps_its_clock_wherever_h_position_puts_the_record(periods):
+    """A free-running AWG's marker on CH2 triggers the scope, and H-pos moves the record
+    a whole number of the pattern's 800 ns periods away: CH1 reads the same symbols as
+    at H-pos 0, sweep after sweep. At 8 µs the record shares the marker's stretch of
+    signal. At ±32 µs, past the 26 µs that one stretch may reach at 100 ns/div, it is
+    simulated on its own, and the generator keeps the clock it started with. With no
+    edge, the sweep stays untriggered with t from 0, as at H-pos 0."""
+    bits = np.array([1, 1, 0, 1, 0, 0, 0, 0], dtype=float)
+    rate = 10e6
+    s = Setup()
+    fg = s.add(ArbitraryWaveformGenerator(trigger="free"))
+    fg.set_pattern("ch1", bits, rate=rate)
+    fg.set_pattern("ch2", np.eye(bits.size)[0], rate=rate)  # a 1 on symbol 0
+    osc = s.add(
+        Oscilloscope(
+            timebase=100e-9,
+            h_position=periods * bits.size / rate,
+            trigger="edge",
+            trigger_source="ch2",
+            trigger_level=0.5,
+        )
+    )
+    s.connect(fg.ch1, osc.ch1)
+    s.connect(fg.ch2, osc.ch2)
+    net, rng = trace(s), np.random.default_rng(7)
+    # CH1 at the center of each symbol from H-pos on
+    centers = osc.h_position + (np.arange(bits.size) + 0.5) / rate
+    for _ in range(4):
+        res = osc.acquire(net, rng)
+        assert res.triggered and res.t[0] < centers[0] < centers[-1] < res.t[-1]
+        at = np.searchsorted(res.t, centers)
+        assert np.array_equal(res["ch1"].data[at] > 0.5, bits > 0.5)
+    osc.trigger_level = 2.0  # above the signal
+    res = osc.acquire(net, rng)
+    assert not res.triggered and res.t[0] == 0.0
+
+
 def test_single_shot_waits_for_edge_trigger_and_holds():
     s = Setup.from_chain(
         Laser(power_dbm=-78, rep_rate=1e6, pulse_width=100e-12, phase_randomized=True),

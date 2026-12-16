@@ -1063,10 +1063,20 @@ Each stretch also simulates the record after its search, so the signal searched 
 settings: 15 to 26 µs at the default 1 GHz, 5 GS/s, by time base, but as little as 2 µs at 8 GHz
 or 4 µs at 50 GS/s; a long record at a high bandwidth spends the whole cap on its first window
 and does not wait at all. A rarer edge, such as a detector clicking a few thousand times a
-second, leaves the sweep untriggered and the status reads Auto. The display marks the
-trigger instant with a triangle at the top and, for edge mode, the level with a "T" arrow on the
-right edge. **Single shot** (`arm()`, `single()`, the SINGLE button) waits for the first trigger,
-keeps that one record and stops.
+second, leaves the sweep untriggered and the status reads Auto. **H-pos** (`h_position`) moves
+the record from the trigger instant, for *sync* and *edge* alike: the screen shows H-pos − 1 div
+to H-pos + 9 div after the trigger instant (free run, with no trigger instant, ignores it). For
+*edge*, every stretch searched also holds the record wherever H-pos puts it, so the record and
+the edge that triggered are one stretch of signal: a beat note keeps its phase from sweep to
+sweep, and a single-photon detector stays dead after the click that triggered. That holds as far
+from the edge as `EDGE_SEARCH` again reaches, 26 µs at the default settings up to 400 ns/div but
+about 5 µs at 8 GHz and 50 GS/s, and can make a sweep take up to about twice as long as an
+untriggered one at H-pos 0. Further out, the record is simulated on its own, from H-pos after
+the trigger instant: a pulse train or an AWG's pattern still sits where it should, but noise and
+the laser's phase are drawn anew, and a detector's dead time does not carry over from the click
+that triggered. The display marks the trigger instant with a triangle at the top and, for edge
+mode, the level with a "T" arrow on the right edge. **Single shot** (`arm()`, `single()`, the
+SINGLE button) waits for the first trigger, keeps that one record and stops.
 
 **Measurements.** Mean, min, max, peak-to-peak and RMS come from the full record. Frequency is
 measured from hysteretic mid-level crossings (±20 % of the swing) when the signal is clean and
@@ -1086,9 +1096,10 @@ divisions about its offset, and samples off the screen read the end codes. `Scop
 returns the integer codes. At 0, the default, samples are exact.
 
 **Not modeled:** ADC non-linearity and interleaving errors, equivalent-time sampling, trigger jitter
-and holdoff, probe loading. On the modulators: the electrodes' capacitance and velocity mismatch, which make a
-real EOM a low-pass on its drive (the generator's voltage is applied instantaneously); bias drift
-and its controller; chirp of single-drive devices.
+and holdoff, probe loading, and an edge-triggered record's tie to its edge further than
+`EDGE_SEARCH` away (noise, laser phase, dead time). On the modulators: the electrodes' capacitance
+and velocity mismatch, which make a real EOM a low-pass on its drive (the generator's voltage is
+applied instantaneously); bias drift and its controller; chirp of single-drive devices.
 
 ### RF spectrum analyzer
 

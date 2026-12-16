@@ -285,16 +285,18 @@ decides the rest:
   analyzer a sweep under 4 million samples after decimation, and the photon counter synthesizes a
   million bins at a time by default.
 
-`synthesize(net, detectors, t, dt, rng, offsets=None)` returns, for each requested detector, a dict
-wavelength → complex field array on the grid `t` (bin starts), in √W; for a detector with several
-optical inputs (the balanced detector) the keys are (input port, wavelength), so each photodiode
-gets its own fields. `offsets` moves one
+`synthesize(net, detectors, t, dt, rng, offsets=None, restart=True)` returns, for each requested
+detector, a dict wavelength → complex field array on the grid `t` (bin starts), in √W; for a
+detector with several optical inputs (the balanced detector) the keys are (input port,
+wavelength), so each photodiode gets its own fields. `offsets` moves one
 detector's grid to `t + offset` (the time tagger's channel delays) while it keeps sharing the
 lasers' phase walks with the others:
 
 1. **Start the generators** that drive any modulator on those paths (`start(rng)`); a free-running
    generator draws a random epoch here, and one with `jitter` a new realization of its edges' time
-   errors.
+   errors. `restart=False` skips this and keeps their clocks from the last start, for signal that
+   belongs to the same acquisition: an oscilloscope record that `h_position` puts beyond its edge
+   trigger's stretch.
 2. **Group paths by laser.** For a laser with paths of delays $\tau_j$ to detectors with grid
    offsets $o_j$, the emission times are `emit = t + oⱼ − τⱼ` (bin starts) and `mid = emit + dt/2`
    (bin centers).
@@ -426,8 +428,14 @@ acquisitions are independent records, not consecutive pieces of one record.
   level. With no crossing there it waits on: fresh signal from where the search stopped, twice as
   long each time, until the crossing comes or `EDGE_SEARCH` ($2^{18}$ simulated points: 15 to
   26 µs of signal at the default settings, less at a higher bandwidth or sample rate) runs out,
-  which leaves the sweep untriggered. *free* starts anywhere. Single shot (`arm()`, `single()`)
-  keeps the first triggered record.
+  which leaves the sweep untriggered. *free* starts anywhere. `h_position` moves the record from
+  the trigger instant, with *sync* and *edge*. With *edge*, every stretch searched is simulated as
+  [before | searched | after], long enough to hold the record wherever `h_position` puts it, so
+  the record belongs to the realization that triggered; that extra is left out of the wait's
+  count, and allowed up to another `EDGE_SEARCH` points. Further out, once the edge is found, the
+  record is simulated as a stretch of its own from `h_position` − 1 div after it, with
+  `synthesize(..., restart=False)` keeping the generators' clocks, but new noise, laser phase and
+  detector state. Single shot (`arm()`, `single()`) keeps the first triggered record.
 - **Measurements.** Mean, extremes, peak-to-peak and RMS on every sample; frequency from hysteretic
   mid-level crossings, or from the FFT peak when the trace is coarsely sampled, if that peak makes
   two or more cycles in the record. A single pulse or edge reads none, as on a real scope; noise
@@ -626,7 +634,10 @@ with the time average of synthesized fields: 0.1085 mW against 0.1091 ± 0.0016 
 **Instruments**
 
 - Oscilloscope: the ADC quantizes ideally (no non-linearity or interleaving errors); no trigger
-  jitter or holdoff, equivalent-time sampling or probe loading.
+  jitter or holdoff, equivalent-time sampling or probe loading. An edge-triggered record that
+  `h_position` puts more than `EDGE_SEARCH` points from its edge is a stretch of its own: the
+  laser's pulse times and the generators' clocks carry over, its noise, laser phase and detector
+  dead time do not.
 - Photon counter: one bin per pulse and no tagger dead time. Each bin averages the light, so two
   pulses inside one bin interfere as if they overlapped, unless `oversample` splits the bin into
   sub-bins shorter than the pulses (a quarter of the width: the overlap is right to 2 %). Channel

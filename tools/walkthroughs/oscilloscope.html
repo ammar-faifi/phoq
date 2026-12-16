@@ -198,7 +198,7 @@ function hl(line, st) {
   out += esc(line.slice(last));
   return [out, st];
 }
-const LABELS = { acquire: "Oscilloscope.acquire(self, net, rng)", record: "Oscilloscope.record(self)", _simulate: "Oscilloscope._simulate(self, net, inputs, dets, t0, total, k, dts, warm, rng)", _front_end: "Oscilloscope._front_end(self, sig, dt)", _digitize: "Oscilloscope._digitize(self, v, scale, offset)", measure: "measure(data, dt)" };
+const LABELS = { acquire: "Oscilloscope.acquire(self, net, rng)", record: "Oscilloscope.record(self)", _simulate: "Oscilloscope._simulate(self, net, inputs, dets, t0, total, k, dts, warm, rng, restart=True)", _front_end: "Oscilloscope._front_end(self, sig, dt)", _digitize: "Oscilloscope._digitize(self, v, scale, offset)", measure: "measure(data, dt)" };
 const codeScroll = document.getElementById("codeScroll");
 const LINES = {};
 for (const m of ORDER) {
@@ -246,25 +246,28 @@ const S = [
   { m: "acquire", a: 11, b: 14, sc: "grid", t: "Simulate finer than you sample",
     p: `To resolve the 1 GHz front end, the analog signal is simulated with at least 6 points per 1/bandwidth: k = ceil(6 × 1 GHz × 200 ps) = 2 simulated points per sample, dts = 100 ps. The 200 000 // n cap keeps long records affordable.`,
     c: [["k", "2"], ["dts", "100 ps"], ["sim rate", "10 GS/s"]] },
-  { m: "acquire", a: 15, b: 16, sc: "buffer", t: "Twice the record, for an edge trigger",
-    p: `An edge trigger first has to find its edge, so the scope simulates two records' worth, total = 2n = 1000 samples, and looks for the edge in the first half. If none is there, it waits on through more signal, further down. With sync or free run, one record is enough.`,
-    c: [["trigger", "edge"], ["total", "1000 samples"]] },
-  { m: "acquire", a: 17, b: 25, sc: "table", t: "Where the sweep starts",
+  { m: "acquire", a: 15, b: 19, sc: "table", t: "Where the record sits",
+    p: `An edge-triggered record starts lead samples from its trigger sample, the first one at or above the level: one division before it, pre = n // 10 = 50 samples, moved by H-pos. H-pos is 0 here, so lead = −50 and the trigger will sit one division in from the left edge, as on a real scope. H-pos = 1 µs would give lead = 4950, a screen from 0.99 to 1.09 µs after the edge; −1 µs, a screen from −1.01 to −0.91 µs.`,
+    rows: [["pre", "50", "n // 10: one division"], ["h_position", "0", "H-pos"], ["lead", String(N.lead).replace("-", "−"), "round(h_position / dt) − pre", 1]] },
+  { m: "acquire", a: 20, b: 29, sc: "buffer", t: "One stretch holds the edge and the record",
+    p: `An edge trigger first has to find its edge, and every stretch of signal it searches also holds the record, wherever lead puts it: before samples ahead of the span searched, after behind it. So the record and the edge that triggered are one piece of signal, and what followed the edge, or led to it, shows as it happened: a detector's dead time after the click that triggered, a beat note's phase. H-pos 0 adds no extra signal, so before = 50, span = n = 500 and after = 450: total = 2n = 1000 samples, two records' worth. A stretch may grow by up to EDGE_SEARCH = ${grp(N.edge_search)} simulated points to hold the record, ${(N.reach * 1e6).toFixed(1)} µs here; further out, near is False and the record gets a stretch of its own, further down. With sync or free run, one record is enough.`,
+    c: [["extra", "0"], ["before", "50"], ["span", "500"], ["after", "450"], ["total", "1000"]] },
+  { m: "acquire", a: 30, b: 38, sc: "table", t: "Where the sweep starts",
     p: `This is an edge trigger, so the start time is random within the first millisecond, 0.129 ms here, and nothing is triggered yet. A sync trigger would instead start a whole number of laser periods in, so every sweep shows the pulses at the same place.`,
     rows: [["trigger", "edge", "not sync"], ["t0", `${(N.t0 * 1e3).toFixed(4)} ms`, "rng.uniform(0, 1 ms) + h_position", 1], ["triggered", "False", "until an edge is found", 1]] },
-  { m: "acquire", a: 26, b: 31, sc: "warm", t: "Warm-up for the filters",
+  { m: "acquire", a: 39, b: 44, sc: "warm", t: "Warm-up for the filters",
     p: `Every filter in the chain needs time to settle: six time constants of the photodiode's 1 GHz pole and of the scope's front end, 0.95 ns each. So warm = ceil(0.95 ns / 100 ps) = 10 simulated points come before the sweep and are dropped later.`,
     c: [["settle", "0.955 ns"], ["warm", "10 points"]] },
-  { m: "acquire", a: 32, b: 32, sc: "buffer", t: "Simulate a stretch of signal",
+  { m: "acquire", a: 45, b: 45, sc: "buffer", t: "Simulate a stretch of signal",
     p: `acquire() hands the simulation to _simulate(): each wired channel's samples for one stretch of signal, total = 1000 of them from t0 on. An edge trigger that finds no edge in this stretch calls it again for the next one, further down.`,
     c: [["total", "1000 samples"], ["from", "t0"]] },
-  { m: "_simulate", a: 5, b: 6, sc: "optical", t: "Light at the photodiode",
+  { m: "_simulate", a: 8, b: 9, sc: "optical", t: "Light at the photodiode",
     p: `The simulation grid holds warm + total·k = 10 + 2000 = 2010 points at 100 ps. synthesize() traces the light to PD-1: Gaussian pulses of 1 ns FWHM every 20 ns, 1.69 mW peak, 0.087 mW average after the patch cord.`,
     c: [["t_sim", "2010 points"], ["peak", "1.69 mW"], ["period", "20 ns"]] },
-  { m: "_simulate", a: 7, b: 11, sc: "table", t: "One channel at a time",
-    p: `started holds the generators synthesize() has already started, those that drive a modulator on these paths. No AWG does here, so it is empty. The loop visits each wired channel; for CH1 the source is a Photodiode. A generator wired straight to a channel would start in the loop once, however many of its outputs are wired, so that they keep one clock.`,
+  { m: "_simulate", a: 10, b: 15, sc: "table", t: "One channel at a time",
+    p: `started holds the generators synthesize() has already started, those that drive a modulator on these paths. No AWG does here, so it is empty. The loop visits each wired channel; for CH1 the source is a Photodiode. A generator wired straight to a channel would start in the loop once, however many of its outputs are wired, so that they keep one clock. restart is True for every stretch searched for the edge; only a record simulated on its own passes False, so that its generators keep the clock they started with.`,
     rows: [["started", "{}", "no modulators on these paths"], ["CH1", "PD-1", "Photodiode", 1]] },
-  { m: "_simulate", a: 17, b: 18, sc: "raw", t: "Photocurrent",
+  { m: "_simulate", a: 21, b: 22, sc: "raw", t: "Photocurrent",
     p: `PD-1 turns light into current: ℜ = 0.95 A/W, plus shot noise (2qi) and the 50 Ω load's thermal noise, through its own 1 GHz pole. The pole widens each pulse and lowers its peak from 1.60 mA (ℜ × peak power) to 1.48 mA. The scope's input is high-impedance, so it sees this current directly.`,
     c: [["ℜ", "0.95 A/W"], ["peak", "1.48 mA"], ["pole", "1 GHz"]] },
   { m: "_front_end", a: 2, b: 3, sc: "response", t: "Is there a bandwidth to apply?",
@@ -276,25 +279,28 @@ const S = [
   { m: "_front_end", a: 5, b: 9, sc: "poles", t: "Filter twice",
     p: `lfilter runs the pole over the signal twice, each pass started at the first sample's value so there is no turn-on step. The pulse rounds off: 1.485 → 1.455 → 1.417 mA at the peak.`,
     c: [["raw", "1.485 mA"], ["1 pole", "1.455 mA"], ["2 poles", "1.417 mA"]] },
-  { m: "_simulate", a: 26, b: 27, sc: "pick", t: "Sample: every k-th point",
+  { m: "_simulate", a: 30, b: 31, sc: "pick", t: "Sample: every k-th point",
     p: `[warm::k] drops the 10 warm-up points and keeps every 2nd one after them: the scope point-samples at 5 GS/s with no averaging. A signal above fs/2 = 2.5 GHz would alias, as on a real scope; the 1 GHz front end keeps that small here. [:total] keeps 1000 samples, and _simulate() returns them, one array per channel.`,
     c: [["kept", "1 in 2"], ["samples", "1000"], ["dt", "200 ps"]] },
-  { m: "acquire", a: 33, b: 34, sc: "buffer", t: "Sample times",
+  { m: "acquire", a: 46, b: 47, sc: "buffer", t: "Sample times",
     p: `t_s gives each of the 1000 samples its absolute time, t0 + i·dt. start = 0 means the displayed record would begin at the buffer's first sample unless the trigger moves it.`,
     c: [["t_s", "t0 + i·200 ps"], ["start", "0"]], ts: true },
-  { m: "acquire", a: 35, b: 42, sc: "search", t: "Look for the edge",
-    p: `pre = n // 10 = 50 samples: the trigger point will sit one division in from the left edge. While CH1, the trigger source, has a signal, the scope searches it: rising marks each step from a sample below the level, 0.704 mA (half the peak), to one at or above it. This first stretch is searched over span = n = 500 samples, 50 to 549, and holds 5 rising edges, one every 20 ns.`,
-    c: [["pre", "50"], ["level", "0.704 mA"], ["span", "500"], ["hits", "5"]] },
-  { m: "acquire", a: 43, b: 46, sc: "lock", t: "Lock onto the first edge",
-    p: `The first hit is 21 samples into the search, so start = 22 and the trigger sample is start + pre = 72. The displayed record is samples 22 to 521, and the sweep is now triggered. t_trig is the time of sample 72, and break ends the wait.`,
-    c: [["start", "22"], ["trigger sample", "72"], ["triggered", "True"]] },
-  { m: "acquire", a: 47, b: 59, sc: "table", t: "No edge yet: wait on",
-    p: `Had the stretch held no edge, the scope would wait on, as a real one does until the next edge comes. room is how many samples the next stretch may search: what is left of EDGE_SEARCH = ${grp(N.edge_search)} simulated points after the ${grp(N.spent)} spent and the next stretch's ${N.warm} warm-up points, divided by k = 2 points per sample, less the n = 500 samples a stretch needs after its search for the record. The next stretch starts where this search stopped, t0 + 499 dt, and is searched twice as far, 1000 samples, then 2000, 4000 and on, until an edge comes or room falls below a record; the sweep then stays untriggered. Here the first stretch held an edge, so none of this runs.`,
-    rows: [["EDGE_SEARCH", grp(N.edge_search), "simulated points"], ["spent", grp(N.spent), "warm + total·k"], ["room", grp(N.room), "(EDGE_SEARCH − spent − warm) // k − n", 1], ["next span", "1000", "min(2·span, room)"]] },
-  { m: "acquire", a: 60, b: 60, sc: "screen", t: "Time relative to the trigger",
-    p: `tt is the record's time axis measured from the trigger: −10 ns at the left edge, 0 one division in, +89.8 ns at the right. That is the classic scope picture, with the trigger marker (T) at the top and the level marker at the right.`,
+  { m: "acquire", a: 48, b: 54, sc: "search", t: "Look for the edge",
+    p: `While CH1, the trigger source, has a signal, the scope searches it: rising marks each step from a sample below the level, 0.704 mA (half the peak), to one at or above it. The search covers the span = 500 samples after the first before = 50, samples 50 to 549, and finds 5 rising edges, one every 20 ns. spent counts the points simulated so far, ${grp(N.spent)}: the warm-up, and k for each sample searched and for each sample of one record. The extra signal H-pos adds is left out, so the scope waits about as long for an edge whatever H-pos is.`,
+    c: [["level", "0.704 mA"], ["span", "500"], ["hits", "5"], ["spent", grp(N.spent)]] },
+  { m: "acquire", a: 55, b: 58, sc: "lock", t: "Lock onto the first edge",
+    p: `The first hit is 21 samples into the search, so the trigger sample is trig = before + 21 + 1 = 72, and the sweep is now triggered. The record starts lead = −50 samples from it, at start = 22, and runs to sample 521. t_trig is the time of sample 72, and break ends the wait.`,
+    c: [["trig", "72"], ["start", "22"], ["triggered", "True"]] },
+  { m: "acquire", a: 59, b: 71, sc: "table", t: "No edge yet: wait on",
+    p: `Had the stretch held no edge, the scope would wait on, as a real one does until the next edge comes. room is how many samples the next stretch may search: what is left of EDGE_SEARCH = ${grp(N.edge_search)} simulated points after the ${grp(N.spent)} spent and the next stretch's ${N.warm} warm-up points, divided by k = 2 points per sample, less the n = 500 samples of the record. The next stretch starts where this search stopped, t0 + 499 dt, and is searched twice as far, 1000 samples, then 2000, 4000 and on, until an edge comes or room falls below a record; the sweep then stays untriggered. Every stretch keeps the same before and after, so it holds the record wherever H-pos puts it. Here the first stretch held an edge, so none of this runs.`,
+    rows: [["EDGE_SEARCH", grp(N.edge_search), "simulated points"], ["spent", grp(N.spent), "warm + (span + n)·k"], ["room", grp(N.room), "(EDGE_SEARCH − spent − warm) // k − n", 1], ["next span", "1000", "min(2·span, room)"]] },
+  { m: "acquire", a: 72, b: 80, sc: "table", t: "Further out: a stretch of its own",
+    p: `Had H-pos put the record further from the edge than one stretch may reach, more than EDGE_SEARCH simulated points, ${(N.reach * 1e6).toFixed(1)} µs here, the stretches searched would hold only the search, as at H-pos 0. Once the edge is found, the record would be simulated on its own: n samples from t_trig + lead·dt, with restart=False, so that the generators keep the clock they started with and a pulse train or an AWG's pattern still sits where it should. Its noise and the laser's phase are new, though, and a single-photon detector is no longer dead from the click that triggered. Here near is True, so this does not run.`,
+    rows: [["extra", "0", "samples H-pos adds"], ["near", "True", "extra·k ≤ EDGE_SEARCH", 1], ["reach", `${(N.reach * 1e6).toFixed(1)} µs`, "EDGE_SEARCH · dts"]] },
+  { m: "acquire", a: 81, b: 81, sc: "screen", t: "Time relative to the trigger",
+    p: `tt is the record's time axis measured from the trigger: −10 ns at the left edge, 0 one division in, +89.8 ns at the right. That is the classic scope picture, with the trigger marker (T) at the top and the level marker at the right. With H-pos, the axis would start at lead·dt instead.`,
     c: [["tt[0]", "−10 ns"], ["trigger", "0 ns, 1 div in"]] },
-  { m: "acquire", a: 61, b: 65, sc: "table", t: "Cut each channel's record",
+  { m: "acquire", a: 82, b: 86, sc: "table", t: "Cut each channel's record",
     p: `For each of the four channels, take the 500 samples from start. CH1 has data; the empty channels get None and no measurements.`,
     rows: [["CH1", "500 samples", "signals['ch1'][22:522]", 1], ["CH2", "None", ""], ["CH3", "None", ""], ["CH4", "None", ""]] },
   { m: "_digitize", a: 3, b: 4, sc: "codes", t: "The ADC: 256 codes across the screen",
@@ -303,7 +309,7 @@ const S = [
   { m: "_digitize", a: 5, b: 5, sc: "steps", t: "Codes back to amperes",
     p: `Each code becomes the current it stands for: one step is 8 × 500 µA / 255 = 15.7 µA. Between pulses the photodiode's noise, 0.69 µA rms, is a twentieth of a step, so every sample there reads the same code, 1.96 µA. The ADC has swallowed the noise.`,
     c: [["LSB", "15.7 µA"], ["noise", "0.69 µA rms"], ["zero reads", "1.96 µA"]] },
-  { m: "acquire", a: 70, b: 87, sc: "table", t: "Package the trace",
+  { m: "acquire", a: 91, b: 108, sc: "table", t: "Package the trace",
     p: `Each channel becomes a Trace: its source and unit (a photodiode's output is a current, so amperes), the data, the screen scale and offset, and measure(data, dt). The walk follows measure().`,
     rows: [["source", "PD-1", ""], ["unit", "A", "signal_unit"], ["scale", "500 µA/div", "offset −3 div"], ["meas", "measure(data, dt)", "next", 1]] },
   { m: "measure", a: 12, b: 21, sc: "stats", t: "The basic numbers",
@@ -321,7 +327,7 @@ const S = [
   { m: "measure", a: 38, b: 46, sc: "spectrum", t: "The spectral fallback",
     p: `For a coarsely sampled or aliased trace, measure() would take the strongest FFT line instead, refined by a parabola through its neighbors, but only if that line holds over 20 % of the energy and makes at least two cycles in the record. The lowest line, one cycle per screen (10 MHz here), never counts: a lone pulse or edge puts its energy there, and a real scope reads no frequency without a full cycle on screen. This pulse train spreads its energy over many harmonics: the 50 MHz line makes 5 cycles but holds only 17.8 %, so the fallback would report no frequency. The crossings are what time a pulse train.`,
     c: [["line", "50 MHz"], ["cycles", "5 ≥ 2"], ["energy", "17.8 % < 20 %"]] },
-  { m: "acquire", a: 88, b: 101, sc: "result", t: "The result",
+  { m: "acquire", a: 109, b: 122, sc: "result", t: "The result",
     p: `ScopeResult carries the time axis, the four traces with their measurements, and the settings that made them: trigger edge on CH1 at 0.704 mA, triggered, 5 GS/s, 1 GHz, 8 bits. The lab draws it like this.`,
     c: [["freq", "50.00 MHz"], ["pk-pk", mA(M.pk_pk)], ["mean", uA(M.mean)]] },
 ];
@@ -411,10 +417,10 @@ const dtn = N.dt * 1e9, dtsn = N.dts * 1e9;
 const tFine = range(D.raw_mA.length, (i) => (i - N.warm) * dtsn);          // ns from t0
 const tSig = range(D.sig_mA.length, (i) => i * dtn);                        // ns from t0
 const iSig = range(D.sig_mA.length, (i) => i);
-const tt = range(N.n, (i) => (i - N.pre) * dtn);                            // ns from the trigger
+const tt = range(N.n, (i) => (i + N.lead) * dtn);                            // ns from the trigger
 const scrY = (v) => v / (N.scale * 1e3) + N.offset;                         // mA → screen divisions
 const screenData = D.data_mA.map(scrY), screenAn = D.data_an_mA.map(scrY);
-const hitIdx = range(5, (j) => N.pre + N.first_hit + 1 + 100 * j);
+const hitIdx = range(5, (j) => N.before + N.first_hit + 1 + 100 * j);
 const peakFine = (() => { let b = 40; for (let i = 40; i < D.raw_mA.length - 40; i++) if (D.raw_mA[i] > D.raw_mA[b]) b = i; return b; })();
 let SPEC = null;
 function spectrum() {
@@ -465,12 +471,12 @@ const scenes = {
     label("sampled: dt = 200 ps (5 GS/s)", f.X(0) + 8, f.Y(1.5), C.tr);
   },
   buffer(t, s) {
-    const f = frame({ x: [0, 1000], y: [0, 3], nx: 10, ny: 3, xt: ticks([0, 200, 400, 600, 800, 1000], (v) => `${v}`), title: "SAMPLES IN THE BUFFER", right: s.ts ? "t_s = t0 + i · 200 ps" : "total = 2n" });
+    const f = frame({ x: [0, 1000], y: [0, 3], nx: 10, ny: 3, xt: ticks([0, 200, 400, 600, 800, 1000], (v) => `${v}`), title: "SAMPLES IN THE BUFFER", right: s.ts ? "t_s = t0 + i · 200 ps" : "total = before + span + after" });
     const e = ease(t);
     clipTo(f);
     ctx.fillStyle = rgba(C.tr, 0.7); ctx.fillRect(f.X(0), f.Y(2.45), f.X(500 * Math.min(1, e * 2)) - f.X(0), f.Y(1.95) - f.Y(2.45));
     ctx.fillStyle = rgba(C.c2, 0.7); ctx.fillRect(f.X(500), f.Y(2.45), (f.X(1000) - f.X(500)) * Math.max(0, e * 2 - 1), f.Y(1.95) - f.Y(2.45));
-    ctx.fillStyle = rgba(C.c3, 0.35); ctx.fillRect(f.X(N.pre), f.Y(1.25), f.X(N.n + N.pre) - f.X(N.pre), f.Y(0.85) - f.Y(1.25));
+    ctx.fillStyle = rgba(C.c3, 0.35); ctx.fillRect(f.X(N.before), f.Y(1.25), f.X(N.before + N.span) - f.X(N.before), f.Y(0.85) - f.Y(1.25));
     ctx.restore();
     label("record 1 (n = 500)", f.X(250), f.Y(2.2), "#05080a", "center", sz(), 600);
     label("record 2", f.X(750), f.Y(2.2), "#05080a", "center", sz(), 600);
@@ -535,7 +541,7 @@ const scenes = {
   },
   search(t) {
     const f = frame({ x: [0, 999], y: [0, 1.6], nx: 10, ny: 8, xt: ticks([0, 200, 400, 600, 800, 999], (v) => `${v}`), yt: ticks([0, 0.4, 0.8, 1.2, 1.6], (v) => v.toFixed(1)), title: "THE BUFFER [mA] vs SAMPLE", right: "edge ↑ at 0.704 mA" });
-    band(f, N.pre, N.n + N.pre, rgba(C.c3, 0.12));
+    band(f, N.before, N.before + N.span, rgba(C.c3, 0.12));
     line(f, iSig, D.sig_mA, C.tr, 1.2, 1);
     hline(f, N.level * 1e3, C.c3, [5, 4], "level 0.704 mA");
     const m = Math.ceil(ease(t) * 5);
@@ -548,8 +554,8 @@ const scenes = {
     band(f, N.start, N.start + N.n * e, rgba(C.tr, 0.12));
     line(f, iSig, D.sig_mA, rgba(C.tr, 1), 1.2, 1, 0.45);
     line(f, iSig.slice(N.start, N.start + N.n), D.sig_mA.slice(N.start, N.start + N.n), C.tr, 1.4, e);
-    vline(f, N.start + N.pre, C.c3, [5, 4], "trigger sample 72");
-    dots(f, [N.start + N.pre], [D.sig_mA[N.start + N.pre]], C.c3, 5.5);
+    vline(f, N.trig, C.c3, [5, 4], "trigger sample 72");
+    dots(f, [N.trig], [D.sig_mA[N.trig]], C.c3, 5.5);
     label("displayed: 22 → 521", f.X(N.start + N.n / 2), f.Y(1.5), C.tr, "center");
   },
   screen(t) {

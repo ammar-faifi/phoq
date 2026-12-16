@@ -365,6 +365,7 @@ def synthesize(
     dt: float,
     rng: np.random.Generator,
     offsets: dict | None = None,
+    restart: bool = True,
 ) -> dict:
     """Complex fields [√W] per wavelength at each detector, bin-averaged over [t, t+dt);
     for a detector with several optical inputs (a balanced detector) keyed by
@@ -373,6 +374,10 @@ def synthesize(
     ``offsets`` shifts a detector's bins to [t + offset, t + offset + dt)
     (a time tagger's channel delay). All detectors still share one phase walk per laser,
     so their fields stay correlated.
+
+    The generators that drive a modulator start, as at the beginning of an acquisition:
+    a free-running one at a random point. ``restart`` False keeps their clocks from the
+    last start instead, for signal that belongs to the same acquisition.
 
     A room that an AWG moves is followed sample by sample: each path's delay grows by
     its ``delay_per_kelvin`` times how far the room is above the temperature it was
@@ -383,8 +388,9 @@ def synthesize(
     for d in detectors:
         for p in net.paths.get(d, []):
             by_source[p.source].append((d, p))
-    for gen in driving_generators(net, detectors):
-        gen.start(rng)
+    if restart:
+        for gen in driving_generators(net, detectors):
+            gen.start(rng)
     offsets = offsets or {}
     warming = _room_motion(net, detectors, t)
     for src, items in by_source.items():

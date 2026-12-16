@@ -78,7 +78,14 @@ def capture() -> dict:
     fs, n, dt = osc.record()
     k = max(1, min(math.ceil(6 * osc.bandwidth * dt), max(1, 200_000 // n)))
     dts = dt / k
-    total = 2 * n  # edge trigger
+    pre = n // 10
+    lead = round(osc.h_position / dt) - pre
+    extra = max(lead, -lead - n, 0)
+    near = extra * k <= I.EDGE_SEARCH
+    before = max(0, -lead) if near else pre
+    after = max(0, lead + n) if near else n - pre
+    span = max(n, extra) if near else n
+    total = before + span + after  # edge trigger
     t0 = rng.uniform(0, 1e-3) + osc.h_position
     settle = [d.settle_time for d in dets] + [6 / (2 * math.pi * osc.bandwidth)]
     warm = min(4000, math.ceil(max(settle) / dts))
@@ -90,14 +97,14 @@ def capture() -> dict:
     fe = osc._front_end(raw, dts)
     sig = fe[warm::k][:total]
     t_s = t0 + np.arange(total) * dt
-    pre, lv = n // 10, osc.trigger_level
-    span, spent = n, warm + total * k
+    lv = osc.trigger_level
+    spent = warm + (span + n) * k
     rising = (sig[1:] >= lv) & (sig[:-1] < lv)
-    hits = np.flatnonzero(rising[pre : pre + span - 1])
+    hits = np.flatnonzero(rising[before : before + span - 1])
     # what EDGE_SEARCH would still allow, had this stretch held no edge
     room = (I.EDGE_SEARCH - spent - warm) // k - n
-    start = int(hits[0]) + 1
-    t_trig = t_s[start + pre]
+    trig = before + int(hits[0]) + 1
+    start, t_trig = trig + lead, t_s[trig]
     tt = t_s[start : start + n] - t_trig
     data_an = sig[start : start + n]
     data = osc._digitize(data_an, osc.ch1_scale, osc.ch1_offset)
@@ -149,9 +156,17 @@ def capture() -> dict:
             "t0": t0,
             "nsim": int(t_sim.size),
             "pre": pre,
+            "lead": lead,
+            "extra": extra,
+            "near": near,
+            "before": before,
+            "after": after,
+            "span": span,
+            "reach": I.EDGE_SEARCH * dts,
             "level": lv,
             "hits": int(hits.size),
             "first_hit": int(hits[0]),
+            "trig": trig,
             "start": start,
             "t_trig": float(t_trig),
             "scale": osc.ch1_scale,
