@@ -511,11 +511,14 @@ def test_a_free_running_generators_outputs_share_one_start_on_the_scope():
     s.connect(fg.ch1, osc.ch1)
     s.connect(fg.ch2, osc.ch2)
     net, rng = trace(s), np.random.default_rng(7)
+    # CH1 at the center of each symbol, from four before the trigger to three after
+    js = np.arange(-4, 4)
     for _ in range(8):
         res = osc.acquire(net, rng)
-        # CH1 at the center of each symbol from the trigger on
-        at = np.searchsorted(res.t, (np.arange(bits.size) + 0.5) / rate)
-        assert res.triggered and np.array_equal(res["ch1"].data[at] > 0.5, bits > 0.5)
+        at = np.searchsorted(res.t, (js + 0.5) / rate)
+        assert res.triggered and np.array_equal(
+            res["ch1"].data[at] > 0.5, bits[js % bits.size] > 0.5
+        )
 
 
 @pytest.mark.parametrize("source", ["laser", "awg"])
@@ -559,10 +562,10 @@ def _rises(res, ch, level):
 
 def test_h_position_moves_an_edge_triggered_record_as_it_moves_a_synced_one():
     """delay_line copies each 20 ns pulse onto CH2 through a 1 km spool, 4.9 µs after
-    CH1. At 20 ns/div, H-pos 4.9 µs moves the screen onto that copy, from -1 to +9
+    CH1. At 20 ns/div, H-pos 4.9 µs moves the screen onto that copy, from -5 to +5
     divisions about 4.9 µs after the trigger, for an edge on CH1 as for sync. Triggered
     on the copy, H-pos -4.9 µs shows the pulse it was copied from. The edge trigger
-    used to ignore H-pos and always showed its own edge one division in."""
+    used to ignore H-pos and always showed its own edge, wherever H-pos was set."""
     s = Setup.load(EXAMPLES / "delay_line.py")
     osc = s["OSC-1"]
     net, rng = trace(s), np.random.default_rng(5)
@@ -571,13 +574,13 @@ def test_h_position_moves_an_edge_triggered_record_as_it_moves_a_synced_one():
         osc.set(trigger_source=source, trigger_level=2.5e-4)
         res = osc.acquire(net, rng)
         ch1, ch2 = res["ch1"].data, res["ch2"].data
-        assert res.triggered and res.t[0] == pytest.approx(4.88e-6, abs=1e-12)
+        assert res.triggered and res.t[0] == pytest.approx(4.8e-6, abs=1e-12)
         assert ch2.max() > 100 * ch1.max()
         assert 4.88e-6 < _rises(res, "ch2", ch2.max() / 2)[0] < 4.95e-6
     osc.set(h_position=-4.9e-6, trigger_source="ch2")
     res = osc.acquire(net, rng)
     ch1, ch2 = res["ch1"].data, res["ch2"].data
-    assert res.triggered and res.t[0] == pytest.approx(-4.92e-6, abs=1e-12)
+    assert res.triggered and res.t[0] == pytest.approx(-5e-6, abs=1e-12)
     assert ch1.max() > 100 * ch2.max()
     assert -4.92e-6 < _rises(res, "ch1", ch1.max() / 2)[0] < -4.85e-6
 
@@ -585,16 +588,16 @@ def test_h_position_moves_an_edge_triggered_record_as_it_moves_a_synced_one():
 def test_an_edge_triggered_record_after_a_click_keeps_the_detectors_dead_time():
     """Bright pulses at 1 MHz saturate an SPD with a 10 µs dead time: after each click
     the next one comes on the first pulse after the dead time. Triggered on a click,
-    with H-pos 1.5 µs at 1 µs/div, the record spans 0.5 to 10.5 µs after it and shows
+    with H-pos 10.5 µs at 1 µs/div, the record spans 5.5 to 15.5 µs after it and shows
     the next click at 10 µs, as on a real detector: the record and the click that
     triggered are one stretch of signal. Simulated on its own, the record would show a
-    click at 1 µs, inside the dead time."""
+    click at 6 µs, inside the dead time."""
     s = Setup.from_chain(
         Laser(power_dbm=-78, rep_rate=1e6, pulse_width=100e-12, phase_randomized=True),
         SinglePhotonDetector(efficiency=0.2, dark_count_rate=0, dead_time=10e-6),
         Oscilloscope(
             timebase=1e-6,
-            h_position=1.5e-6,
+            h_position=10.5e-6,
             trigger="edge",
             trigger_source="ch1",
             trigger_level=0.5,
@@ -605,23 +608,24 @@ def test_an_edge_triggered_record_after_a_click_keeps_the_detectors_dead_time():
     for _ in range(4):
         res = s["OSC-1"].acquire(net, rng)
         clicks = _rises(res, "ch1", 0.5)
-        assert res.triggered and res.t[0] == pytest.approx(0.5e-6, abs=1e-12)
+        assert res.triggered and res.t[0] == pytest.approx(5.5e-6, abs=1e-12)
         assert clicks.size == 1 and clicks[0] == pytest.approx(10e-6, abs=5e-9)
 
 
 @pytest.mark.parametrize("lead", [0, 1, -5000, -5001])
 def test_h_position_puts_the_trigger_at_either_end_of_the_record(lead):
-    """At 100 ns/div the record holds n = 5000 samples. H-pos +1 div starts it on the
-    trigger sample (lead 0), and -9 div ends it on the sample before (lead -n); one
-    sample further, each record lies one sample off the trigger. The record starts
-    lead samples from the trigger sample, on either side."""
+    """At 100 ns/div the record holds n = 5000 samples, and the trigger sits mid-screen
+    at H-pos 0. H-pos +5 div starts the record on the trigger sample (lead 0), and -5 div
+    ends it on the sample before (lead -n); one sample further, each record lies one
+    sample off the trigger. The record starts lead samples from the trigger sample, on
+    either side."""
     s = Setup()
     fg = s.add(ArbitraryWaveformGenerator(trigger="free"))
     fg.set_pattern("ch1", np.eye(8)[0], rate=10e6)  # 1 V for 100 ns in 800
     osc = s.add(Oscilloscope(timebase=100e-9, trigger="edge", trigger_level=0.5))
     s.connect(fg.ch1, osc.ch1)
     _, n, dt = osc.record()
-    osc.h_position = (lead + n // 10) * dt
+    osc.h_position = (lead + n // 2) * dt
     res = osc.acquire(trace(s), np.random.default_rng(3))
     data = res["ch1"].data
     assert res.triggered and n == 5000
@@ -659,13 +663,14 @@ def test_an_awg_pattern_keeps_its_clock_wherever_h_position_puts_the_record(peri
     s.connect(fg.ch1, osc.ch1)
     s.connect(fg.ch2, osc.ch2)
     net, rng = trace(s), np.random.default_rng(7)
-    # CH1 at the center of each symbol from H-pos on
-    centers = osc.h_position + (np.arange(bits.size) + 0.5) / rate
+    # CH1 at the center of each symbol, from four before H-pos to three after
+    js = np.arange(-4, 4)
+    centers = osc.h_position + (js + 0.5) / rate
     for _ in range(4):
         res = osc.acquire(net, rng)
         assert res.triggered and res.t[0] < centers[0] < centers[-1] < res.t[-1]
         at = np.searchsorted(res.t, centers)
-        assert np.array_equal(res["ch1"].data[at] > 0.5, bits > 0.5)
+        assert np.array_equal(res["ch1"].data[at] > 0.5, bits[js % bits.size] > 0.5)
     osc.trigger_level = 2.0  # above the signal
     res = osc.acquire(net, rng)
     assert not res.triggered and res.t[0] == 0.0
@@ -761,8 +766,8 @@ def test_scope_reads_no_frequency_from_one_pulse():
     osc.set(timebase=20e-9, trigger="sync")
     tr = s.run()["OSC-1"]["ch1"]
     assert tr.meas["pk_pk"] > 1e-3 and tr.meas["freq"] is None
-    # Two pulses on screen at 2 µs/div read the repetition rate.
-    osc.timebase = 2e-6
+    # Five pulses on screen at 5 µs/div read the repetition rate.
+    osc.timebase = 5e-6
     assert s.run()["OSC-1"]["ch1"].meas["freq"] == pytest.approx(100e3, rel=0.01)
 
 

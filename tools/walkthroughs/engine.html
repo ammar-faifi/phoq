@@ -799,7 +799,7 @@ const scenes = {
   },
   screen(t) {
     const x0 = D.scope_t_ns[0], x1 = x0 + 10 * N.timebase * 1e9;
-    const f = frame({ x: [x0, x1], y: [-4, 4], nx: 10, ny: 8, scope: true, xt: ticks([0, 200, 400, 600, 800], (v) => `${v}`), yt: ticks([-2, 0, 2], (v) => `${fx(v * N.ch1_scale * 1e6, 0)} µA`), title: compact() ? `CH1 ${(N.ch1_scale * 1e6).toFixed(0)} µA/div  CH2 ${N.ch2_scale} V/div` : `CH1 ${(N.ch1_scale * 1e6).toFixed(0)} µA/div   CH2 ${N.ch2_scale} V/div   ${(N.timebase * 1e9).toFixed(0)} ns/div`, right: compact() ? "untriggered" : "sync · untriggered" });
+    const f = frame({ x: [x0, x1], y: [-4, 4], nx: 10, ny: 8, scope: true, xt: ticks([-400, -200, 0, 200, 400], (v) => `${v}`), yt: ticks([-2, 0, 2], (v) => `${fx(v * N.ch1_scale * 1e6, 0)} µA`), title: compact() ? `CH1 ${(N.ch1_scale * 1e6).toFixed(0)} µA/div  CH2 ${N.ch2_scale} V/div` : `CH1 ${(N.ch1_scale * 1e6).toFixed(0)} µA/div   CH2 ${N.ch2_scale} V/div   ${(N.timebase * 1e9).toFixed(0)} ns/div`, right: compact() ? "untriggered" : "sync · untriggered" });
     const e = ease(t);
     line(f, D.scope_t_ns, D.ch2_V.map((v) => v / N.ch2_scale), C.c2, 1.5, e);
     line(f, D.scope_t_ns, D.ch1_uA.map((v) => v / (N.ch1_scale * 1e6)), C.tr, 1.6, e);

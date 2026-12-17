@@ -132,8 +132,9 @@ def decode(setup: Setup, seed: int = 1, timebase: float | None = None) -> dict:
     # The bits come from CH3 (the generator's copy, delayed into the decoding slot).
     c, dd = res["ch1"].data, res["ch2"].data
     out = []
-    for k in range(-2, int((t[-1] - t[0]) * RATE) + 2):
-        center = k / RATE + d  # slot k after the trigger pulse, through the short arm
+    # every slot the record holds, before the trigger pulse as after it
+    for k in range(math.floor((t[0] - d) * RATE), math.ceil((t[-1] - d) * RATE) + 1):
+        center = k / RATE + d  # slot k from the trigger pulse, through the short arm
         sel = np.abs(t - center) < 0.4 / RATE
         if not sel.any() or t[0] > center - 0.4 / RATE or t[-1] < center + 0.4 / RATE:
             continue

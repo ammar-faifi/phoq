@@ -21,6 +21,7 @@ import numpy as np
 from scipy.signal import lfilter
 
 from phoq import engine as E
+from phoq import instruments as I
 from phoq.environment import ROOM_RANGE
 from phoq.loading import import_source
 from phoq.passive import _span
@@ -263,7 +264,7 @@ def capture() -> dict:
     # sync, but CW light has no clock: a random start, untriggered
     assert osc.trigger == "sync" and ld.period is None
     t_trig = rng.uniform(0, 1e-3)
-    t0 = t_trig + osc.h_position - osc.timebase
+    t0 = t_trig + osc.h_position - I.PRE_DIV * osc.timebase
     settle = [pd.settle_time, 6 / (2 * math.pi * osc.bandwidth)]
     warm = min(4000, math.ceil(max(settle) / dts))
     t = t0 + np.arange(-warm, n * k) * dts

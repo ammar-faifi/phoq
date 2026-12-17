@@ -95,9 +95,9 @@ phoq run examples/dli_for_dpsk.py --plot dpsk.png
 DLI: cords 3 m (long arm) − 1 m (short arm) = 9.79 ns; delay line 100 ps + 105 ps on the dial → one slot T = 10 ns
 
 DPSK demodulation (photodiodes, one 2 µs scope sweep)
-   linewidth  100 kHz: 180 slots decoded, 0 errors, mean contrast +0.991  (e^(−πΔνT) = 0.997)
-   linewidth   10 MHz: 180 slots decoded, 6 errors, mean contrast +0.731  (e^(−πΔνT) = 0.730)
-   linewidth  100 MHz: 180 slots decoded, 82 errors, mean contrast +0.025  (e^(−πΔνT) = 0.043)
+   linewidth  100 kHz: 199 slots decoded, 0 errors, mean contrast +0.991  (e^(−πΔνT) = 0.997)
+   linewidth   10 MHz: 199 slots decoded, 8 errors, mean contrast +0.721  (e^(−πΔνT) = 0.730)
+   linewidth  100 MHz: 199 slots decoded, 91 errors, mean contrast +0.024  (e^(−πΔνT) = 0.043)
 ```
 
 `phoq serve examples/dli_for_dpsk.py` opens this bench. The scope shows the constructive port

@@ -78,7 +78,7 @@ def capture() -> dict:
     fs, n, dt = osc.record()
     k = max(1, min(math.ceil(6 * osc.bandwidth * dt), max(1, 200_000 // n)))
     dts = dt / k
-    pre = n // 10
+    pre = n * I.PRE_DIV // 10
     lead = round(osc.h_position / dt) - pre
     extra = max(lead, -lead - n, 0)
     near = extra * k <= I.EDGE_SEARCH

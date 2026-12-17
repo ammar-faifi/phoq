@@ -956,8 +956,8 @@ phoq run examples/balanced_detection.py
 
 Scope, 100 µs sweeps:
   RF beat             0.535 V amplitude, expected 0.535 V (-0.1 %)
-  MONITOR± beat       0.248 V on (MON+ − MON−)/2, expected 0.248 V (-0.2 %): opposite on the two monitors
-  signal blocked      LO noise 260 mV rms on MONITOR+ (5.2 % of 5.05 V), the same on MONITOR− (correlation +1.00), 8.4 mV rms on RF
+  MONITOR± beat       0.248 V on (MON+ − MON−)/2, expected 0.248 V (-0.1 %): opposite on the two monitors
+  signal blocked      LO noise 259 mV rms on MONITOR+ (5.1 % of 5.05 V), the same on MONITOR− (correlation +1.00), 8.4 mV rms on RF
   LO noise rejection  30.0 dB (CMRR 30 dB)
   INPUT− dark         RF would sit at 5.05 V, beyond the ±4.6 V swing
 ```
@@ -1053,19 +1053,20 @@ noise bandwidth; the scope's front end then narrows it, so the displayed noise R
 roughly as $\sqrt{f_\mathrm{BW}}$ when the bandwidth is reduced — the usual reason to switch a
 20 MHz limit in.
 
-**Triggering.** *sync* places $t = 0$ on a laser pulse (one division of pre-trigger shows), *edge*
-waits for the first rising crossing of the level on the source channel after a random instant,
-and *free* starts anywhere. The edge trigger first searches a window twice the record; with no
-crossing there, it simulates fresh signal from where the search stopped, twice as long each time,
-so edges further apart than the screen is wide still trigger every sweep, whatever the source. The
-wait is capped at `EDGE_SEARCH` = $2^{18}$ simulated points, which bounds the time a sweep takes.
-Each stretch also simulates the record after its search, so the signal searched depends on the
-settings: 15 to 26 µs at the default 1 GHz, 5 GS/s, by time base, but as little as 2 µs at 8 GHz
-or 4 µs at 50 GS/s; a long record at a high bandwidth spends the whole cap on its first window
-and does not wait at all. A rarer edge, such as a detector clicking a few thousand times a
-second, leaves the sweep untriggered and the status reads Auto. **H-pos** (`h_position`) moves
-the record from the trigger instant, for *sync* and *edge* alike: the screen shows H-pos − 1 div
-to H-pos + 9 div after the trigger instant (free run, with no trigger instant, ignores it). For
+**Triggering.** The trigger instant, $t = 0$, sits mid-screen: five divisions of pre-trigger show.
+*sync* places it on a laser pulse, *edge* on the first rising crossing of the level on the source
+channel after a random instant, and *free* starts anywhere. The edge trigger first searches a
+window twice the record; with no crossing there, it simulates fresh signal from where the search
+stopped, twice as long each time, so edges further apart than the screen is wide still trigger
+every sweep, whatever the source. The wait is capped at `EDGE_SEARCH` = $2^{18}$ simulated points,
+which bounds the time a sweep takes. Each stretch also holds a record's worth of signal around its
+search, so the signal searched depends on the settings: 15 to 26 µs at the default 1 GHz, 5 GS/s,
+by time base, but as little as 2 µs at 8 GHz or 4 µs at 50 GS/s; a long record at a high bandwidth
+spends the whole cap on its first window and does not wait at all. A rarer edge, such as a
+detector clicking a few thousand times a second, leaves the sweep untriggered and the status reads
+Auto. **H-pos** (`h_position`) moves
+the record from the trigger instant, for *sync* and *edge* alike: the screen shows H-pos − 5 div
+to H-pos + 5 div after the trigger instant (free run, with no trigger instant, ignores it). For
 *edge*, every stretch searched also holds the record wherever H-pos puts it, so the record and
 the edge that triggered are one stretch of signal: a beat note keeps its phase from sweep to
 sweep, and a single-photon detector stays dead after the click that triggered. That holds as far

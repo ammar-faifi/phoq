@@ -22,12 +22,16 @@ SCALES = seq125(1e-9, 10.0)
 DIV_Y = 8
 """Vertical divisions on the scope's screen, which its ADC spans."""
 
+PRE_DIV = 5
+"""Divisions of the scope's screen before the trigger instant at H-pos 0: the trigger
+point sits mid-screen, and H-pos moves the screen from there."""
+
 EDGE_SEARCH = 2**18
 """Most simulated points an edge-triggered sweep spends waiting for its edge, which
-bounds the time a sweep takes. Each stretch also simulates the record after its search,
-so the signal searched depends on the settings: 15 to 26 µs at the default 1 GHz,
-5 GS/s, by time base, but as little as 2 µs at 8 GHz or 4 µs at 50 GS/s. An edge rarer
-than that leaves the sweep untriggered, and the lab's status reads Auto.
+bounds the time a sweep takes. Each stretch also holds a record's worth of signal around
+its search, so the signal searched depends on the settings: 15 to 26 µs at the default
+1 GHz, 5 GS/s, by time base, but as little as 2 µs at 8 GHz or 4 µs at 50 GS/s. An edge
+rarer than that leaves the sweep untriggered, and the lab's status reads Auto.
 
 It also bounds how far from its edge H-pos may take the record within one stretch of
 signal: as many simulated points again, 26 µs at the default settings up to 400 ns/div
@@ -493,9 +497,9 @@ class Oscilloscope(Component):
         k = max(1, min(math.ceil(6 * self.bandwidth * dt), max(1, 200_000 // n)))
         dts = dt / k
         edge = self.trigger == "edge"
-        # an edge-triggered record starts lead samples from its trigger sample: one
-        # division before it, moved by H-pos
-        pre = n // 10
+        # an edge-triggered record starts lead samples from its trigger sample: half the
+        # screen before it, moved by H-pos
+        pre = n * PRE_DIV // 10
         lead = round(self.h_position / dt) - pre
         # Each stretch searched for the edge holds the record too, as [before | span
         # searched | after], so the record and the edge that triggered are one stretch
@@ -511,7 +515,7 @@ class Oscilloscope(Component):
             laser = _sync_laser(net, dets, self.trigger_source)
             T = laser.period if laser else None
             t_trig = rng.integers(0, 1000) * T if T else rng.uniform(0, 1e-3)
-            t0 = t_trig + self.h_position - tb
+            t0 = t_trig + self.h_position - PRE_DIV * tb
             triggered = bool(T)
         else:
             t_trig = t0 = rng.uniform(0, 1e-3) + self.h_position

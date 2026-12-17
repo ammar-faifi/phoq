@@ -3,7 +3,7 @@
 import { fmtSI, CH_COLORS, esc, clamp, EditGuard } from './util.js';
 import { NumBox, readValue } from './numfield.js';
 
-const DIVX = 10, DIVY = 8, PRE_DIV = 1;
+const DIVX = 10, DIVY = 8, PRE_DIV = 5;   // the trigger point sits mid-screen at H-pos 0
 const UNIT_OF = { Photodiode: 'A', SinglePhotonDetector: 'V', ArbitraryWaveformGenerator: 'V', DCPowerSupply: 'V' };
 
 function decode(b64) {
@@ -39,8 +39,8 @@ export class ScopeDisplay {
     this.dirty = true;
   }
 
-  /** The scope's settings: H-pos moves the trigger instant from one division in, as it moves
-   *  the record; free run has no trigger instant, so its marker stays put. */
+  /** The scope's settings: H-pos moves the trigger instant from mid-screen, as it moves the
+   *  record; free run has no trigger instant, so its marker stays put. */
   setParams(p) {
     this.trigDiv = p.trigger === 'free' ? PRE_DIV : PRE_DIV - p.h_position / p.timebase;
     this.dirty = true;

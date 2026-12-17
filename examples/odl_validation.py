@@ -124,7 +124,7 @@ def build(width: float = WIDTH, linewidth: float = 100e3) -> Setup:
     balance(setup, "LD-1", "PD-C", "DLI-ODL")
     lock(setup, "LD-1", "PD-C", "DLI-PS")
     # pulse mid-screen
-    osc.h_position = min(trace(setup).delays(pd_c, laser)) % T - 4 * osc.timebase
+    osc.h_position = min(trace(setup).delays(pd_c, laser)) % T
     return setup
 
 
