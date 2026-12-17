@@ -245,15 +245,16 @@ class ScopeResult:
 
 def _for_display(data: np.ndarray, max_pts: int = 2000) -> np.ndarray:
     """Long records go to the screen as a min/max envelope, like a scope's display
-    decimation."""
+    decimation: ``max_pts`` / 2 columns, each the min and the max of its share of the
+    record, so that the envelope spans the whole record whatever its length."""
     n = data.size
     if n <= max_pts:
         return data
     cols = max_pts // 2
-    m = n // cols
-    blocks = data[: cols * m].reshape(cols, m)
+    starts = np.arange(cols) * n // cols
     out = np.empty(2 * cols)
-    out[0::2], out[1::2] = blocks.min(axis=1), blocks.max(axis=1)
+    out[0::2] = np.minimum.reduceat(data, starts)
+    out[1::2] = np.maximum.reduceat(data, starts)
     return out
 
 

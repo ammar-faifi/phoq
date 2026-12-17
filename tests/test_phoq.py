@@ -1,6 +1,7 @@
 """Tests for phoq: parameters, wiring, physics, persistence, the API and the MP-QKD
 layer."""
 
+import base64
 import json
 import math
 import time
@@ -30,7 +31,7 @@ from phoq import (
     SinglePhotonDetector,
 )
 from phoq.engine import synthesize, trace
-from phoq.instruments import measure
+from phoq.instruments import _for_display, measure
 from phoq.parties import load_parties, load_protocol
 from phoq.timing import clicked_slots, fold
 from phoq.units import CONNECTOR_LOSS_DB, FIBER_DELAY, db_to_t, photon_energy
@@ -755,6 +756,28 @@ def test_scope_bandwidth_sample_rate_and_memory():
     ] == pytest.approx(2.0, rel=0.1)
     osc.sample_rate = 5e9
     assert s.run()["OSC-1"]["ch2"].meas["freq"] == pytest.approx(10e6, rel=0.02)
+
+
+def test_the_lab_draws_a_long_record_over_the_whole_screen():
+    """Records over 2000 points go to the lab as a min/max envelope of 1000 columns.
+    At 50 ns/div the record holds 2500 points: the columns used to take 2 samples each
+    and drop the last 500, so the lab stretched the first 80 % of the record over the
+    screen, and delay_line's pulse, at the trigger mid-screen, showed 1.3 divisions
+    late. Each column now takes its share of the whole record."""
+    for n in (2001, 2500, 5000, 199_999):
+        env = _for_display(np.arange(n, dtype=float))
+        assert env.size == 2000 and env[0] == 0 and env[-1] == n - 1
+        assert np.all(np.diff(env) >= 0)  # min then max of each column, in order
+    s = Setup.load(EXAMPLES / "delay_line.py")
+    osc = s["OSC-1"]
+    osc.set(timebase=50e-9, trigger="edge", trigger_source="ch1", trigger_level=2.5e-4)
+    res = osc.acquire(trace(s), np.random.default_rng(3))
+    sent = np.frombuffer(
+        base64.b64decode(res.to_json()["channels"][0]["data"]), dtype="<f4"
+    )
+    # where the peak sits across the screen, in the record and as the lab draws it
+    true = (res.t[np.argmax(res["ch1"].data)] - res.t[0]) / (res.t[-1] - res.t[0])
+    assert res.t.size == 2500 and abs(np.argmax(sent) / (sent.size - 1) - true) < 1e-3
 
 
 def test_scope_reads_no_frequency_from_one_pulse():
