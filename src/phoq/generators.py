@@ -393,10 +393,12 @@ def __getattr__(name: str):
 
 
 class DCPowerSupply(Component):
-    """Two-output bench DC supply, e.g. for a modulator's ``bias`` input::
+    """Two-output bench DC supply.
 
-    psu = setup.add(DCPowerSupply(ch1_voltage=im.v_pi / 2))   # quadrature bias
-    setup.connect(psu.ch1, im.bias)
+    For example, on a modulator's ``bias`` input::
+
+        psu = setup.add(DCPowerSupply(ch1_voltage=im.v_pi / 2))   # quadrature bias
+        setup.connect(psu.ch1, im.bias)
     """
 
     category = "instrument"

@@ -131,7 +131,7 @@ class _Modulator(FiberConnectors, Component):
         return complex(np.asarray(self.response([self.static_voltage()]))[0])
 
     def mean_factor(self) -> float:
-        """Time-averaged power factor |response|² of the current drive
+        """Time-averaged power factor ``|response|²`` of the current drive
         (bias taken as DC)."""
         if self.is_static():
             v = np.array([self.static_voltage()])
@@ -195,7 +195,7 @@ class IntensityModulator(_Modulator):
 
     The two arms carry powers P₁ + P₂ = P_in and recombine with a phase difference φ =
     π(V_rf + V_bias)/Vπ + φ₀, so the output is P = ½P_in + √(P₁P₂)·cos φ. Writing the
-    arm imbalance as k = 2√(P₁P₂)/P_in gives the transmission
+    arm imbalance as k = 2√(P₁P₂)/P_in gives the transmission ::
 
         T(V) = ½[1 + k·cos(π·V/Vπ + φ₀)],   k = (ER − 1)/(ER + 1),
 
@@ -284,12 +284,12 @@ class IQModulator(_Modulator):
     Light splits into an in-phase (I) and a quadrature (Q) arm, each a push–pull MZM,
     and recombines after a relative phase set on a third DC electrode. Each MZM gives
     the signed field behind the intensity modulator's T = ½[1 + k·cos φ], k from the
-    extinction ratio:
+    extinction ratio::
 
         e(φ) = [√(1+k)·cos(φ/2) + j·√(1−k)·sin(φ/2)] / √2,
         φ_I = π·(V_rf,I + V_DC1·Vπ/Vπ_bias)/Vπ + φ0_I,   φ_Q likewise from rf_q and DC2,
 
-    and the outer interferometer adds the two arms (Eq. 2.11):
+    and the outer interferometer adds the two arms (Eq. 2.11)::
 
         E_out/E_in = ½·[e(φ_I) + e^{jφ_P}·e(φ_Q)],   φ_P = π·V_DC3/Vπ_phase + φ0_P.
 
@@ -485,7 +485,7 @@ class IQModulator(_Modulator):
         )
 
     def mean_factor(self) -> float:
-        """Time-averaged |E_out/E_in|² of the present drive
+        """Time-averaged ``|E_out/E_in|²`` of the present drive
         (DC inputs taken at their mean). I and Q loaded as patterns of one length are
         taken symbol by symbol; otherwise as unrelated.
         """

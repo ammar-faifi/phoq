@@ -93,6 +93,10 @@ class Path:
 
 @dataclass
 class Network:
+    """Where the light goes in a setup, as :func:`trace` finds it: every path to each
+    detector, the power at each port and what returns to the lasers. It is a snapshot:
+    trace again after changing the setup."""
+
     paths: dict = field(default_factory=lambda: defaultdict(list))
     """Detector → [Path]."""
 
@@ -100,6 +104,9 @@ class Network:
     """Cord name → flow."""
 
     open_ends: list = field(default_factory=list)
+    """Light leaving open connectors, an entry per path: ``port``, ``power`` [W] and
+    ``wavelength`` [m]."""
+
     port_power: dict = field(default_factory=lambda: defaultdict(float))
     """Power arriving at each port [W], keyed "NAME.port"."""
 
@@ -170,7 +177,7 @@ class Network:
 def coherence(src: Laser, tau: float) -> float:
     """Degree of mutual coherence between a laser's light delayed by τ and itself.
 
-    Lorentzian line: exp(−π·Δν·|τ|), times the overlap of the delayed intensity
+    Lorentzian line: ``exp(−π·Δν·|τ|)``, times the overlap of the delayed intensity
     envelope.
     """
     g = math.exp(-math.pi * src.linewidth * abs(tau))

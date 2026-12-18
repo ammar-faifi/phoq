@@ -120,7 +120,7 @@ class Photodiode(_Responsive, _Detector):
 
     I(t) = Σ R(λ)·P_λ(t) + I_dark plus white shot noise (density 2qI) and thermal noise
     (4kT/R_load), all low-pass filtered by ``bandwidth`` (one pole): the noise then has
-    the density 2qI·|H(f)|² and the variance 2qI·B with B = (π/2)·f₃dB. A soft knee
+    the density ``2qI·|H(f)|²`` and the variance 2qI·B with B = (π/2)·f₃dB. A soft knee
     above ``saturation``.
     """
 
@@ -780,8 +780,12 @@ class PowerMeter(_Detector):
 
 @dataclass
 class PowerReading:
+    """What an optical power meter (:class:`PowerMeter`) shows."""
+
     instrument: str
     power: float
+    """Average power [W], exact at the meter's calibration wavelength (see
+    :meth:`PowerMeter.reading`)."""
 
     def summary(self) -> str:
         if self.power <= 0:

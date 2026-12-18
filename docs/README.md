@@ -168,6 +168,19 @@ step through them, or by the step of the slider a setting keeps for tuning by ey
 in the unit shown. With Auto on, the analyzer's VBW and Atten boxes show, dimmed, the value Auto
 picked; Enter there takes it by hand.
 
+### API reference
+
+`phoq docs` builds the API reference from the docstrings, as HTML pages. It needs Sphinx and the
+furo theme, which `pip install "phoq[docs]"` adds.
+
+```bash
+phoq docs --open
+```
+
+The pages go to `build/docs`, or to the directory given with `-o`; `--open` shows them in the
+browser. Each module has a page, and the first page lists every name `phoq` exports. A part's
+settings are listed with their unit, default and limits, read from its `Param`s.
+
 ### Bill of materials
 
 `phoq export FILE --format bom` lists the parts a setup needs as a Markdown bill of materials. The
@@ -1439,6 +1452,11 @@ uv sync --all-extras && uv run pytest -q
 The lab's number boxes run in the browser, so their checks are a Node.js script,
 `tests/js/numfield.test.mjs`. pytest runs it where Node.js 18 or newer is installed and skips it
 elsewhere; `node tests/js/numfield.test.mjs` runs it alone.
+
+The docstrings are reStructuredText, which `phoq docs` reads with Sphinx: ` ``code`` `, a role such
+as `` :class:`~phoq.Fiber` `` for a reference, `::` before an indented equation or example, and a
+docstring under each constant or attribute. `tests/test_docs.py` builds the reference and fails on
+a docstring that doesn't parse or a reference that leads nowhere.
 
 To release: set `version` in `pyproject.toml`, commit, tag it `vX.Y.Z` and push the tag. The
 publish workflow checks that the tag matches the version, runs the tests, builds the sdist and

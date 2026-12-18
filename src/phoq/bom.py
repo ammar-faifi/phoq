@@ -1,5 +1,7 @@
 """A bill of materials: the parts a setup needs, counted, with what each must be.
 
+In Python::
+
     from phoq import bill_of_materials
     bom = bill_of_materials(setup)
     print(bom.to_markdown())

@@ -44,8 +44,9 @@ Charlie's detectors, the instrument shelf and a laptop per party.*
 pip install phoq
 ```
 
-`pip install "phoq[plot]"` adds matplotlib for the plotting helpers. Python 3.14 or newer.
-Inside this repository, `uv sync` installs everything and commands are run with `uv run …`.
+`pip install "phoq[plot]"` adds matplotlib for the plotting helpers, and `"phoq[docs]"` adds Sphinx
+for `phoq docs`, which builds the API reference. Python 3.14 or newer. Inside this repository,
+`uv sync` installs everything and commands are run with `uv run …`.
 
 ```python
 from phoq import Setup, Laser, Fiber, Photodiode, Oscilloscope

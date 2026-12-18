@@ -1,4 +1,4 @@
-"""Command line: ``phoq {run,serve,export,catalog} ...``."""
+"""Command line: ``phoq {run,serve,export,catalog,presets,docs} ...``."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import os
 import runpy
 import sys
 import webbrowser
+from importlib.util import find_spec
 from pathlib import Path
 
 from .core import Setup
@@ -306,6 +307,24 @@ def cmd_presets(args) -> None:
         sys.exit(1)
 
 
+def cmd_docs(args) -> None:
+    missing = [name for name in ("sphinx", "furo") if find_spec(name) is None]
+    if missing:
+        sys.exit(
+            f"phoq docs: needs {' and '.join(missing)}, which come with"
+            ' pip install "phoq[docs]"'
+        )
+    from .docs import build
+
+    out = Path(args.output)
+    if code := build(out):
+        sys.exit(code)
+    index = out / "index.html"
+    print(f"wrote {index}")
+    if args.open:
+        webbrowser.open(index.resolve().as_uri())
+
+
 def _run_options(p: argparse.ArgumentParser) -> argparse.ArgumentParser:
     """phoq run's own options: one acquisition, a protocol, or analysis tasks."""
     p.add_argument(
@@ -501,6 +520,20 @@ def main(argv: list[str] | None = None) -> None:
     )
     p.add_argument("--paths", action="store_true", help="print the preset search path")
     p.set_defaults(fn=cmd_presets)
+
+    p = sub.add_parser(
+        "docs",
+        help="build the API reference from the docstrings, as HTML pages (Sphinx)",
+    )
+    p.add_argument(
+        "-o",
+        "--output",
+        default="build/docs",
+        metavar="DIR",
+        help="directory to write the pages into (default: build/docs)",
+    )
+    p.add_argument("--open", action="store_true", help="open the browser")
+    p.set_defaults(fn=cmd_docs)
 
     args = ap.parse_args(argv)
     if getattr(args, "presets", None):
