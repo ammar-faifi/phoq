@@ -116,27 +116,68 @@ def measure(data: np.ndarray, dt: float) -> dict:
 # --------------------------------------------------------------------------------------
 @dataclass
 class Trace:
+    """One channel of an oscilloscope sweep: its samples, how the screen shows them and
+    what they measure."""
+
     channel: str
     source: str | None
+    """The part on the input, with its output for a balanced detector (``BPD-1.rf``);
+    None when nothing the scope can show is connected."""
+
     unit: str
+    """The samples' unit: A for a photodiode's photocurrent, V for any other source."""
+
     data: np.ndarray | None
+    """The samples, at the sweep's times ``t``; None without a source."""
+
     scale: float
+    """Vertical scale [unit/div]."""
+
     offset: float
+    """Where 0 sits on the screen [div], up from the middle."""
+
     enabled: bool
+    """Whether the channel is drawn; one switched off is still measured."""
+
     meas: dict = field(default_factory=dict)
+    """What :func:`measure` reads from the samples: ``mean``, ``min``, ``max``,
+    ``pk_pk``, ``rms`` (about the mean) and ``freq`` [Hz], which is None when there is
+    none to read."""
 
 
 @dataclass
 class ScopeResult:
+    """One oscilloscope sweep: a :class:`Trace` per channel on one time axis, and the
+    settings it was taken with. ``result["ch1"]`` is channel 1's trace."""
+
     instrument: str
     t: np.ndarray
+    """Sample times from the trigger [s]; from the first sample when the scope runs free
+    or an edge trigger found no edge."""
+
     dt: float
+    """Sample interval [s]."""
+
     timebase: float
+    """Horizontal scale [s/div]."""
+
     trigger: str
+    """Trigger mode: sync, edge or free."""
+
     triggered: bool
+    """False when the scope runs free, an edge trigger found no edge or a sync trigger
+    found no modulated laser."""
+
     channels: dict[str, Trace]
+    """``ch1`` … ``ch4`` → its trace, whether or not it is connected."""
+
     trigger_source: str = ""
+    """The edge trigger's channel, or the laser named for the sync trigger (empty: the
+    scope picks one)."""
+
     trigger_level: float = 0.0
+    """The edge trigger's level, in its channel's unit."""
+
     fs: float = 0.0
     """Effective sample rate [S/s]."""
 

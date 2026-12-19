@@ -32,10 +32,14 @@ class Results(dict):
 
 @dataclass
 class Sweep:
+    """The result of :meth:`Runner.sweep`: one parameter's values and what was measured
+    at each."""
+
     component: str
     param: str
     values: np.ndarray
     measured: np.ndarray
+    """What the sweep's ``measure`` returned at each value."""
 
     def plot(self, ax=None, **kw):
         """Matplotlib plot of the measured value against the swept parameter, in the
