@@ -23,20 +23,21 @@ physics model and the theory of each instrument), [examples/README.md](examples/
 the examples and the QKD protocols, and [src/phoq/presets/README.md](src/phoq/presets/README.md)
 for the part presets.
 
-![The phoq virtual lab running the MP-QKD example: Alice's and Bob's transmitters, Charlie's coupler and detectors, the instrument shelf, and one laptop per party wired to a switch](https://raw.githubusercontent.com/ammar-faifi/phoq/main/docs/images/virtual-lab.webp)
+![The phoq virtual lab running the MP-QKD example: an optical table per party, Alice's and Bob's transmitters feeding Charlie's coupler and detectors, instruments and a laptop on the shelf behind each table, and a detector's settings in the inspector](https://raw.githubusercontent.com/ammar-faifi/phoq/main/docs/images/virtual-lab.webp)
 
-*The virtual lab serving MP-QKD (`phoq serve --protocol mpqkd`): Alice's and Bob's transmitters,
-Charlie's detectors, the instrument shelf and a laptop per party.*
+*The virtual lab serving MP-QKD (`phoq serve --protocol mpqkd`): a table per party, Alice's and
+Bob's transmitters on either side of Charlie's detectors, and each party's instruments and laptop on
+the shelf behind.*
 
-![The modulated-link example: a 10 MHz sine from the AWG modulates the laser through the intensity modulator, and the oscilloscope shows the photocurrent next to the drive](https://raw.githubusercontent.com/ammar-faifi/phoq/main/docs/images/oscilloscope.webp)
+![The modulated-link example: a 10 MHz sine from the AWG modulates the laser through the intensity modulator, the light crosses a 10 km spool to the photodiode, and the oscilloscope shows the photocurrent next to the drive](https://raw.githubusercontent.com/ammar-faifi/phoq/main/docs/images/oscilloscope.webp)
 
-*`examples/modulated_link.py`: the scope shows the photocurrent (CH1) next to the generator's
-10 MHz drive (CH2).*
+*`examples/modulated_link.py`: the scope, triggered on CH2, shows the photocurrent (CH1) next to the
+generator's 10 MHz drive (CH2).*
 
-![Laptops for Alice, Charlie and Bob on the optical table, with Alice's console open showing block-by-block pairing, sifting and key growth, and her classical-channel traffic](https://raw.githubusercontent.com/ammar-faifi/phoq/main/docs/images/laptops.webp)
+![Laptops for Alice, Charlie and Bob on the shelves behind their tables, with Alice's console open showing block-by-block pairing and sifting, error correction and privacy amplification, and her classical-channel traffic](https://raw.githubusercontent.com/ammar-faifi/phoq/main/docs/images/laptops.webp)
 
-*Alice's console: each block's pairs and sifted bits, and her traffic with Charlie and Bob
-(taken before error correction and privacy amplification were added).*
+*Alice's console: each block's pairs and sifted bits, a chunk's error correction and privacy
+amplification into final key bits, and her traffic with Charlie and Bob.*
 
 ## Quick start
 
