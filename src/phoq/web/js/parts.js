@@ -230,11 +230,11 @@ export class Part {
       else { m.position.z = back ? -z : z; m.rotation.y = back ? Math.PI : 0; }
     }
   }
-  /** On the upper board of the shelf nearest x. */
-  setShelf(x) {
+  /** On the shelf nearest x: on its upper board, or on the board at height y above it. */
+  setShelf(x, y = SHELF.y) {
     const hw = this.footprint.w / 2;
     const s = shelfSpan(tableAt(x));
-    this.group.position.set(clamp(x, s.xMin + hw, s.xMax - hw), SHELF.y, SHELF.z + 1);
+    this.group.position.set(clamp(x, s.xMin + hw, s.xMax - hw), y, SHELF.z + 1);
     this.group.rotation.y = 0;
     this.group.updateMatrixWorld(true);
   }

@@ -3,10 +3,14 @@
 // aligned with its upstream neighbors, instruments sit on the shelf and loose cords in front.
 // A lab running parties gets a table per party: each station's parts go on its own table.
 import * as THREE from 'three';
-import { TABLE, TABLES, TABLE_PRESETS, clamp, tableAt, tableNamed, tableSpan, shelfSpan } from './util.js';
+import { TABLE, TABLES, TABLE_LIMITS, SHELF, clamp, tableAt, tableNamed, tableSpan, shelfSpan } from './util.js';
 
 const GAP_X = 6, GAP_Z = 8;
 const FRONT_RESERVE = 8;
+// A shelf's instruments stand in a row from its right end, SHELF_END in from it and SHELF_GAP
+// apart; on a short shelf the gaps narrow, down to SHELF_MIN_GAP. A board added above clears the
+// tallest instrument under it by at least SHELF_HEADROOM.
+const SHELF_END = 2, SHELF_GAP = 4, SHELF_MIN_GAP = 1, SHELF_HEADROOM = 4;
 // Table-relative strips: loose cords lie along the front edge, unconnected parts along the back.
 const frontZ = () => TABLE.depth / 2 - FRONT_RESERVE;
 const backZ = () => -TABLE.depth / 2 + 11;
@@ -178,18 +182,28 @@ function crossLinks({ adj, layer, tableOf }, t, columns) {
   return { flip: lean < 0, side: left && !right ? -1 : right && !left ? 1 : 0 };
 }
 
-/** Smallest preset table on which the auto layout fits with comfortable spacing (each table of
- * a row has the same size, that of its most crowded one). */
+/** A table's shelf instruments, in the order they were added. */
+const shelfParts = (lab, tableOf, t) => [...lab.parts.values()].filter((p) => p.onShelf && tableOf.get(p.name) === t);
+
+/** Length of shelf a row of instruments takes, `gap` apart. */
+const rowLength = (ps, gap) => ps.reduce((s, p) => s + p.footprint.w, 0) + gap * Math.max(0, ps.length - 1);
+
+/** Smallest table, in whole 5 cm, on which the auto layout fits with comfortable spacing and the
+ * shelf holds its instruments in one row (each table of a row has the same size, that of its
+ * most crowded one). */
 export function suggestTableSize(lab) {
   const path = lightPath(lab);
   let needW = 0, needD = 0;
   for (const t of TABLES) {
     const { columns, loose } = tableColumns(path, t);
     const sumW = columns.reduce((s, c) => s + Math.max(...c.parts.map((p) => p.footprint.w)), 0);
+    const shelf = shelfParts(lab, path.tableOf, t);
     needW = Math.max(needW, sumW + GAP_X * Math.max(0, columns.length - 1) + 16, loose.reduce((s, p) => s + p.footprint.w + 4, 8));
+    if (shelf.length) needW = Math.max(needW, rowLength(shelf, SHELF_GAP) + SHELF_END + 2 * SHELF.inset);
     needD = Math.max(needD, Math.max(0, ...columns.map((c) => c.parts.reduce((s, p) => s + p.footprint.d + GAP_Z, 0))) + 26 + FRONT_RESERVE);
   }
-  return TABLE_PRESETS.find((t) => t.w >= needW && t.d >= needD) ?? TABLE_PRESETS[TABLE_PRESETS.length - 1];
+  const up5 = (v) => Math.ceil(v / 5) * 5;   // the hole grid stays aligned with the edges
+  return { w: clamp(up5(needW), TABLE_LIMITS.wMin, TABLE_LIMITS.wMax), d: clamp(up5(needD), TABLE_LIMITS.dMin, TABLE_LIMITS.dMax) };
 }
 
 export function autoLayout(lab) {
@@ -253,15 +267,42 @@ export function autoLayout(lab) {
   restFibers(lab, true);
 }
 
-/** Each table's instruments along its shelf, from the right end. */
+/**
+ * Each table's instruments along its shelf from the right end, in the order they were added,
+ * SHELF_GAP apart. On a short shelf the gaps narrow first; the instruments that still don't fit
+ * go on a board added above, again from the right end, and so on up. Each added board sits as
+ * far above the one under it as the upper board sits above the lower one, or higher where an
+ * instrument under it needs the room. The scene rebuilds the shelves when their boards change.
+ */
 export function layoutShelf(lab, tableOf = tablesOf(lab)) {
+  let changed = false;
   for (const t of TABLES) {
-    let x = shelfSpan(t).xMax - 2;
-    for (const p of [...lab.parts.values()].filter((q) => q.onShelf && tableOf.get(q.name) === t)) {
-      p.setShelf(x - p.footprint.w / 2);
-      x -= p.footprint.w + 4;
+    const s = shelfSpan(t);
+    const room = s.xMax - SHELF_END - s.xMin;
+    const rows = [[]];
+    for (const p of shelfParts(lab, tableOf, t)) {
+      const row = rows[rows.length - 1];
+      if (row.length && rowLength([...row, p], SHELF_MIN_GAP) > room) rows.push([p]);
+      else row.push(p);
     }
+    const boards = [];
+    let y = SHELF.y, top = SHELF.y;
+    for (const row of rows) {
+      const gap = row.length > 1 ? clamp((room - rowLength(row, 0)) / (row.length - 1), SHELF_MIN_GAP, SHELF_GAP) : 0;
+      let x = s.xMax - SHELF_END;
+      for (const p of row) {
+        p.setShelf(x - p.footprint.w / 2, y);
+        x -= p.footprint.w + gap;
+      }
+      const tallest = Math.max(0, ...row.map((p) => p.height));
+      boards.push(y);
+      top = y + tallest;
+      y += Math.max(SHELF.y - SHELF.lowerY, tallest + SHELF_HEADROOM);
+    }
+    if (String(boards) !== String(t.boards) || top !== t.shelfTop) changed = true;
+    Object.assign(t, { boards, shelfTop: top });
   }
+  if (changed) lab.buildShelves();
 }
 
 /** Put unplugged connectors somewhere sensible (all of them, or only ones never placed). */

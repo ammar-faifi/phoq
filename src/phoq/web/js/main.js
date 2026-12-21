@@ -11,7 +11,7 @@ import { UI } from './ui.js';
 import { ConsoleDrawer } from './console.js';
 import { Laptop, Switch, EthernetCable, LAPTOP, SWITCH } from './laptop.js';
 import { autoLayout, layoutShelf, partyOrder, placeNew, restFibers, suggestTableSize } from './layout.js';
-import { TABLES, TABLE_PRESETS, SHELF, setTables, tableAt, tableNamed, shelfSpan, onATable } from './util.js';
+import { TABLES, SHELF, setTables, tableAt, tableNamed, shelfSpan, onATable } from './util.js';
 
 const split = (path) => { const i = path.lastIndexOf('.'); return [path.slice(0, i), path.slice(i + 1)]; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -96,7 +96,8 @@ class Lab {
     this.ui.updateToolbox(s);
     if (s.laptops?.length) this.ensureLaptops(s.laptops);
     const names = new Set(s.components.map((c) => c.name));
-    for (const [n, p] of this.parts) if (!names.has(n)) { p.dispose(); this.parts.delete(n); }
+    let shelfLeft = false;   // an instrument left a shelf: lay it out again (boards no longer needed go)
+    for (const [n, p] of this.parts) if (!names.has(n)) { shelfLeft ||= p.onShelf; p.dispose(); this.parts.delete(n); }
     for (const [n, f] of this.fibers) if (!names.has(n)) { f.dispose(); this.fibers.delete(n); }
 
     const added = [];
@@ -107,7 +108,7 @@ class Lab {
         continue;
       }
       let p = this.parts.get(c.name);
-      if (p && p.type !== c.type) { p.dispose(); this.parts.delete(c.name); p = null; }
+      if (p && p.type !== c.type) { shelfLeft ||= p.onShelf; p.dispose(); this.parts.delete(c.name); p = null; }
       if (p) { p.refresh(c); continue; }
       p = new Part(this, c);
       this.scene.add(p.group);
@@ -145,6 +146,8 @@ class Lab {
       setTables(partyOrder(this, parties));               // a table per party, left to right
       this.initialTable();
       this.initialLayout();
+      this.camera.position.copy(HOME_VIEW.pos);   // framed on the shelves as the layout built them
+      this.controls.target.copy(HOME_VIEW.target);
     }
     else {
       for (const p of added) {
@@ -153,6 +156,7 @@ class Lab {
         else placeNew(this, p, this.pendingPos.get(p.name));
         p.placed = true;
       }
+      if (shelfLeft) layoutShelf(this);
       if (added.length) this.rememberLayout();
     }
     restFibers(this, false);
@@ -179,13 +183,14 @@ class Lab {
   tablesTag() { return TABLES.length > 1 ? `@${TABLES.map((t) => t.name).join('|')}` : ''; }
   tableKey() { return `phoq.table.${this.state?.name}${this.tablesTag()}`; }
 
-  /** Saved size for this setup, else the smallest preset the auto layout fits (≥ standard). */
+  /** Saved size for this setup, else the standard 1.5 × 0.9 m table, made as wide and deep as
+   * the auto layout needs. */
   initialTable() {
     let dims = null;
     try { dims = JSON.parse(localStorage.getItem(this.tableKey()) ?? 'null'); } catch { /* storage unavailable */ }
     if (!dims) {
       const need = suggestTableSize(this);
-      dims = TABLE_PRESETS.find((t) => t.w >= Math.max(need.w, 150) && t.d >= Math.max(need.d, 90)) ?? need;
+      dims = { w: Math.max(need.w, 150), d: Math.max(need.d, 90) };
     }
     this.resizeTable(dims.w, dims.d, { initial: true });
   }
@@ -204,11 +209,7 @@ class Lab {
     const dims = this.setTableSize(w, d);
     this.ui.setTableSize(dims);
     this.placeLaptops();
-    if (initial) {
-      this.camera.position.copy(HOME_VIEW.pos);
-      this.controls.target.copy(HOME_VIEW.target);
-      return dims;
-    }
+    if (initial) return dims;   // the camera goes home once the parts are laid out
     try { localStorage.setItem(this.tableKey(), JSON.stringify(dims)); } catch { /* storage unavailable */ }
     if (relayout) this.relayout();
     else {

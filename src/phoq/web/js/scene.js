@@ -43,23 +43,24 @@ export function createScene(container) {
   const { key, accents } = addLights(scene);
   const wall = addRoom(scene);
   const boardTex = makeBreadboardTexture(renderer);
-  let built = [];
+  let built = [];      // the tables
+  let shelves = [];    // the shelf behind each table
   let home = { s: 1, sc: 1 };
 
   /** Rebuild the tables and shelves at a new size and fit the camera, shadows and fog to the row. */
   function setTableSize(w, d) {
     const dims = setTableDims(w, d);
     for (const g of built) { g.removeFromParent(); disposeGroup(g); }
-    built = TABLES.flatMap((t) => {
-      const table = buildTable(boardTex), shelf = buildShelf();
-      table.position.x = shelf.position.x = t.x;
-      return [table, shelf];
+    built = TABLES.map((t) => {
+      const table = buildTable(boardTex);
+      table.position.x = t.x;
+      return table;
     });
     scene.add(...built);
     const row = rowSpan().width;
     const s = Math.max(TABLE.width / BASE.w, TABLE.depth / BASE.d);
     home = { s, sc: Math.max(s, 0.85) };   // small tables: keep the shelf in frame
-    fitView();
+    buildShelves();
     key.position.set(70 * s, 170 * Math.max(1, s * 0.8), 90 * s);
     Object.assign(key.shadow.camera, {
       left: -(row / 2 + 40), right: row / 2 + 40,
@@ -72,32 +73,45 @@ export function createScene(container) {
     return dims;
   }
 
+  /** Rebuild the shelf behind each table for the boards its instruments stand on (the table's
+   * `boards`, as the shelf layout left them) and fit the home view to the highest. */
+  function buildShelves() {
+    for (const g of shelves) { g.removeFromParent(); disposeGroup(g); }
+    shelves = TABLES.map((t) => {
+      const shelf = buildShelf(t.boards ?? [SHELF.y]);
+      shelf.position.x = t.x;
+      return shelf;
+    });
+    scene.add(...shelves);
+    fitView();
+  }
+
   /**
-   * The home view for the viewport's current shape: framed on one table, then, for a row of
-   * tables, backed off along the same line of sight until the whole row fits across. The zoom-out
-   * limit, far plane and fog follow the distance.
+   * The home view for the viewport's current shape: framed on one table, then backed off along
+   * the same line of sight until the top of the highest shelf stays in view and, for a row of
+   * tables, the whole row fits across. The zoom-out limit, far plane and fog follow the distance.
    */
   function fitView() {
     const { s, sc } = home;
     HOME_VIEW.pos.set(0, 9 + 113 * sc, -6 + 182 * sc);
     HOME_VIEW.target.set(0, 9, -6 * sc);
-    let k = s;
-    if (TABLES.length > 1) {
-      const row = rowSpan();
-      const ends = [row.xMin, row.xMax].flatMap((x) => [new THREE.Vector3(x, 0, TABLE.depth / 2), new THREE.Vector3(x, SHELF.y + 25, SHELF.z)]);
-      const cam = camera.clone();
-      const back = new THREE.Vector3().subVectors(HOME_VIEW.pos, HOME_VIEW.target);
-      const fits = () => {
-        cam.position.copy(HOME_VIEW.target).add(back);
-        cam.lookAt(HOME_VIEW.target);
-        cam.updateMatrixWorld();
-        return ends.every((e) => Math.abs(e.clone().project(cam).x) < 0.9);   // clear of the toolbox tab
-      };
-      let grow = 1;
-      while (!fits() && grow < 8) { back.multiplyScalar(1.03); grow *= 1.03; }
-      HOME_VIEW.pos.copy(HOME_VIEW.target).add(back);
-      k = s * grow;
-    }
+    const row = rowSpan(), many = TABLES.length > 1;
+    const ends = [row.xMin, row.xMax].flatMap((x) => [new THREE.Vector3(x, 0, TABLE.depth / 2), new THREE.Vector3(x, SHELF.y + 25, SHELF.z)]);
+    const top = Math.max(...TABLES.map((t) => t.shelfTop ?? SHELF.y)) + 6;   // the tag over a wired output too
+    const tops = [row.xMin, row.xMax].map((x) => new THREE.Vector3(x, top, SHELF.z));
+    const cam = camera.clone();
+    const back = new THREE.Vector3().subVectors(HOME_VIEW.pos, HOME_VIEW.target);
+    const fits = () => {
+      cam.position.copy(HOME_VIEW.target).add(back);
+      cam.lookAt(HOME_VIEW.target);
+      cam.updateMatrixWorld();
+      return tops.every((e) => e.clone().project(cam).y < 0.92)
+        && (!many || ends.every((e) => Math.abs(e.clone().project(cam).x) < 0.9));   // clear of the toolbox tab
+    };
+    let grow = 1;
+    while (!fits() && grow < 8) { back.multiplyScalar(1.03); grow *= 1.03; }
+    HOME_VIEW.pos.copy(HOME_VIEW.target).add(back);
+    const k = s * grow;
     // the back wall grows with a row, so a camera this far out never sees its edges
     const wide = TABLES.length > 1 ? Math.max(1, (rowSpan().width + 800) / 900) : 1;
     wall.scale.set(wide, Math.max(1, wide * 0.8), 1);
@@ -110,7 +124,7 @@ export function createScene(container) {
   }
   setTableSize(TABLE.width, TABLE.depth);
 
-  return { renderer, scene, camera, controls, setTableSize, fitView };
+  return { renderer, scene, camera, controls, setTableSize, fitView, buildShelves };
 }
 
 function disposeGroup(g) {
@@ -236,24 +250,26 @@ function buildTable(boardTex) {
   return g;
 }
 
-/** Two-board shelf behind a table (built at x = 0): the setup's oscilloscopes and counters sit
- * on the upper board, the laptops and the network switch on the lower one. The posts stand at
- * the boards' back edge, out of the way of what sits on them. */
-function buildShelf() {
+/** The shelf behind a table (built at x = 0): the laptops and the network switch on its lower
+ * board, the setup's oscilloscopes and counters on the boards above it, their tops at `boards`
+ * (one board, at SHELF.y, unless the instruments need more). The posts stand at the boards' back
+ * edge, out of the way of what sits on them, and reach 13 cm above the top board. */
+function buildShelf(boards) {
   const { width: W } = TABLE;
   const z0 = SHELF.z;
   const g = new THREE.Group();
   g.name = 'shelf';
   const postMat = new THREE.MeshStandardMaterial({ color: 0x2a303b, metalness: 0.85, roughness: 0.3 });
   const posts = W > 330 ? 4 : W > 200 ? 3 : 2;
+  const foot = -20, head = Math.max(...boards) + 13.2;
   for (let i = 0; i < posts; i++) {
-    const post = new THREE.Mesh(new THREE.BoxGeometry(3, 82, 3), postMat);
-    post.position.set(-(W / 2 - 2) + (i * (W - 4)) / (posts - 1), 21, z0 - SHELF.depth / 2 + 1.5);
+    const post = new THREE.Mesh(new THREE.BoxGeometry(3, head - foot, 3), postMat);
+    post.position.set(-(W / 2 - 2) + (i * (W - 4)) / (posts - 1), (head + foot) / 2, z0 - SHELF.depth / 2 + 1.5);
     post.castShadow = true;
     g.add(post);
   }
   const boardMat = new THREE.MeshStandardMaterial({ color: 0x1a1f28, metalness: 0.5, roughness: 0.5 });
-  for (const top of [SHELF.y, SHELF.lowerY]) {
+  for (const top of [...boards, SHELF.lowerY]) {
     const board = new THREE.Mesh(new THREE.BoxGeometry(W, 1.6, SHELF.depth), boardMat);
     board.position.set(0, top - 0.8, z0);
     board.castShadow = board.receiveShadow = true;

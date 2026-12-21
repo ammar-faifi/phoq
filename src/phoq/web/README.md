@@ -49,9 +49,12 @@ The **table** button in the top bar picks the optical-table size: presets from a
 breadboard to a 4.8 × 1.8 m (16′ × 6′) table, or any custom width × depth from 600 × 450 mm to
 5000 × 2000 mm. By default the parts are re-arranged to use the new space. Untick that to keep
 them where they are; anything that no longer fits is pulled back onto the table. **Fit to
-setup** chooses the smallest preset the current layout fits on. A setup you open for the first
-time gets that size automatically (at least the standard 1.5 × 0.9 m), and each setup remembers
-its table. The table size is a view setting only; the Python setup doesn't change.
+setup** sizes the table to the current layout, in 5 cm steps, with the instruments on its shelf
+in one row, 4 cm apart. A setup you open for the first time gets the standard 1.5 × 0.9 m
+table, or that size where the setup needs more, and each setup remembers its table. On a
+narrower table the shelf's instruments move closer together, down to 1 cm apart; any that still
+don't fit go on a board added above, and further boards follow as needed. The table size is a
+view setting only; the Python setup doesn't change.
 
 A lab running parties (`--protocol`, `--party`) gets a table per party, side by side in the
 order `PARTIES` declares them; an eavesdropper loaded with `--party` goes between the stations
