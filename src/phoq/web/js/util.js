@@ -6,15 +6,15 @@ export const GRID = 2.5;                // M6 hole pitch: 25 mm
 export const TABLE = { width: 150, depth: 90, thickness: 20, legHeight: 72 };
 // The tables, side by side along x and centered on x = 0: one per party when the lab runs
 // parties (left to right in their declared order, unless another order keeps linked stations
-// closer), else a single one. `x` is a table's center; the shelf layout adds `boards`, the
-// heights of the boards its shelf's instruments stand on, and `shelfTop`, the height of the top
-// of its highest instrument.
+// closer) and they don't share one, else a single one without a name. `x` is a table's center;
+// the shelf layout adds `boards`, the heights of its shelf's boards from the lower one up, and
+// `shelfTop`, the height of the top of the highest thing on them.
 export const TABLES = [{ name: '', x: 0 }];
 export const TABLE_GAP = 30;            // cm between neighboring tables; a multiple of 5 keeps the hole grid
 // The shelf behind each table: the setup's instruments on the upper board (top at y), the laptops
 // and the network switch on the lower one (top at lowerY); both boards are `depth` deep, and what
-// sits on them stays `inset` in from their ends. Instruments that don't fit on the upper board go
-// on boards added above it.
+// sits on them stays `inset` in from their ends. What doesn't fit on them goes on boards added
+// above, the laptops below the instruments.
 export const SHELF = { y: 48.8, lowerY: 18, depth: 28, z: -59, inset: 3 };
 
 // Common optical-table / breadboard sizes [cm] (width along x, depth along z).

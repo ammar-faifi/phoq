@@ -168,6 +168,11 @@ export class UI {
     };
     for (const id of ['table-w', 'table-d']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') $('table-apply').click(); });
     $('table-fit').onclick = () => { const t = suggestTableSize(this.lab); apply(t.w, t.d); };
+    $('table-each').onchange = (e) => {
+      this.lab.setShared(!e.target.checked);
+      this.toast(TABLES.length > 1 ? `A table for each party: ${TABLES.map((t) => t.name).join(', ')}` : 'All parties on one table');
+      this.toggleTablePicker(false);
+    };
     btn.onclick = () => this.toggleTablePicker(pop.hidden);
     document.addEventListener('pointerdown', (e) => {
       if (!pop.hidden && !pop.contains(e.target) && !btn.contains(e.target)) this.toggleTablePicker(false);
@@ -188,10 +193,12 @@ export class UI {
   }
 
   setTableSize({ w, d }) {
-    const n = TABLES.length;
+    const n = TABLES.length, parties = this.lab.parties.length > 1;
     document.getElementById('table-size').textContent = n > 1 ? `${n} tables · ${fmtTable(w, d)}` : fmtTable(w, d);
-    document.getElementById('btn-table').title = n > 1 ? 'Choose the size of the optical tables (one per party)' : 'Choose the optical table size';
-    document.getElementById('table-pop-title').textContent = n > 1 ? 'Optical tables, one per party' : 'Optical table';
+    document.getElementById('btn-table').title = `Choose the size of the optical table${n > 1 ? 's (one per party)' : ''}${parties ? ', and whether each party has its own' : ''}`;
+    document.getElementById('table-pop-title').textContent = n > 1 ? 'Optical tables, one per party' : parties ? 'Optical table, shared by all parties' : 'Optical table';
+    document.getElementById('table-each-row').hidden = !parties;
+    document.getElementById('table-each').checked = n > 1;
     document.getElementById('table-fit').title = n > 1 ? 'Smallest table every party\'s parts fit on' : 'Smallest table the current setup fits on';
     document.querySelectorAll('#table-presets .preset').forEach((b) => {
       const t = TABLE_PRESETS[Number(b.dataset.i)];

@@ -48,18 +48,19 @@ The **table** button in the top bar picks the optical-table size: presets from a
 breadboard to a 4.8 × 1.8 m (16′ × 6′) table, or any custom width × depth from 600 × 450 mm to
 5000 × 2000 mm. By default the parts are re-arranged to use the new space. Untick that to keep
 them where they are; anything that no longer fits is pulled back onto the table. **Fit to
-setup** sizes the table to the current layout, in 5 cm steps, with the instruments on its shelf
-in one row, 4 cm apart. A setup you open for the first time gets the standard 1.5 × 0.9 m
-table, or that size where the setup needs more, and each setup remembers its table. On a
-narrower table the shelf's instruments move closer together, down to 1 cm apart; any that still
-don't fit go on a board added above, and further boards follow as needed. The table size is a
-view setting only; the Python setup doesn't change.
+setup** sizes the table to the current layout, in 5 cm steps, with the laptops and the
+instruments on its shelf in one row each, 4 cm apart. A setup you open for the first time gets
+the standard 1.5 × 0.9 m table, or that size where the setup needs more, and each setup
+remembers its table. On a narrower table the shelf's instruments move closer together, down to
+1 cm apart; instruments and laptops that still don't fit go on boards added above, the laptops'
+below the instruments'. The table size is a view setting only; the Python setup doesn't change.
 
 **Export → Image** saves a PNG for a figure: the setup alone in the default view, its parts
-with their cords, cables, instruments and laptops but no table, shelf, floor or background. It
-is transparent around the setup and trimmed to it with a small margin, 3000 pixels on its
-longer side (300 dpi at 25 cm). The frame is always that of a 16:9 window, so neither the window
-nor the camera nor a selection changes it. The light flow is drawn as in the view; with **Light
+with their cords, cables, instruments and laptops, and each party's name below its station when
+the parties have tables of their own, but no table, shelf, floor or background. It is
+transparent around the setup and trimmed to it with a small margin, 3000 pixels on its longer
+side (300 dpi at 25 cm). The frame is always that of a 16:9 window, so neither the window nor
+the camera nor a selection changes it. The light flow is drawn as in the view; with **Light
 flow** off, the cords are plain yellow. The browser draws the image, so `phoq export` has no
 such format.
 
@@ -68,8 +69,11 @@ order `PARTIES` declares them; an eavesdropper loaded with `--party` goes betwee
 whose link she taps. A station's table holds the parts its `instruments` tuple names; any other
 part goes with the station whose named part is nearest along the cords and cables (a fiber spool
 goes with the station that feeds it). The station's instruments and laptop sit on that table's
-shelf. The table button then sizes every table alike. Auto layout mirrors a station whose light
-leaves toward the left, its parts turned round so that its output faces the table it feeds.
+shelf, and a plate on the front of the table shows the party's name. The table button then sizes
+every table alike. Auto layout mirrors a station whose light leaves toward the left, its parts
+turned round so that its output faces the table it feeds. Untick **A table for each party** in
+the table menu to put all stations on one table. Each arrangement keeps its own table size and
+layout, and each setup remembers which one you chose.
 
 If the server stops, the page shows the start command and reconnects on its own.
 
@@ -82,7 +86,7 @@ js/main.js          Lab: mirrors server state into the scene, routes commands
 js/api.js           REST + WebSocket client
 js/parts.js         3D models per Python type (generic fallback) and coax cables
 js/fiber.js         patch-cord visuals: draggable connectors, light flow, open-end glow
-js/layout.js        automatic placement, a table per party
+js/layout.js        automatic placement, a table per party or one for all, the shelves
 js/scope.js         scope display (also the 3D screen texture) and scope window
 js/interaction.js   picking, dragging, port snapping, keyboard, toolbox drops
 js/ui.js            toolbox, generated inspector, table and Export menus, warnings, toasts, help

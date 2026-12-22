@@ -9,9 +9,9 @@ import { ScopePanel } from './scope.js';
 import { Interaction } from './interaction.js';
 import { UI } from './ui.js';
 import { ConsoleDrawer } from './console.js';
-import { Laptop, Switch, EthernetCable, LAPTOP, SWITCH } from './laptop.js';
+import { Laptop, Switch, EthernetCable } from './laptop.js';
 import { autoLayout, layoutShelf, partyOrder, placeNew, restFibers, suggestTableSize } from './layout.js';
-import { TABLES, SHELF, setTables, tableAt, tableNamed, shelfSpan, onATable } from './util.js';
+import { TABLES, setTables, tableAt, tableNamed, onATable } from './util.js';
 
 const split = (path) => { const i = path.lastIndexOf('.'); return [path.slice(0, i), path.slice(i + 1)]; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -28,6 +28,8 @@ class Lab {
     this.specs = new Map();          // "Type.param" → Param spec
     this.presets = new Map();        // Type → part presets (generic first)
     this.state = null;
+    this.parties = [];               // names of the parties the server runs
+    this.shared = false;             // whether they share one table instead of having one each
     this.report = null;
     this.selected = null;
     this.showFlow = true;
@@ -143,9 +145,8 @@ class Lab {
     }
 
     if (first) {
-      setTables(partyOrder(this, parties));               // a table per party, left to right
-      this.initialTable();
-      this.initialLayout();
+      this.shared = this.loadShared();
+      this.setUpTables();
       this.camera.position.copy(HOME_VIEW.pos);   // framed on the shelves as the layout built them
       this.controls.target.copy(HOME_VIEW.target);
     }
@@ -178,6 +179,32 @@ class Lab {
     this.selected = null;
   }
 
+  // ---- a table for each party, or one for all (remembered per setup in this browser) -------
+  sharedKey() { return `phoq.shared.${this.state?.name}`; }
+  loadShared() { try { return localStorage.getItem(this.sharedKey()) === '1'; } catch { return false; } }
+
+  /** The tables of this setup, with its parts laid out on them: one for each party, left to
+   * right so that linked stations are neighbors, or a single one. */
+  setUpTables() {
+    setTables(this.shared ? [] : partyOrder(this, this.parties));
+    this.initialTable();
+    this.initialLayout();
+  }
+
+  /** Put every party's station on one table, or give each party a table of its own. The two
+   * arrangements keep their own table size and layout (their storage keys name the tables). */
+  setShared(shared) {
+    if (shared === this.shared) return;
+    this.shared = shared;
+    try { localStorage.setItem(this.sharedKey(), shared ? '1' : '0'); } catch { /* storage unavailable */ }
+    // every spot was on the other tables: parts the arrangement doesn't remember are placed anew
+    for (const p of this.parts.values()) if (!p.onShelf && !p.mount) p.placed = false;
+    for (const f of this.fibers.values()) for (const e of f.ends) if (!e.attached) e.placed = false;
+    this.setUpTables();
+    restFibers(this, false);
+    this.resetView();
+  }
+
   // ---- table size (a visual choice, remembered per setup in this browser) ------------------
   /** Storage keys name the tables too: a single-table layout is no use for a table per party. */
   tablesTag() { return TABLES.length > 1 ? `@${TABLES.map((t) => t.name).join('|')}` : ''; }
@@ -208,7 +235,6 @@ class Lab {
     const moved = (obj, x) => { const o = offsets.get(obj); return o ? o[0].x + o[1] : x; };
     const dims = this.setTableSize(w, d);
     this.ui.setTableSize(dims);
-    this.placeLaptops();
     if (initial) return dims;   // the camera goes home once the parts are laid out
     try { localStorage.setItem(this.tableKey(), JSON.stringify(dims)); } catch { /* storage unavailable */ }
     if (relayout) this.relayout();
@@ -292,25 +318,7 @@ class Lab {
       this.netSwitch.setLinked(laptop.index, true);
       added = true;
     }
-    if (added) this.placeLaptops();
-  }
-
-  /** Laptops along the shelves' lower boards, flush with their front edge: a party's on its own
-   * table's shelf, the lab PC with the switch, which sits at the right end of the middle table's
-   * board. The cables run along the boards behind the laptops. */
-  placeLaptops() {
-    if (!this.netSwitch) return;
-    const front = SHELF.z + SHELF.depth / 2 - 1;
-    const hub = TABLES[Math.floor((TABLES.length - 1) / 2)];
-    this.netSwitch.place(shelfSpan(hub).xMax - SWITCH.w / 2 - 1, front - SWITCH.d / 2);
-    const z = front - LAPTOP.d / 2;
-    for (const t of TABLES) {
-      const mine = [...this.laptops.values()].filter((l) => (tableNamed(l.name) ?? hub) === t);
-      const s = shelfSpan(t), n = mine.length;
-      const xMin = s.xMin + LAPTOP.w / 2 + 1, xMax = s.xMax - (t === hub ? SWITCH.w + 6 : 1) - LAPTOP.w / 2;
-      mine.forEach((l, i) => l.place(n > 1 ? xMin + (i * (xMax - xMin)) / (n - 1) : (xMin + xMax) / 2, z));
-    }
-    for (const c of this.ethernet.values()) c.key = '';
+    if (added) layoutShelf(this);
   }
   taskAction(name, action) { return this.call(this.api.taskAction(name, action)); }
   loadScript(path) { return this.call(this.api.loadScript(path), `Loaded ${path.split('/').pop()}`); }

@@ -81,6 +81,27 @@ export function makeLabel({ w = 512, h = 192 } = {}) {
   return { texture, paint, aspect: w / h };
 }
 
+/** A table's nameplate: the name in large type on a plate as long as it needs; `aspect` is its
+ * width over its height. */
+export function makeNameplate(name) {
+  const h = 200, pad = 56, font = '700 150px ui-monospace, Menlo, monospace';
+  const [c, g] = canvas(8, 8);
+  g.font = font;
+  c.width = Math.ceil(g.measureText(name).width) + 2 * pad;
+  c.height = h;                       // sizing the canvas resets its context
+  roundRect(g, 5, 5, c.width - 10, h - 10, 26);
+  g.fillStyle = '#0b0f16'; g.fill();
+  g.lineWidth = 5; g.strokeStyle = 'rgba(34, 211, 238, 0.55)'; g.stroke();
+  g.fillStyle = '#eef2f8';
+  g.font = font;
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(name, c.width / 2, h / 2 + 8);
+  const texture = new THREE.CanvasTexture(c);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  return { texture, aspect: c.width / h };
+}
+
 /** Small rounded badge (used for "CH1"/"CH2" tags above detectors). */
 export function makeBadge(text, color) {
   const [c, g] = canvas(160, 80);

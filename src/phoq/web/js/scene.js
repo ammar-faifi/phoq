@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { TABLE, TABLES, GRID, SHELF, setTableDims, rowSpan } from './util.js';
-import { makeBreadboardTexture } from './textures.js';
+import { makeBreadboardTexture, makeNameplate } from './textures.js';
 
 export const HOME_VIEW = { pos: new THREE.Vector3(0, 122, 176), target: new THREE.Vector3(0, 9, -6) };
 const BASE = { w: 150, d: 90 };   // the table size HOME_VIEW was framed for
@@ -57,7 +57,7 @@ export function createScene(container) {
     const dims = setTableDims(w, d);
     for (const g of built) { g.removeFromParent(); disposeGroup(g); }
     built = TABLES.map((t) => {
-      const table = buildTable(boardTex);
+      const table = buildTable(boardTex, t.name);
       table.position.x = t.x;
       return table;
     });
@@ -78,12 +78,12 @@ export function createScene(container) {
     return dims;
   }
 
-  /** Rebuild the shelf behind each table for the boards its instruments stand on (the table's
-   * `boards`, as the shelf layout left them) and fit the home view to the highest. */
+  /** Rebuild the shelf behind each table with its boards (the table's `boards`, as the shelf
+   * layout left them) and fit the home view to the highest. */
   function buildShelves() {
     for (const g of shelves) { g.removeFromParent(); disposeGroup(g); }
     shelves = TABLES.map((t) => {
-      const shelf = buildShelf(t.boards ?? [SHELF.y]);
+      const shelf = buildShelf(t.boards ?? [SHELF.lowerY, SHELF.y]);
       shelf.position.x = t.x;
       return shelf;
     });
@@ -139,8 +139,9 @@ export function createScene(container) {
 
   /**
    * The setup on its own, as a PNG for a document (a Blob): the home view of a 16:9 window,
-   * whatever this one shows, without the tables and their shelves, the room and what `hide`
-   * lists, on a transparent background and trimmed to the setup (see FIGURE).
+   * whatever this one shows, without the tables, their shelves, the room and what `hide` lists.
+   * The parties' names on the tables' fronts stay, below their stations. The background is
+   * transparent and the image trimmed to the setup (see FIGURE).
    */
   function figure(hide = []) {
     const W = 1600, H = Math.round(W / FIGURE.aspect);   // the first look, to find the setup's outline
@@ -149,7 +150,8 @@ export function createScene(container) {
     cam.aspect = FIGURE.aspect;
     cam.position.copy(pos);
     cam.lookAt(target);
-    const hidden = [...built, ...shelves, ...room, ...hide].filter((o) => o.visible);
+    const tables = built.flatMap((t) => t.children.filter((o) => o.name !== 'nameplate'));
+    const hidden = [...tables, ...shelves, ...room, ...hide].filter((o) => o.visible);
     const size = renderer.getSize(new THREE.Vector2()), ratio = renderer.getPixelRatio();
     const clear = renderer.getClearColor(new THREE.Color()), clearAlpha = renderer.getClearAlpha();
     const { background } = scene, { near, far } = scene.fog;
@@ -281,7 +283,8 @@ function addRoom(scene) {
   return { wall, room: [floor, grid, wall, strip] };
 }
 
-function buildTable(boardTex) {
+/** A table (built at x = 0), with its party's `name` on a plate on its front. */
+function buildTable(boardTex, name = '') {
   const { width: W, depth: D, thickness: T, legHeight: L } = TABLE;
   const g = new THREE.Group();
   g.name = 'table';
@@ -314,6 +317,15 @@ function buildTable(boardTex) {
   const trim = new THREE.Mesh(new THREE.BoxGeometry(W + 0.7, 0.25, D + 0.7), new THREE.MeshBasicMaterial({ color: 0x0e7490 }));
   trim.position.y = -3.2;
   g.add(skin, body, trim);
+  if (name) {
+    const { texture, aspect } = makeNameplate(name);
+    const h = Math.min(13, (W - 8) / aspect);              // most of the front's height, a long name's less
+    const plate = new THREE.Mesh(new THREE.PlaneGeometry(h * aspect, h),
+      new THREE.MeshStandardMaterial({ map: texture, emissive: 0xffffff, emissiveMap: texture, emissiveIntensity: 0.32, roughness: 0.65, transparent: true }));
+    plate.position.set(0, -3.4 - (T - 3.4) / 2, D / 2 + 0.2);   // on the front, below the accent line
+    plate.name = 'nameplate';
+    g.add(plate);
+  }
 
   // Pneumatic isolator legs: more of them under long tables.
   const legMat = new THREE.MeshStandardMaterial({ color: 0x1d222b, metalness: 0.6, roughness: 0.4 });
@@ -342,10 +354,10 @@ function buildTable(boardTex) {
   return g;
 }
 
-/** The shelf behind a table (built at x = 0): the laptops and the network switch on its lower
- * board, the setup's oscilloscopes and counters on the boards above it, their tops at `boards`
- * (one board, at SHELF.y, unless the instruments need more). The posts stand at the boards' back
- * edge, out of the way of what sits on them, and reach 13 cm above the top board. */
+/** The shelf behind a table (built at x = 0), its boards' tops at `boards`: the laptops and the
+ * network switch on the lower board, the setup's oscilloscopes and counters on the one above,
+ * and more boards above those when they need them. The posts stand at the boards' back edge, out
+ * of the way of what sits on them, and reach 13 cm above the top board. */
 function buildShelf(boards) {
   const { width: W } = TABLE;
   const z0 = SHELF.z;
@@ -361,7 +373,7 @@ function buildShelf(boards) {
     g.add(post);
   }
   const boardMat = new THREE.MeshStandardMaterial({ color: 0x1a1f28, metalness: 0.5, roughness: 0.5 });
-  for (const top of [...boards, SHELF.lowerY]) {
+  for (const top of boards) {
     const board = new THREE.Mesh(new THREE.BoxGeometry(W, 1.6, SHELF.depth), boardMat);
     board.position.set(0, top - 0.8, z0);
     board.castShadow = board.receiveShadow = true;

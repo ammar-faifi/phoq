@@ -288,6 +288,8 @@ button.run:not(.on) { color: var(--bad); border-color: rgba(248, 113, 113, .5); 
 .pop-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
 .check { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; cursor: pointer; }
 .check input { accent-color: var(--accent); }
+#table-each-row { margin: 0 0 12px; }
+#table-each-row[hidden] { display: none; }
 .pop-foot button { padding: 4px 10px; font-size: 12px; }
 #btn-export[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
 #export-menu { right: auto; width: 290px; padding: 6px; }   /* left: under the button, set on opening */

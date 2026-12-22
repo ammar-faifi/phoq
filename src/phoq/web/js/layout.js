@@ -1,9 +1,11 @@
 // Automatic placement. Python owns the experiment; the layout is purely a visual choice made here:
 // parts flow left → right along the light path (BFS layers from the lasers), each column is
 // aligned with its upstream neighbors, instruments sit on the shelf and loose cords in front.
-// A lab running parties gets a table per party: each station's parts go on its own table.
+// A lab running parties gets a table per party, each station's parts on its own, or one table
+// they share.
 import * as THREE from 'three';
 import { TABLE, TABLES, TABLE_LIMITS, SHELF, clamp, tableAt, tableNamed, tableSpan, shelfSpan } from './util.js';
+import { LAPTOP, SWITCH } from './laptop.js';
 
 const GAP_X = 6, GAP_Z = 8;
 const FRONT_RESERVE = 8;
@@ -185,12 +187,22 @@ function crossLinks({ adj, layer, tableOf }, t, columns) {
 /** A table's shelf instruments, in the order they were added. */
 const shelfParts = (lab, tableOf, t) => [...lab.parts.values()].filter((p) => p.onShelf && tableOf.get(p.name) === t);
 
+/** The middle table, on whose lower board the network switch stands, at the right end. */
+const hubTable = () => TABLES[Math.floor((TABLES.length - 1) / 2)];
+
+/** A table's laptops, in the order they came: a party's on its own table; the lab PC's, and
+ * those of parties sharing one table, on the middle table. */
+const laptopsOn = (lab, t) => [...lab.laptops.values()].filter((l) => (tableNamed(l.name) ?? hubTable()) === t);
+
+/** Length of a table's lower board that laptops can't use: the margins, and the switch. */
+const laptopMargins = (t) => 1 + (t === hubTable() ? SWITCH.w + 6 : 1);
+
 /** Length of shelf a row of instruments takes, `gap` apart. */
 const rowLength = (ps, gap) => ps.reduce((s, p) => s + p.footprint.w, 0) + gap * Math.max(0, ps.length - 1);
 
 /** Smallest table, in whole 5 cm, on which the auto layout fits with comfortable spacing and the
- * shelf holds its instruments in one row (each table of a row has the same size, that of its
- * most crowded one). */
+ * shelf holds its laptops and its instruments in one row each (each table of a row has the same
+ * size, that of its most crowded one). */
 export function suggestTableSize(lab) {
   const path = lightPath(lab);
   let needW = 0, needD = 0;
@@ -200,6 +212,8 @@ export function suggestTableSize(lab) {
     const shelf = shelfParts(lab, path.tableOf, t);
     needW = Math.max(needW, sumW + GAP_X * Math.max(0, columns.length - 1) + 16, loose.reduce((s, p) => s + p.footprint.w + 4, 8));
     if (shelf.length) needW = Math.max(needW, rowLength(shelf, SHELF_GAP) + SHELF_END + 2 * SHELF.inset);
+    const laptops = laptopsOn(lab, t).length;
+    if (laptops) needW = Math.max(needW, laptops * (LAPTOP.w + SHELF_GAP) - SHELF_GAP + laptopMargins(t) + 2 * SHELF.inset);
     needD = Math.max(needD, Math.max(0, ...columns.map((c) => c.parts.reduce((s, p) => s + p.footprint.d + GAP_Z, 0))) + 26 + FRONT_RESERVE);
   }
   const up5 = (v) => Math.ceil(v / 5) * 5;   // the hole grid stays aligned with the edges
@@ -268,40 +282,60 @@ export function autoLayout(lab) {
 }
 
 /**
- * Each table's instruments along its shelf from the right end, in the order they were added,
- * SHELF_GAP apart. On a short shelf the gaps narrow first; the instruments that still don't fit
- * go on a board added above, again from the right end, and so on up. Each added board sits as
- * far above the one under it as the upper board sits above the lower one, or higher where an
- * instrument under it needs the room. The scene rebuilds the shelves when their boards change.
+ * Each table's shelf, from the lower board up: its laptops, spread along the board beside the
+ * switch, then its instruments from the right end in the order they were added, SHELF_GAP
+ * apart. On a short shelf the instruments' gaps narrow first; what then doesn't fit goes on a
+ * board added above, and so on up, the instruments' boards above the laptops'. Each board sits
+ * as far above the one under it as the upper board sits above the lower one, or higher where
+ * something under it needs the room. The scene rebuilds the shelves when their boards change.
  */
 export function layoutShelf(lab, tableOf = tablesOf(lab)) {
+  const front = SHELF.z + SHELF.depth / 2 - 1;     // laptops and switch, flush with the front edge
+  lab.netSwitch?.place(shelfSpan(hubTable()).xMax - SWITCH.w / 2 - 1, front - SWITCH.d / 2);
   let changed = false;
   for (const t of TABLES) {
-    const s = shelfSpan(t);
-    const room = s.xMax - SHELF_END - s.xMin;
+    const s = shelfSpan(t), length = s.xMax - s.xMin;
+    const boards = [];
+    let y = SHELF.lowerY, top = y;
+    /** One more board, for things up to `tall`; its height. */
+    const addBoard = (tall) => {
+      boards.push(y);
+      top = y + tall;
+      y += Math.max(SHELF.y - SHELF.lowerY, tall + SHELF_HEADROOM);
+      return boards[boards.length - 1];
+    };
+
+    const laptops = laptopsOn(lab, t);
+    const holds = (margins) => Math.floor((length - margins + SHELF_MIN_GAP) / (LAPTOP.w + SHELF_MIN_GAP));
+    for (let i = 0, r = 0; r === 0 || i < laptops.length; r++) {
+      const margins = r ? 2 : laptopMargins(t);      // the switch is on the lower board only
+      const row = laptops.slice(i, i + Math.max(r ? 1 : 0, holds(margins)));
+      const at = addBoard(row.length ? LAPTOP.tall : 0);
+      const x0 = s.xMin + 1 + LAPTOP.w / 2, x1 = s.xMax - (margins - 1) - LAPTOP.w / 2;
+      row.forEach((l, k) => l.place(row.length > 1 ? x0 + (k * (x1 - x0)) / (row.length - 1) : (x0 + x1) / 2, front - LAPTOP.d / 2, at));
+      i += row.length;
+    }
+
+    const room = length - SHELF_END;
     const rows = [[]];
     for (const p of shelfParts(lab, tableOf, t)) {
       const row = rows[rows.length - 1];
       if (row.length && rowLength([...row, p], SHELF_MIN_GAP) > room) rows.push([p]);
       else row.push(p);
     }
-    const boards = [];
-    let y = SHELF.y, top = SHELF.y;
     for (const row of rows) {
+      const at = addBoard(Math.max(0, ...row.map((p) => p.height)));
       const gap = row.length > 1 ? clamp((room - rowLength(row, 0)) / (row.length - 1), SHELF_MIN_GAP, SHELF_GAP) : 0;
       let x = s.xMax - SHELF_END;
       for (const p of row) {
-        p.setShelf(x - p.footprint.w / 2, y);
+        p.setShelf(x - p.footprint.w / 2, at);
         x -= p.footprint.w + gap;
       }
-      const tallest = Math.max(0, ...row.map((p) => p.height));
-      boards.push(y);
-      top = y + tallest;
-      y += Math.max(SHELF.y - SHELF.lowerY, tallest + SHELF_HEADROOM);
     }
     if (String(boards) !== String(t.boards) || top !== t.shelfTop) changed = true;
     Object.assign(t, { boards, shelfTop: top });
   }
+  for (const c of lab.ethernet.values()) c.key = '';   // redraw them on the new boards
   if (changed) lab.buildShelves();
 }
 

@@ -13,7 +13,7 @@ const MAT = {
   port: new THREE.MeshStandardMaterial({ color: 0x05070a, metalness: 0.2, roughness: 0.9 }),
   cable: new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.55, metalness: 0.05 }),
 };
-export const LAPTOP = { w: 28, d: 19, h: 1.4, open: 100 };   // lid opened 100° from the base
+export const LAPTOP = { w: 28, d: 19, h: 1.4, open: 100, tall: 18.2 };   // lid opened 100° from the base, its top `tall` above the board
 export const SWITCH = { w: 22, d: 12, h: 3.2, ports: 8 };
 const LANE = 10;                    // cm behind the shelf's center line: the cable lane behind the laptops
 
@@ -62,9 +62,9 @@ export class Laptop {
     return out.set(-LAPTOP.w / 2 + 3, LAPTOP.h / 2, -LAPTOP.d / 2 - 0.5).applyMatrix4(this.group.matrixWorld);
   }
 
-  /** On the shelf's lower board, centered at (x, z). */
-  place(x, z) {
-    this.group.position.set(x, SHELF.lowerY, z);
+  /** Centered at (x, z) on the shelf's lower board, or on the board at height y above it. */
+  place(x, z, y = SHELF.lowerY) {
+    this.group.position.set(x, y, z);
     this.group.updateMatrixWorld(true);
   }
 
@@ -179,7 +179,8 @@ function switchLabel() {
   return t;
 }
 
-/** Blue Ethernet cable from a laptop's port along the lane on the lower board to a switch port. */
+/** Blue Ethernet cable from a laptop's port along the lane on the lower board to a switch port;
+ * from a laptop on a board above, down behind the boards to the lane. */
 export class EthernetCable {
   constructor(lab, laptop, sw, portIndex) {
     this.lab = lab;
@@ -200,7 +201,12 @@ export class EthernetCable {
     if (key === this.key) return;
     this.key = key;
     const y = SHELF.lowerY + 0.26, lane = SHELF.z - LANE;
-    const pts = [a, new THREE.Vector3(a.x, a.y, a.z - 2), new THREE.Vector3(a.x, y, lane), new THREE.Vector3(b.x, y, lane), new THREE.Vector3(b.x, b.y, b.z - 2), b];
+    const pts = [a, new THREE.Vector3(a.x, a.y, a.z - 2)];
+    if (a.y > SHELF.lowerY + 5) {
+      const back = SHELF.z - SHELF.depth / 2 - 2;
+      pts.push(new THREE.Vector3(a.x, a.y, back), new THREE.Vector3(a.x, y, back));
+    }
+    pts.push(new THREE.Vector3(a.x, y, lane), new THREE.Vector3(b.x, y, lane), new THREE.Vector3(b.x, b.y, b.z - 2), b);
     const curve = new AboveTable(new THREE.CatmullRomCurve3(pts, false, 'centripetal', 0.8), y);
     this.mesh.geometry.dispose();
     this.mesh.geometry = new THREE.TubeGeometry(curve, 120, 0.2, 8, false);
