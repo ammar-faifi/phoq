@@ -23,11 +23,11 @@ physics model and the theory of each instrument), [examples/README.md](examples/
 the examples and the QKD protocols, and [src/phoq/presets/README.md](src/phoq/presets/README.md)
 for the part presets.
 
-![The phoq virtual lab running the MP-QKD example: an optical table per party, Alice's and Bob's transmitters feeding Charlie's coupler and detectors, instruments and a laptop on the shelf behind each table, and a detector's settings in the inspector](https://raw.githubusercontent.com/ammar-faifi/phoq/main/docs/images/virtual-lab.webp)
+![The phoq virtual lab running the MP-QKD example: an optical table per party with its name on the front, Alice's and Bob's transmitters feeding Charlie's coupler and detectors, instruments and a laptop on the shelf behind each table, and a detector's settings in the inspector](https://raw.githubusercontent.com/ammar-faifi/phoq/main/docs/images/virtual-lab.webp)
 
-*The virtual lab serving MP-QKD (`phoq serve --protocol mpqkd`): a table per party, Alice's and
-Bob's transmitters on either side of Charlie's detectors, and each party's instruments and laptop on
-the shelf behind.*
+*The virtual lab serving MP-QKD (`phoq serve --protocol mpqkd`): a table per party with its name on
+the front, Alice's and Bob's transmitters on either side of Charlie's detectors, and each party's
+instruments and laptop on the shelf behind.*
 
 ![The modulated-link example: a 10 MHz sine from the AWG modulates the laser through the intensity modulator, the light crosses a 10 km spool to the photodiode, and the oscilloscope shows the photocurrent next to the drive](https://raw.githubusercontent.com/ammar-faifi/phoq/main/docs/images/oscilloscope.webp)
 
