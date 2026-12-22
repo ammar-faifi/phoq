@@ -7,9 +7,14 @@ import { makeBreadboardTexture } from './textures.js';
 
 export const HOME_VIEW = { pos: new THREE.Vector3(0, 122, 176), target: new THREE.Vector3(0, 9, -6) };
 const BASE = { w: 150, d: 90 };   // the table size HOME_VIEW was framed for
+// The image export: the home view of a window of this aspect, trimmed to the setup with a margin
+// (a fraction of the setup's longer side) and `px` on the image's longer side: 300 dpi at 25 cm,
+// more than a journal page is wide.
+const FIGURE = { aspect: 16 / 9, margin: 0.02, px: 3000 };
 
 export function createScene(container) {
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  // alpha: the image export draws on nothing; the lab's own background is opaque
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(container.clientWidth, container.clientHeight);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -41,7 +46,7 @@ export function createScene(container) {
   controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
 
   const { key, accents } = addLights(scene);
-  const wall = addRoom(scene);
+  const { wall, room } = addRoom(scene);
   const boardTex = makeBreadboardTexture(renderer);
   let built = [];      // the tables
   let shelves = [];    // the shelf behind each table
@@ -87,31 +92,39 @@ export function createScene(container) {
   }
 
   /**
-   * The home view for the viewport's current shape: framed on one table, then backed off along
-   * the same line of sight until the top of the highest shelf stays in view and, for a row of
-   * tables, the whole row fits across. The zoom-out limit, far plane and fog follow the distance.
+   * The home view of a viewport of this aspect: framed on one table, then backed off along the
+   * same line of sight until the top of the highest shelf stays in view and, for a row of
+   * tables, the whole row fits across. `k` is its distance, 1 for a standard table on its own.
    */
-  function fitView() {
+  function homeView(aspect) {
     const { s, sc } = home;
-    HOME_VIEW.pos.set(0, 9 + 113 * sc, -6 + 182 * sc);
-    HOME_VIEW.target.set(0, 9, -6 * sc);
+    const target = new THREE.Vector3(0, 9, -6 * sc);
+    const back = new THREE.Vector3(0, 9 + 113 * sc, -6 + 182 * sc).sub(target);
     const row = rowSpan(), many = TABLES.length > 1;
     const ends = [row.xMin, row.xMax].flatMap((x) => [new THREE.Vector3(x, 0, TABLE.depth / 2), new THREE.Vector3(x, SHELF.y + 25, SHELF.z)]);
     const top = Math.max(...TABLES.map((t) => t.shelfTop ?? SHELF.y)) + 6;   // the tag over a wired output too
     const tops = [row.xMin, row.xMax].map((x) => new THREE.Vector3(x, top, SHELF.z));
     const cam = camera.clone();
-    const back = new THREE.Vector3().subVectors(HOME_VIEW.pos, HOME_VIEW.target);
+    cam.aspect = aspect;
+    cam.updateProjectionMatrix();
     const fits = () => {
-      cam.position.copy(HOME_VIEW.target).add(back);
-      cam.lookAt(HOME_VIEW.target);
+      cam.position.copy(target).add(back);
+      cam.lookAt(target);
       cam.updateMatrixWorld();
       return tops.every((e) => e.clone().project(cam).y < 0.92)
         && (!many || ends.every((e) => Math.abs(e.clone().project(cam).x) < 0.9));   // clear of the toolbox tab
     };
     let grow = 1;
     while (!fits() && grow < 8) { back.multiplyScalar(1.03); grow *= 1.03; }
-    HOME_VIEW.pos.copy(HOME_VIEW.target).add(back);
-    const k = s * grow;
+    return { pos: target.clone().add(back), target, k: s * grow };
+  }
+
+  /** Point HOME_VIEW at the viewport's home view; the zoom-out limit, far plane and fog follow
+   * its distance. */
+  function fitView() {
+    const { pos, target, k } = homeView(camera.aspect);
+    HOME_VIEW.pos.copy(pos);
+    HOME_VIEW.target.copy(target);
     // the back wall grows with a row, so a camera this far out never sees its edges
     const wide = TABLES.length > 1 ? Math.max(1, (rowSpan().width + 800) / 900) : 1;
     wall.scale.set(wide, Math.max(1, wide * 0.8), 1);
@@ -124,7 +137,86 @@ export function createScene(container) {
   }
   setTableSize(TABLE.width, TABLE.depth);
 
-  return { renderer, scene, camera, controls, setTableSize, fitView, buildShelves };
+  /**
+   * The setup on its own, as a PNG for a document (a Blob): the home view of a 16:9 window,
+   * whatever this one shows, without the tables and their shelves, the room and what `hide`
+   * lists, on a transparent background and trimmed to the setup (see FIGURE).
+   */
+  function figure(hide = []) {
+    const W = 1600, H = Math.round(W / FIGURE.aspect);   // the first look, to find the setup's outline
+    const { pos, target } = homeView(FIGURE.aspect);
+    const cam = camera.clone();
+    cam.aspect = FIGURE.aspect;
+    cam.position.copy(pos);
+    cam.lookAt(target);
+    const hidden = [...built, ...shelves, ...room, ...hide].filter((o) => o.visible);
+    const size = renderer.getSize(new THREE.Vector2()), ratio = renderer.getPixelRatio();
+    const clear = renderer.getClearColor(new THREE.Color()), clearAlpha = renderer.getClearAlpha();
+    const { background } = scene, { near, far } = scene.fog;
+    /** What `cam` sees, on a canvas of its own. */
+    const shoot = (w, h) => {
+      renderer.setSize(w, h, false);
+      const gl = renderer.getContext();
+      if (gl.drawingBufferWidth !== w || gl.drawingBufferHeight !== h) throw new Error(`this browser can't draw ${w} × ${h} px`);
+      renderer.render(scene, cam);
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      c.getContext('2d', { willReadFrequently: true }).drawImage(renderer.domElement, 0, 0);
+      return c;
+    };
+    let image;
+    try {
+      for (const o of hidden) o.visible = false;
+      scene.background = null;
+      Object.assign(scene.fog, { near: 1e5, far: 2e5 });   // beyond everything
+      renderer.setClearColor(0x000000, 0);
+      renderer.setPixelRatio(1);
+      // the outline, in a frame wider than the view and widened until nothing touches its edges
+      let box, cut = true;
+      for (let wide = 1.3; cut && wide < 5; wide *= 1.3) {
+        cam.fov = 2 * THREE.MathUtils.RAD2DEG * Math.atan(wide * Math.tan(camera.fov * THREE.MathUtils.DEG2RAD / 2));
+        cam.updateProjectionMatrix();
+        box = drawnBox(shoot(W, H));
+        if (!box) throw new Error('the setup has nothing to draw');
+        cut = box.x0 === 0 || box.y0 === 0 || box.x1 === W || box.y1 === H;
+      }
+      if (cut) throw new Error('the setup does not fit the image');
+      const m = FIGURE.margin * Math.max(box.x1 - box.x0, box.y1 - box.y0);
+      const x = box.x0 - m, y = box.y0 - m, w = box.x1 - box.x0 + 2 * m, h = box.y1 - box.y0 + 2 * m;
+      const zoom = FIGURE.px / Math.max(w, h);
+      cam.setViewOffset(W * zoom, H * zoom, x * zoom, y * zoom, Math.round(w * zoom), Math.round(h * zoom));
+      image = shoot(Math.round(w * zoom), Math.round(h * zoom));
+    } finally {
+      for (const o of hidden) o.visible = true;
+      scene.background = background;
+      Object.assign(scene.fog, { near, far });
+      renderer.setClearColor(clear, clearAlpha);
+      renderer.setSize(size.x, size.y, false);    // before the ratio, or the figure's canvas doubles first
+      renderer.setPixelRatio(ratio);
+      renderer.render(scene, camera);             // the live view again, before the browser paints
+    }
+    return new Promise((done, fail) => {
+      image.toBlob((b) => (b ? done(b) : fail(new Error('the browser could not write the PNG'))), 'image/png');
+    });
+  }
+
+  return { renderer, scene, camera, controls, setTableSize, fitView, buildShelves, figure };
+}
+
+/** The part of a canvas that was drawn on [px], null when none was. */
+function drawnBox(c) {
+  const { width: w, height: h } = c;
+  const { data } = c.getContext('2d').getImageData(0, 0, w, h);
+  let x0 = w, y0 = h, x1 = 0, y1 = 0;
+  for (let y = 0, i = 3; y < h; y++) {
+    for (let x = 0; x < w; x++, i += 4) {
+      if (data[i] < 8) continue;
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x + 1);
+      y0 = Math.min(y0, y); y1 = Math.max(y1, y + 1);
+    }
+  }
+  return x1 ? { x0, y0, x1, y1 } : null;
 }
 
 function disposeGroup(g) {
@@ -186,7 +278,7 @@ function addRoom(scene) {
   const strip = new THREE.Mesh(new THREE.PlaneGeometry(700, 1.2), new THREE.MeshBasicMaterial({ color: 0x1fb6d1 }));
   strip.position.set(0, floorY + 230, -229.5);
   scene.add(strip);
-  return wall;
+  return { wall, room: [floor, grid, wall, strip] };
 }
 
 function buildTable(boardTex) {

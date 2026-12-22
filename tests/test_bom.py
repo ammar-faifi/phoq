@@ -1,6 +1,6 @@
 """The bill of materials (phoq.bom): parts counted by class, product and specification,
 the electrical connections, the room as environment, and the Markdown that the CLI,
-the server and the lab's BoM button write."""
+the server and the lab's Export menu write."""
 
 import datetime
 import warnings

@@ -35,8 +35,7 @@ pass your own script that defines `setup`. To use another server, open the page 
 | Laptops (top bar) | one tab per laptop — a party's (`--protocol` / `--party`) or the lab PC (`--analysis`) — with its processes' output, status, read-outs and network counters, Stop / Restart (re-imports the script) / Clear; "Load script" attaches another file. Drag the drawer's top edge to resize it (remembered in this browser). Laptops sit on the shelf's lower board and open their tab when clicked |
 | Switch and Ethernet cables | the parties' classical channel (TCP on localhost); the switch is visual only, its port LEDs blink when a laptop sends or receives |
 | Room temperature controller (shelf) | `RoomTemperatureController`: its screen shows the room's temperature from every report, amber while MOD IN drives it. The lab clock (`setup.clock`) runs with the wall clock, so an AWG on MOD IN drifts the room in real time (a protocol run steps it block by block, by the time taggers' stream or by `--block-period`), sped up by the controller's Time lapse. The inspector's Lab clock row says where the clock comes from. A setup has at most one, so the toolbox greys it out once one is in |
-| Export .py | downloads `setup.to_python()` |
-| BoM | downloads the bill of materials, `phoq.bill_of_materials(setup).to_markdown()`: the parts counted with their specifications, products and datasheets, the electrical connections and what it leaves out |
+| Export (top bar) | saves a file named after the setup: an image of it (below), `setup.to_python()` or its bill of materials, `phoq.bill_of_materials(setup).to_markdown()`: the parts counted with their specifications, products and datasheets, the electrical connections and what it leaves out |
 
 Moving or rotating parts (`R`) only changes the layout. That is remembered in this browser per
 setup, and **Auto layout** re-arranges everything along the light path.
@@ -55,6 +54,14 @@ table, or that size where the setup needs more, and each setup remembers its tab
 narrower table the shelf's instruments move closer together, down to 1 cm apart; any that still
 don't fit go on a board added above, and further boards follow as needed. The table size is a
 view setting only; the Python setup doesn't change.
+
+**Export → Image** saves a PNG for a figure: the setup alone in the default view, its parts
+with their cords, cables, instruments and laptops but no table, shelf, floor or background. It
+is transparent around the setup and trimmed to it with a small margin, 3000 pixels on its
+longer side (300 dpi at 25 cm). The frame is always that of a 16:9 window, so neither the window
+nor the camera nor a selection changes it. The light flow is drawn as in the view; with **Light
+flow** off, the cords are plain yellow. The browser draws the image, so `phoq export` has no
+such format.
 
 A lab running parties (`--protocol`, `--party`) gets a table per party, side by side in the
 order `PARTIES` declares them; an eavesdropper loaded with `--party` goes between the stations
@@ -78,9 +85,9 @@ js/fiber.js         patch-cord visuals: draggable connectors, light flow, open-e
 js/layout.js        automatic placement, a table per party
 js/scope.js         scope display (also the 3D screen texture) and scope window
 js/interaction.js   picking, dragging, port snapping, keyboard, toolbox drops
-js/ui.js            toolbox, generated inspector, warnings, toasts, help
+js/ui.js            toolbox, generated inspector, table and Export menus, warnings, toasts, help
 js/numfield.js      number boxes: typed values with units, ▾ common values, limits refused
-js/scene.js         renderer, camera, lights, tables, shelves
+js/scene.js         renderer, camera, lights, tables, shelves, the image export
 js/textures.js      procedural canvas textures
 js/util.js          formatting helpers
 walkthroughs/       animated walkthroughs of setup.run() through the engine, of the spectrum

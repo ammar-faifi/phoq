@@ -289,6 +289,13 @@ button.run:not(.on) { color: var(--bad); border-color: rgba(248, 113, 113, .5); 
 .check { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; cursor: pointer; }
 .check input { accent-color: var(--accent); }
 .pop-foot button { padding: 4px 10px; font-size: 12px; }
+#btn-export[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+#export-menu { right: auto; width: 290px; padding: 6px; }   /* left: under the button, set on opening */
+#export-menu button { display: block; width: 100%; padding: 8px 10px; text-align: left; white-space: normal; background: none; border-color: transparent; border-radius: 8px; }
+#export-menu button:hover, #export-menu button:focus-visible { background: #182031; }
+#export-menu b { display: block; font-size: 13px; font-weight: 600; }
+#export-menu code { font: 11px var(--mono); color: var(--muted); }
+#export-menu small { color: var(--muted); font-size: 11.5px; }
 
 /* ---------- analysis consoles ---------- */
 .badge { display: inline-block; min-width: 16px; padding: 0 5px; margin-left: 4px; border-radius: 8px; background: var(--accent); color: #031418; font: 700 10.5px var(--mono); text-align: center; vertical-align: 1px; }

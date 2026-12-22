@@ -61,8 +61,7 @@ export class UI {
     $('btn-layout').onclick = () => lab.relayout();
     this.buildTablePicker();
     $('btn-view').onclick = () => lab.resetView();
-    $('btn-export').onclick = () => this.exportPython();
-    $('btn-bom').onclick = () => this.exportBom();
+    this.buildExportMenu();
     $('btn-help').onclick = () => this.toggleHelp(true);
     $('help-close').onclick = () => this.toggleHelp(false);
     this.help.addEventListener('click', (e) => { if (e.target === this.help) this.toggleHelp(false); });
@@ -177,6 +176,7 @@ export class UI {
   }
 
   toggleTablePicker(show) {
+    if (show) this.toggleExportMenu(false);
     const pop = document.getElementById('table-pop');
     pop.hidden = !show;
     document.getElementById('btn-table').setAttribute('aria-expanded', String(show));
@@ -231,13 +231,59 @@ export class UI {
     setTimeout(() => el.remove(), cls === 'err' ? 5000 : 2600);
     while (this.toastEl.children.length > 4) this.toastEl.lastChild.remove();
   }
-  /** Save text as a file named after the setup: `<setup>${suffix}`. */
-  download(text, type, suffix) {
+  /** Save text or a Blob as a file named after the setup: `<setup>${suffix}`. */
+  download(data, type, suffix) {
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([text], { type }));
+    a.href = URL.createObjectURL(new Blob([data], { type }));
     a.download = `${(this.lab.state?.name ?? 'setup').replace(/\W+/g, '_').toLowerCase()}${suffix}`;
     a.click();
-    URL.revokeObjectURL(a.href);
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);   // once the browser has read it
+  }
+
+  // ---- export ----------------------------------------------------------------------------
+  /** The Export button's menu: arrow keys move through it, Escape and a click outside close it. */
+  buildExportMenu() {
+    const $ = (id) => document.getElementById(id);
+    const btn = $('btn-export'), menu = $('export-menu');
+    const items = [...menu.querySelectorAll('[role="menuitem"]')];
+    const save = { image: () => this.exportImage(), python: () => this.exportPython(), bom: () => this.exportBom() };
+    for (const it of items) {
+      it.onclick = (e) => {
+        this.toggleExportMenu(false);
+        if (!e.detail) btn.focus();        // chosen from the keyboard
+        save[it.dataset.export]();
+      };
+    }
+    btn.onclick = () => this.toggleExportMenu(menu.hidden);
+    menu.addEventListener('keydown', (e) => {
+      e.stopPropagation();               // the lab's own keys (Space, Delete, R …) stay out of the menu
+      const i = items.indexOf(document.activeElement), n = items.length;
+      const to = { ArrowDown: (i + 1) % n, ArrowUp: (i + n - 1) % n, Home: 0, End: n - 1 }[e.key];
+      if (to !== undefined) { e.preventDefault(); items[to].focus(); }
+      else if (e.key === 'Escape') { this.toggleExportMenu(false); btn.focus(); }
+      else if (e.key === 'Tab') { this.toggleExportMenu(false); btn.focus(); }   // and on from the button
+    });
+    document.addEventListener('pointerdown', (e) => {
+      if (!menu.hidden && !menu.contains(e.target) && !btn.contains(e.target)) this.toggleExportMenu(false);
+    });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') this.toggleExportMenu(false); });
+  }
+
+  toggleExportMenu(show) {
+    const btn = document.getElementById('btn-export'), menu = document.getElementById('export-menu');
+    menu.hidden = !show;
+    btn.setAttribute('aria-expanded', String(show));
+    if (!show) return;
+    this.toggleTablePicker(false);
+    const r = btn.getBoundingClientRect();
+    menu.style.left = `${Math.max(12, Math.min(r.left, innerWidth - menu.offsetWidth - 12))}px`;
+    menu.querySelector('[role="menuitem"]').focus();
+  }
+
+  /** The setup alone in the default view, on nothing: a figure for a document. */
+  async exportImage() {
+    try { this.download(await this.lab.figure([this.lab.selBox]), 'image/png', '.png'); }
+    catch (e) { this.toast(`Image failed: ${e.message}`, 'err'); }
   }
   async exportPython() {
     try { this.download(await this.lab.api.exportPython(), 'text/x-python', '.py'); }

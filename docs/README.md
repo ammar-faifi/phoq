@@ -153,8 +153,10 @@ acquires that script's setup once and saves the scope traces.
 `run`, `serve` and `export` accept a `.py` file that defines `setup` or `build()` (`setup` wins if
 it has both), or a saved `.json`. While serving, every edit made in the browser sets the attribute on the Python
 instance and is autosaved. The default target is `<script>.json` next to the script; change it
-with `--save PATH`, or turn it off with `--no-save`. Serve that JSON to carry on, or press
-**Export .py** to get the setup back as a Python script (`setup.to_python()`).
+with `--save PATH`, or turn it off with `--no-save`. Serve that JSON to carry on, or choose
+**Export → Python script** in the top bar to get the setup back as a script
+(`setup.to_python()`). **Export → Image** saves the setup alone as a PNG for a figure (see
+[src/phoq/web/README.md](../src/phoq/web/README.md)).
 
 In the lab, settings are typed into number boxes, in the inspector and on the oscilloscope and
 analyzer controls alike. Type a value with or without its unit or SI prefix and press Enter:
@@ -184,8 +186,8 @@ settings are listed with their unit, default and limits, read from its `Param`s.
 ### Bill of materials
 
 `phoq export FILE --format bom` lists the parts a setup needs as a Markdown bill of materials. The
-lab's **BoM** button downloads the same file (`GET /api/export/bom`), and in Python it is
-`phoq.bill_of_materials(setup).to_markdown()`.
+lab's **Export → Bill of materials** saves the same file (`GET /api/export/bom`), and in Python it
+is `phoq.bill_of_materials(setup).to_markdown()`.
 
 ```bash
 phoq export examples/modulated_link.py --format bom -o bom.md
