@@ -454,6 +454,7 @@ class Lab {
     this.selBox.visible = !!sel;
     if (sel) this.selBox.setFromObject(sel);
     this.scopePanel.render(performance.now());
+    this.fitDepth();
     this.renderer.render(this.scene, this.camera);
   }
 }

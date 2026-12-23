@@ -12,6 +12,15 @@ const BASE = { w: 150, d: 90 };   // the table size HOME_VIEW was framed for
 // more than a journal page is wide.
 const FIGURE = { aspect: 16 / 9, margin: 0.02, px: 3000 };
 
+/**
+ * Near plane [cm] for a camera this far from what it looks at. The depth buffer stores depth in
+ * steps that grow with the square of the distance divided by the near plane. With the near plane
+ * at 1 cm, surfaces 0.1 mm apart (a tabletop and the table's skin, a label and its part) share a
+ * step from a few meters away and flicker through each other. At 1/50 of the distance the steps
+ * are fine enough, and nothing in view is that close to the camera.
+ */
+const nearPlane = (distance) => Math.max(1, distance / 50);
+
 export function createScene(container) {
   // alpha: the image export draws on nothing; the lab's own background is opaque
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -137,6 +146,14 @@ export function createScene(container) {
   }
   setTableSize(TABLE.width, TABLE.depth);
 
+  /** Fit the near plane to the camera's distance; called before each frame. */
+  function fitDepth() {
+    const near = nearPlane(controls.getDistance());
+    if (Math.abs(near / camera.near - 1) < 0.02) return;   // a new projection only when it matters
+    camera.near = near;
+    camera.updateProjectionMatrix();
+  }
+
   /**
    * The setup on its own, as a PNG for a document (a Blob): the home view of a 16:9 window,
    * whatever this one shows, without the tables, their shelves, the room and what `hide` lists.
@@ -150,6 +167,7 @@ export function createScene(container) {
     cam.aspect = FIGURE.aspect;
     cam.position.copy(pos);
     cam.lookAt(target);
+    cam.near = nearPlane(pos.distanceTo(target));
     const tables = built.flatMap((t) => t.children.filter((o) => o.name !== 'nameplate'));
     const hidden = [...tables, ...shelves, ...room, ...hide].filter((o) => o.visible);
     const size = renderer.getSize(new THREE.Vector2()), ratio = renderer.getPixelRatio();
@@ -203,7 +221,7 @@ export function createScene(container) {
     });
   }
 
-  return { renderer, scene, camera, controls, setTableSize, fitView, buildShelves, figure };
+  return { renderer, scene, camera, controls, setTableSize, fitView, fitDepth, buildShelves, figure };
 }
 
 /** The part of a canvas that was drawn on [px], null when none was. */
