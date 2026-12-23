@@ -1,16 +1,17 @@
-"""Draw the pictures of the schematic section in docs/README.md: the symbols, and an
-example.
+"""Draw the documentation's schematics: two examples side by side for the main README,
+and the symbols and the MP-QKD example for docs/README.md.
 
     uv run python tools/schematic/build.py
 
-They are phoq's own drawings (phoq.drawing), so rebuild them after changing a symbol, the
-layout or the MP-QKD example (tests/test_schematic.py fails until you do).
+They are phoq's own drawings (phoq.drawing), so rebuild them after changing a symbol,
+the layout or one of these examples (tests/test_schematic.py fails until you do).
 """
 
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from phoq import Attenuator, Component, Setup, schematic
+from phoq import Attenuator, Component, Schematic, Setup, schematic
 from phoq.loading import import_source
 from phoq.symbols import CABLE, FIBER, FIBER_WIDTH, FONT, INK, SIGNS, SOFT, SYMBOLS
 
@@ -151,7 +152,53 @@ def symbol_sheet() -> str:
     )
 
 
-def example() -> str:
+def side_by_side(
+    drawings: dict[str, Schematic], gap: float = 12, scale: float = 1.2
+) -> str:
+    """Several schematics in one picture, at one scale, each on a white card under its
+    name."""
+    boxed = []
+    for name, drawing in drawings.items():
+        svg = drawing.to_svg()
+        box = [float(v) for v in re.search('viewBox="([^"]+)"', svg)[1].split()]
+        body = svg.partition("</title>\n")[2].removesuffix("</svg>\n")
+        boxed.append((name, box, body))
+    head, tallest = 24, max(box[3] for _, box, _ in boxed)
+    x, high, cards = 0.5, head + tallest, []
+    for name, (x0, y0, wide, tall), body in boxed:
+        across, down = x - x0, head + (tallest - tall) / 2 - y0
+        cards += [
+            f'<rect x="{x:.1f}" y="0.5" width="{wide:.1f}" height="{high:.1f}"'
+            ' rx="6" fill="#fff" stroke="#d1d9e0"/>',
+            f'<text x="{x + 12:.1f}" y="19" font-size="9.5" fill="{SOFT}">'
+            f"{name}</text>",
+            f'<g transform="translate({across:.1f} {down:.1f})">\n{body}</g>',
+        ]
+        x += wide + gap
+    width, height = x - gap + 0.5, high + 1
+    return (
+        f'<svg xmlns="{SVG}" width="{width * scale:.0f}" height="{height * scale:.0f}"'
+        f' viewBox="0 0 {width:.1f} {height:.1f}" font-family="{FONT}">\n'
+        f"<title>phoq schematics: {', '.join(drawings)}</title>\n"
+        + "\n".join(cards)
+        + "\n</svg>\n"
+    )
+
+
+def examples() -> str:
+    """A bench, and a protocol with a frame around each party's parts."""
+    link = Setup.load(ROOT / "examples" / "modulated_link.py")
+    bb84 = import_source(ROOT / "examples" / "bb84")
+    return side_by_side(
+        {
+            "modulated_link.py": schematic(link),
+            # without Eve's station, whatever else has been loaded
+            "bb84": schematic(bb84.build(eve=False), bb84.PARTIES),
+        }
+    )
+
+
+def mpqkd() -> str:
     """The MP-QKD example, on white so that it reads on a dark page too."""
     protocol = import_source(ROOT / "examples" / "mpqkd")
     svg = schematic(protocol.build(), protocol.PARTIES).to_svg()
@@ -162,7 +209,11 @@ def example() -> str:
 
 def pictures() -> dict[str, str]:
     """Each picture by its file name in docs/images."""
-    return {"symbols.svg": symbol_sheet(), "schematic.svg": example()}
+    return {
+        "symbols.svg": symbol_sheet(),
+        "schematic.svg": mpqkd(),
+        "schematic-examples.svg": examples(),
+    }
 
 
 if __name__ == "__main__":

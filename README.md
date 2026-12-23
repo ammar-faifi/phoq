@@ -39,6 +39,12 @@ generator's 10 MHz drive (CH2).*
 *Alice's console: each block's pairs and sifted bits, a chunk's error correction and privacy
 amplification into final key bits, and her traffic with Charlie and Bob.*
 
+![Two schematics side by side, each part drawn as its symbol with its name: the modulated link, with a laser, an intensity modulator, a fiber spool, a photodiode and their instruments; and BB84, with Alice's laser, modulators and interferometer in one frame, and Bob's interferometer, two detectors and time tagger in another](https://raw.githubusercontent.com/ammar-faifi/phoq/main/docs/images/schematic-examples.svg)
+
+*Any setup as a 2D schematic (`phoq export FILE --format schematic`), an SVG figure for a paper or a
+slide that phoq lays out by itself: here the modulated link from above, and BB84 with a frame around
+each party's parts.*
+
 ## Quick start
 
 ```bash
@@ -480,8 +486,9 @@ docs/engine.md       how the engine computes: tracing, field synthesis, detector
 docs/photon-counter.md  the time tagger's acquisition, dead time across records, long dead times
 docs/tutorial-laser-noise.md  laser noise measured by hand in the 3D lab
 docs/tutorial-spad-spectrum.md  a SPAD's clicks on the spectrum analyzer, read in the 3D lab
-docs/images/         README screenshots of the virtual lab
+docs/images/         the READMEs' pictures: screenshots of the virtual lab, schematics, plots
 tools/walkthroughs/  builds src/phoq/web/walkthroughs, the walkthroughs the lab's Help links
+tools/schematic/     draws the READMEs' schematics
 .github/workflows/   ci.yml (tests on push / PR), publish.yml (PyPI on a version tag)
 LICENSE              GNU Affero General Public License v3.0 or later
 ```
