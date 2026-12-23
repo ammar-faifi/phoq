@@ -8,6 +8,7 @@ import { FiberVisual, REST_Y } from './fiber.js';
 import { ScopePanel } from './scope.js';
 import { Interaction } from './interaction.js';
 import { UI } from './ui.js';
+import { SchematicView } from './schematic.js';
 import { ConsoleDrawer } from './console.js';
 import { Laptop, Switch, EthernetCable } from './laptop.js';
 import { autoLayout, layoutShelf, partyOrder, placeNew, restFibers, suggestTableSize } from './layout.js';
@@ -43,6 +44,7 @@ class Lab {
     this.scene.add(this.selBox);
 
     this.ui = new UI(this);
+    this.schematic = new SchematicView(this);
     this.consoles = new ConsoleDrawer(this);
     this.laptops = new Map();        // laptop name → Laptop on the table
     this.netSwitch = null;
@@ -165,6 +167,7 @@ class Lab {
     if (this.selected && !names.has(this.selected)) this.selected = null;
     this.scopePanel.sync();
     this.ui.render();
+    this.schematic.refresh(first);
   }
 
   clearScene() {
@@ -390,6 +393,7 @@ class Lab {
     if (this.selected === name) return;
     this.selected = name;
     this.ui.render();
+    this.schematic.mark();
   }
 
   // ---- layout memory (per setup, in this browser only) ----------------------------------
@@ -423,6 +427,7 @@ class Lab {
   }
 
   resetView() {
+    if (this.schematic.shown) { this.schematic.fit(); return; }
     this.viewAnim = { t: 0, fromPos: this.camera.position.clone(), fromTarget: this.controls.target.clone() };
   }
 
@@ -454,6 +459,7 @@ class Lab {
     this.selBox.visible = !!sel;
     if (sel) this.selBox.setFromObject(sel);
     this.scopePanel.render(performance.now());
+    if (this.schematic.shown) return;                // it covers the scene
     this.fitDepth();
     this.renderer.render(this.scene, this.camera);
   }

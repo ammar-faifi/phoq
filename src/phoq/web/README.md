@@ -35,7 +35,7 @@ pass your own script that defines `setup`. To use another server, open the page 
 | Laptops (top bar) | one tab per laptop — a party's (`--protocol` / `--party`) or the lab PC (`--analysis`) — with its processes' output, status, read-outs and network counters, Stop / Restart (re-imports the script) / Clear; "Load script" attaches another file. Drag the drawer's top edge to resize it (remembered in this browser). Laptops sit on the shelf's lower board and open their tab when clicked |
 | Switch and Ethernet cables | the parties' classical channel (TCP on localhost); the switch is visual only, its port LEDs blink when a laptop sends or receives |
 | Room temperature controller (shelf) | `RoomTemperatureController`: its screen shows the room's temperature from every report, amber while MOD IN drives it. The lab clock (`setup.clock`) runs with the wall clock, so an AWG on MOD IN drifts the room in real time (a protocol run steps it block by block, by the time taggers' stream or by `--block-period`), sped up by the controller's Time lapse. The inspector's Lab clock row says where the clock comes from. A setup has at most one, so the toolbox greys it out once one is in |
-| Export (top bar) | saves a file named after the setup: an image of it (below), `setup.to_python()` or its bill of materials, `phoq.bill_of_materials(setup).to_markdown()`: the parts counted with their specifications, products and datasheets, the electrical connections and what it leaves out |
+| Export (top bar) | saves a file named after the setup: an image of it (below), its 2D schematic, `phoq.schematic(setup).to_svg()`, `setup.to_python()` or its bill of materials, `phoq.bill_of_materials(setup).to_markdown()`: the parts counted with their specifications, products and datasheets, the electrical connections and what it leaves out |
 
 Moving or rotating parts (`R`) only changes the layout. That is remembered in this browser per
 setup, and **Auto layout** re-arranges everything along the light path.
@@ -54,6 +54,14 @@ the standard 1.5 × 0.9 m table, or that size where the setup needs more, and ea
 remembers its table. On a narrower table the shelf's instruments move closer together, down to
 1 cm apart; instruments and laptops that still don't fit go on boards added above, the laptops'
 below the instruments'. The table size is a view setting only; the Python setup doesn't change.
+
+The **2D** button shows the setup as a schematic in place of the 3D scene, the one that
+**Export → Schematic** saves, in the lab's colors. It follows the setup as it changes. Click a
+part or a fiber to select it: the inspector, `Del` and `Space` work as in 3D. Drag to pan, and
+use the wheel to zoom; **Reset view** shows all of it again. The view stays as you set it, also
+after a reload. **Light flow**, the table button and **Auto layout** only change the 3D scene, so
+they are off in the meantime. The server draws the schematic, with a frame for each party it
+runs; [docs/README.md](../../../docs/README.md#schematic) explains its layout and symbols.
 
 **Export → Image** saves a PNG for a figure: the setup alone in the default view, its parts
 with their cords, cables, instruments and laptops, and each party's name below its station when
@@ -91,6 +99,7 @@ js/scope.js         scope display (also the 3D screen texture) and scope window
 js/interaction.js   picking, dragging, port snapping, keyboard, toolbox drops
 js/ui.js            toolbox, generated inspector, table and Export menus, warnings, toasts, help
 js/numfield.js      number boxes: typed values with units, ▾ common values, limits refused
+js/schematic.js     the 2D view: the server's schematic, panned, zoomed and selected in
 js/scene.js         renderer, camera, lights, tables, shelves, the image export
 js/textures.js      procedural canvas textures
 js/util.js          formatting helpers

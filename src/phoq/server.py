@@ -170,6 +170,11 @@ class LabSession:
     def workers(self) -> list:
         return self.experiment.workers if self.experiment else self.task_workers
 
+    @property
+    def parties(self) -> list:
+        """The classes of the parties that run on the setup."""
+        return [w.cls for w in self.experiment.party_workers] if self.experiment else []
+
     def laptops(self) -> list[dict]:
         if self.experiment:
             return self.experiment.laptops()
@@ -588,6 +593,13 @@ def create_app(
 
         text = guarded(lambda: bill_of_materials(session.setup).to_markdown())
         return PlainTextResponse(text, media_type="text/markdown; charset=utf-8")
+
+    @app.get("/api/export/schematic", response_class=PlainTextResponse)
+    def export_schematic():
+        from .drawing import schematic
+
+        text = guarded(lambda: schematic(session.setup, session.parties).to_svg())
+        return PlainTextResponse(text, media_type="image/svg+xml")
 
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket):

@@ -43,7 +43,7 @@ export class Interaction {
       if (!type) return;
       e.preventDefault();
       const p = this.planePoint(e, 0);
-      const onTable = p && onATable(p.x, p.z);
+      const onTable = !this.lab.schematic.shown && p && onATable(p.x, p.z);
       this.lab.add(type, onTable ? { x: p.x, z: p.z } : null);
     });
   }

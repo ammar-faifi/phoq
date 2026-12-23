@@ -34,6 +34,7 @@
         </div>
       </div>
       <div class="actions">
+        <button id="btn-2d" class="toggle" title="Show the setup as a 2D schematic instead of the 3D lab" aria-controls="schematic" aria-pressed="false">2D</button>
         <button id="btn-flow" class="toggle on" title="Show light traveling in the fibers">Light flow</button>
         <button id="btn-scope" class="toggle on" title="Show or hide the oscilloscope window">Oscilloscope</button>
         <button id="btn-console" class="toggle" title="Laptops">Laptops <span id="console-count" class="badge" hidden>0</span></button>
@@ -44,7 +45,7 @@
         </button>
         <button id="btn-layout" title="Re-arrange the parts along the light path">Auto layout</button>
         <button id="btn-view" title="Reset the camera">Reset view</button>
-        <button id="btn-export" title="Save the setup as an image, a script or a bill of materials" aria-haspopup="menu" aria-expanded="false" aria-controls="export-menu">Export <span aria-hidden="true">▾</span></button>
+        <button id="btn-export" title="Save the setup as an image, a schematic, a script or a bill of materials" aria-haspopup="menu" aria-expanded="false" aria-controls="export-menu">Export <span aria-hidden="true">▾</span></button>
         <button id="btn-help" class="icon" title="Help (H)">?</button>
       </div>
     </header>
@@ -70,6 +71,7 @@
 
     <div id="export-menu" class="popover" hidden role="menu" aria-labelledby="btn-export">
       <button role="menuitem" data-export="image"><b>Image <code>.png</code></b><small>For a figure: the setup alone, in the default view, on a transparent background</small></button>
+      <button role="menuitem" data-export="schematic"><b>Schematic <code>.svg</code></b><small>For a figure: the setup as a 2D drawing, each part as its symbol, on a transparent background</small></button>
       <button role="menuitem" data-export="python"><b>Python script <code>.py</code></b><small>Code that rebuilds this setup</small></button>
       <button role="menuitem" data-export="bom"><b>Bill of materials <code>.md</code></b><small>Every part, counted, as Markdown</small></button>
     </div>
@@ -87,14 +89,17 @@
     </aside>
 
     <main id="viewport">
+      <div id="schematic" hidden aria-label="Schematic"></div>
       <div id="warnings"></div>
       <div id="toasts"></div>
       <div id="hint">
-        <span><kbd>Drag</kbd> parts &amp; fiber connectors</span>
-        <span><kbd>Left-drag</kbd> empty space to orbit</span>
-        <span><kbd>Right-drag</kbd> pan</span>
+        <span class="in-3d"><kbd>Drag</kbd> parts &amp; fiber connectors</span>
+        <span class="in-3d"><kbd>Left-drag</kbd> empty space to orbit</span>
+        <span class="in-3d"><kbd>Right-drag</kbd> pan</span>
+        <span class="in-2d"><kbd>Click</kbd> a part or a fiber to select it</span>
+        <span class="in-2d"><kbd>Drag</kbd> pan</span>
         <span><kbd>Wheel</kbd> zoom</span>
-        <span><kbd>R</kbd> rotate</span>
+        <span class="in-3d"><kbd>R</kbd> rotate</span>
         <span><kbd>Del</kbd> remove</span>
       </div>
 
@@ -199,11 +204,11 @@
       <h2 id="help-title">A live view of your Python setup</h2>
       <ol>
         <li><b>Python is the lab.</b> Components, connections and all physics live in the <code>phoq</code> objects on the server. This page shows them and sends your edits back.</li>
-        <li><b>Edit.</b> Select anything to change its parameters. Each change sets the attribute on the Python instance and is autosaved to JSON (<b>Export</b> saves it as an image for a figure, a Python script or a bill of materials).</li>
+        <li><b>Edit.</b> Select anything to change its parameters. Each change sets the attribute on the Python instance and is autosaved to JSON (<b>Export</b> saves it as an image or a schematic for a figure, a Python script or a bill of materials).</li>
         <li><b>Patch fibers.</b> Drag a yellow fiber's connector near a port. Free ports light up, and it snaps in when close. Drag it away to unplug.</li>
         <li><b>Measure.</b> Wire a detector's electrical output to an oscilloscope or photon counter (Inspector → Electrical connections). Traces are computed in Python and streamed here.</li>
       </ol>
-      <p class="muted">The layout is automatic. Move parts to tidy up (remembered in this browser), or press <b>Auto layout</b>.</p>
+      <p class="muted">The layout is automatic. Move parts to tidy up (remembered in this browser), or press <b>Auto layout</b>. <b>2D</b> shows the setup as a schematic instead.</p>
       <h3>Inside the engine and the instruments</h3>
       <p class="muted">Animated walkthroughs of the engine running a setup, of each instrument's code, of a station reading its tagger, and of Bob finding Alice's clock in his time stamps, line by line, run on a real bench. They open in a new tab.</p>
       <ul class="walks">

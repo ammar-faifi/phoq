@@ -17,7 +17,7 @@ changed since says which, since the part number no longer describes it.
 The room temperature controller is the lab's climate, not a part on the bench: it gets
 its own section, and the cable to its MOD IN stays out of the electrical connections.
 The file lists what else it leaves out. ``phoq export FILE --format bom``, the lab's
-**BoM** button and ``GET /api/export/bom`` all write
+Export → Bill of materials and ``GET /api/export/bom`` all write
 :meth:`BillOfMaterials.to_markdown`.
 """
 

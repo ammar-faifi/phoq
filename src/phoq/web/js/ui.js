@@ -253,7 +253,7 @@ export class UI {
     const $ = (id) => document.getElementById(id);
     const btn = $('btn-export'), menu = $('export-menu');
     const items = [...menu.querySelectorAll('[role="menuitem"]')];
-    const save = { image: () => this.exportImage(), python: () => this.exportPython(), bom: () => this.exportBom() };
+    const save = { image: () => this.exportImage(), schematic: () => this.exportSchematic(), python: () => this.exportPython(), bom: () => this.exportBom() };
     for (const it of items) {
       it.onclick = (e) => {
         this.toggleExportMenu(false);
@@ -291,6 +291,10 @@ export class UI {
   async exportImage() {
     try { this.download(await this.lab.figure([this.lab.selBox]), 'image/png', '.png'); }
     catch (e) { this.toast(`Image failed: ${e.message}`, 'err'); }
+  }
+  async exportSchematic() {
+    try { this.download(await this.lab.api.schematic(), 'image/svg+xml', '.svg'); }
+    catch (e) { this.toast(`Schematic failed: ${e.message}`, 'err'); }
   }
   async exportPython() {
     try { this.download(await this.lab.api.exportPython(), 'text/x-python', '.py'); }

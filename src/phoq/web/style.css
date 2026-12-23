@@ -42,6 +42,7 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--line-2);
   background: linear-gradient(180deg, #0d121b, #0a0d14);
 }
 .brand { display: flex; align-items: center; gap: 10px; color: var(--accent); min-width: 0; flex: 1 1 0; }  /* the space the buttons leave */
+.brand > div { min-width: 0; }
 .brand h1 { margin: 0; font-size: 15px; font-weight: 650; color: var(--text); letter-spacing: .2px; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .brand span { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
 .brand .server { display: inline-flex; align-items: center; gap: 6px; font: 11px var(--mono); }
@@ -49,12 +50,14 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--line-2);
 #server-dot.on { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
 .actions { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; overflow-x: auto; min-width: 0; }
 .actions > button { flex: none; }  /* the title truncates first; buttons keep their size */
+@media (max-width: 1100px) { .actions > button { padding-inline: 7px; } }
 
 button, select {
   background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 7px;
   padding: 5px 10px; cursor: pointer; white-space: nowrap; transition: border-color .15s, background .15s;
 }
 button:hover, select:hover { border-color: #3b4a63; background: #182031; }
+button:disabled { opacity: .45; cursor: default; border-color: var(--line-2); background: var(--panel-2); }
 button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 button.icon { width: 30px; padding: 5px 0; text-align: center; }
 button.toggle.on { border-color: color-mix(in srgb, var(--accent) 55%, transparent); color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--panel-2)); }
@@ -114,6 +117,25 @@ button.danger:hover { border-color: var(--bad); }
   padding: 7px 10px; border-radius: 8px; background: rgba(9, 12, 18, .78); border: 1px solid var(--line);
   color: var(--muted); font-size: 11.5px; pointer-events: none; backdrop-filter: blur(6px);
 }
+
+/* ---------- the 2D view (schematic.js): the drawing of phoq.drawing in the lab's colors ---------- */
+#schematic { position: absolute; inset: 0; background: var(--bg); cursor: grab; touch-action: none; user-select: none; }
+#schematic:active { cursor: grabbing; }
+#schematic svg { display: block; width: 100%; height: 100%; }
+#schematic [data-name] { cursor: pointer; }
+#schematic [stroke="#1a1a1a"] { stroke: var(--text); }   /* the colors of phoq.symbols */
+#schematic [fill="#1a1a1a"] { fill: var(--text); }
+#schematic [fill="#fff"] { fill: var(--panel-2); }
+#schematic [stroke="#b3261e"] { stroke: #f0524a; }
+#schematic [stroke="#475569"] { stroke: #94a3b8; }
+#schematic [fill="#475569"] { fill: #94a3b8; }
+#schematic [stroke="#64748b"] { stroke: var(--dim); }
+#schematic [fill="#64748b"] { fill: var(--muted); }
+#schematic .hit { fill: none; stroke: none; pointer-events: all; }
+#schematic path.hit { pointer-events: stroke; stroke: transparent; }
+#schematic .fiber.sel { stroke: var(--accent-2); stroke-width: 2.6; }
+#schematic .sel-box { fill: none; stroke: var(--accent-2); stroke-width: 1; pointer-events: none; }
+#viewport.flat .in-3d, #viewport:not(.flat) .in-2d { display: none; }
 
 #warnings { position: absolute; top: 12px; left: 48px; right: 290px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; z-index: 4; }
 .warn {
@@ -252,7 +274,6 @@ button.run:not(.on) { color: var(--bad); border-color: rgba(248, 113, 113, .5); 
 .readouts b.bad { color: var(--bad); }
 .insp-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .insp-actions button { flex: 1; }
-.insp-actions button:disabled { opacity: .45; cursor: default; }
 .legend { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; color: var(--muted); font-size: 11.5px; }
 .legend div { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
 .legend i { width: 18px; height: 4px; border-radius: 2px; display: inline-block; }

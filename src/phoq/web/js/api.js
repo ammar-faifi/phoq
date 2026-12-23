@@ -45,6 +45,7 @@ export class Api {
   save() { return this.req('POST', '/api/save'); }
   exportPython() { return this.req('GET', '/api/export/python'); }
   exportBom() { return this.req('GET', '/api/export/bom'); }
+  schematic() { return this.req('GET', '/api/export/schematic'); }
 
   /** Open (and keep re-opening) the live update socket. */
   open() {

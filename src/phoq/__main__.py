@@ -109,15 +109,17 @@ def _package_protocol(args) -> None:
     """A package directory that defines ``PARTIES`` runs its protocol, as with
     ``--protocol``, unless ``--protocol``, ``--party`` or ``--analysis`` says what runs;
     the directory stays the setup either way."""
+    if not (args.protocol or args.party or args.analysis) and _is_protocol(args.file):
+        args.protocol = args.file
+
+
+def _is_protocol(path: str | None) -> bool:
+    """Whether a path is a package directory that defines ``PARTIES``."""
     from .loading import import_source
 
-    if not args.file or args.protocol or args.party or args.analysis:
-        return
-    directory = Path(args.file)
-    if (directory / "__init__.py").is_file() and hasattr(
-        import_source(directory), "PARTIES"
-    ):
-        args.protocol = args.file
+    if not path or not (Path(path) / "__init__.py").is_file():
+        return False
+    return hasattr(import_source(path), "PARTIES")
 
 
 def _more_options(args) -> None:
@@ -246,7 +248,11 @@ def cmd_serve(args) -> None:
 
 
 def cmd_export(args) -> None:
-    setup = _load(args.file)
+    if not args.file and not args.protocol:
+        sys.exit("phoq export: give a setup's file, or a protocol with --protocol")
+    if args.format == "schematic" and not args.protocol and _is_protocol(args.file):
+        args.protocol = args.file  # for its parties' frames, and those of any --party
+    parties, setup = _parties_and_setup(args)
     if args.format == "json":
         import json
 
@@ -255,6 +261,10 @@ def cmd_export(args) -> None:
         from .bom import bill_of_materials
 
         text = bill_of_materials(setup).to_markdown()
+    elif args.format == "schematic":
+        from .drawing import schematic
+
+        text = schematic(setup, parties).to_svg()
     else:
         text = setup.to_python()
     if args.output:
@@ -325,6 +335,24 @@ def cmd_docs(args) -> None:
         webbrowser.open(index.resolve().as_uri())
 
 
+def _protocol_options(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--protocol",
+        metavar="NAME",
+        help=(
+            "protocol package with PARTIES and build(): a path, a directory under"
+            " ./examples (mpqkd), or a module"
+        ),
+    )
+    p.add_argument(
+        "--party",
+        action="append",
+        default=[],
+        metavar="FILE.py",
+        help="a file defining a Party subclass (repeatable)",
+    )
+
+
 def _run_options(p: argparse.ArgumentParser) -> argparse.ArgumentParser:
     """phoq run's own options: one acquisition, a protocol, or analysis tasks."""
     p.add_argument(
@@ -347,21 +375,7 @@ def _run_options(p: argparse.ArgumentParser) -> argparse.ArgumentParser:
         metavar="SCRIPT.py",
         help="run the @task functions of this script on the counter batches",
     )
-    p.add_argument(
-        "--protocol",
-        metavar="NAME",
-        help=(
-            "protocol package with PARTIES and build(): a path, a directory under"
-            " ./examples (mpqkd), or a module"
-        ),
-    )
-    p.add_argument(
-        "--party",
-        action="append",
-        default=[],
-        metavar="FILE.py",
-        help="a file defining a Party subclass (repeatable)",
-    )
+    _protocol_options(p)
     p.add_argument(
         "--blocks",
         "--batches",
@@ -456,21 +470,7 @@ def main(argv: list[str] | None = None) -> None:
         metavar="SCRIPT.py",
         help="run the @task functions of this script alongside, each with a console",
     )
-    p.add_argument(
-        "--protocol",
-        metavar="NAME",
-        help=(
-            "protocol package with PARTIES and build(): a path, a directory under"
-            " ./examples (mpqkd), or a module"
-        ),
-    )
-    p.add_argument(
-        "--party",
-        action="append",
-        default=[],
-        metavar="FILE.py",
-        help="a file defining a Party subclass (repeatable)",
-    )
+    _protocol_options(p)
     p.add_argument("--block-period", **BLOCK_PERIOD)
     p.add_argument("--open", action="store_true", help="open the browser")
     p.set_defaults(fn=cmd_serve)
@@ -478,15 +478,29 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser(
         "export",
         parents=[common],
-        help="convert a setup to JSON or Python, or list its parts (--format bom)",
+        help=(
+            "convert a setup to JSON or Python, list its parts (--format bom) or draw"
+            " it (--format schematic)"
+        ),
     )
-    p.add_argument("file")
+    p.add_argument(
+        "file",
+        nargs="?",
+        help=(
+            "setup: a .py, a .json or a package directory such as examples/mpqkd;"
+            " optional with --protocol"
+        ),
+    )
     p.add_argument(
         "--format",
-        choices=("json", "python", "bom"),
+        choices=("json", "python", "bom", "schematic"),
         default="python",
-        help="python (default), json, or bom: a bill of materials in Markdown",
+        help=(
+            "python (default), json, bom: a bill of materials in Markdown, or"
+            " schematic: a 2D drawing in SVG, with a frame for each party of a protocol"
+        ),
     )
+    _protocol_options(p)
     p.add_argument("-o", "--output", help="write to this file instead of printing")
     p.set_defaults(fn=cmd_export)
 

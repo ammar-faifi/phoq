@@ -80,6 +80,10 @@ phoq run --protocol bb84 --party examples/bb84/eve.py   # decoy-state BB84 with 
 phoq export examples/modulated_link.py --format bom -o bom.md   # its bill of materials
 ```
 
+```bash
+phoq export examples/mpqkd --format schematic -o mpqkd.svg      # its 2D schematic, for a paper
+```
+
 [docs/README.md](docs/README.md#command-line) explains every command and option.
 
 ## Examples

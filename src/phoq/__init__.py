@@ -27,6 +27,7 @@ from .detectors import (
     PowerReading,
     SinglePhotonDetector,
 )
+from .drawing import Schematic, schematic
 from .engine import Network, report, synthesize, trace
 from .environment import RoomTemperatureController
 from .generators import ArbitraryWaveformGenerator, DCPowerSupply
@@ -91,6 +92,7 @@ __all__ = [
     "Results",
     "RoomTemperatureController",
     "Runner",
+    "Schematic",
     "ScopeResult",
     "Setup",
     "SinglePhotonDetector",
@@ -102,6 +104,7 @@ __all__ = [
     "bill_of_materials",
     "presets",
     "report",
+    "schematic",
     "synthesize",
     "trace",
     "__version__",

@@ -209,6 +209,51 @@ Environment section. A last section names what the file leaves out: a protocol r
 network, cable and connector types, the optical table and mounts, and parameters the settings don't
 use.
 
+### Schematic
+
+`phoq export FILE --format schematic` draws the setup as a 2D schematic, an SVG file for a paper or
+a slide. The lab's **Export → Schematic** saves the same file (`GET /api/export/schematic`), and its
+**2D** button shows the schematic in place of the 3D scene. In Python it is
+`phoq.schematic(setup).to_svg()`; a Jupyter notebook shows `schematic(setup)` as it is.
+
+```bash
+phoq export examples/mpqkd --format schematic -o mpqkd.svg
+```
+
+![The MP-QKD example as a schematic: Alice's and Bob's lasers, modulators, attenuators and spools in a frame each, their fibers meeting at the coupler in Charlie's frame, with his two detectors and the time tagger below it](images/schematic.svg)
+
+Every component is drawn once, as the symbol of its type with its name. Some have a value under it:
+a laser's wavelength, a spool's length, a coupler's split ratio, an attenuator's loss, a delay
+line's delay. A fiber patch cord is the line between two parts, without its name and length, and a
+terminator is an end mark on the port it closes. Cables are thinner and end in an arrow at the
+input. An instrument's connectors are in port order, from the left. The room temperature controller
+is drawn too, though the bill of materials doesn't count it as a part. The background is
+transparent.
+
+The schematic has a layout of its own, not that of the lab's table. The light runs left to right
+from the sources, and the parts are ordered so that the fewest fibers cross. For that a coupler may
+be turned over, so which of its two ports is drawn above the other means nothing. Instruments that
+drive something stand above the optics, and those that only read below.
+
+With a protocol, each party gets a frame around the parts its `instruments` name. Other parts go
+with the nearest of these, as on the lab's tables, or outside the frames if they are wired to none.
+In Python, pass the parties along: `schematic(setup, PARTIES)`. `--party` adds one from a file, such
+as BB84's eavesdropper:
+
+```bash
+phoq export --protocol bb84 --party examples/bb84/eve.py --format schematic -o bb84-eve.svg
+```
+
+![The symbols: sources and modulators, passive parts, detectors and instruments, the lines of fibers and cables, and the signs for RF drive, DC bias and a control level](images/symbols.svg)
+
+The symbols are phoq's own set and follow no published standard. A modulator's electrical inputs
+say what they take: a sine for the RF drive, the direct-current sign for the DC bias. The balanced
+photodetector shows its two photodiodes and the amplifier of their difference, whose output is the
+middle port; the outer two are the monitor outputs. A component type of your own is drawn as the
+phoq part it extends or, with other ports, as a plain box. To give it a symbol, add one to
+`phoq.symbols.SYMBOLS`; the module's description in the [API reference](#api-reference) has an
+example.
+
 ### Driving modulators
 
 Modulators have no drive settings of their own. Each has two electrical inputs whose voltages
@@ -1442,6 +1487,7 @@ to 0.1 dB, the variance of δ per bin, and that the noise is shared by every pat
 | POST | `/api/save` | write the autosave file now |
 | GET | `/api/export/python`, `/api/export/json` | the setup as code or JSON |
 | GET | `/api/export/bom` | the setup's bill of materials, as Markdown |
+| GET | `/api/export/schematic` | the setup as a 2D schematic, as SVG |
 | GET / POST | `/api/tasks` | analysis tasks; POST `{path}` loads a script's `@task` functions |
 | POST | `/api/tasks/{name}/{action}` | `restart`, `stop`, `start` or `clear` a task |
 | WS | `/ws` | streams `state`, `report`, `frame` (~15/s), `counter` (~1/s) and `console` (task output) |
