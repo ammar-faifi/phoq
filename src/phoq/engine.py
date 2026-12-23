@@ -30,7 +30,7 @@ from .detectors import (
 from .environment import FAST_DRIVE, ROOM_RANGE
 from .generators import ArbitraryWaveformGenerator
 from .modulators import _Modulator
-from .passive import OpticalDelayLine
+from .passive import Isolator, OpticalDelayLine
 from .sources import Laser
 from .units import (
     C0,
@@ -109,6 +109,11 @@ class Network:
 
     port_power: dict = field(default_factory=lambda: defaultdict(float))
     """Power arriving at each port [W], keyed "NAME.port"."""
+
+    port_wavelengths: dict = field(
+        default_factory=lambda: defaultdict(lambda: defaultdict(float))
+    )
+    """``port_power`` by wavelength: "NAME.port" → {wavelength [m]: W}."""
 
     returned: dict = field(
         default_factory=lambda: defaultdict(lambda: defaultdict(float))
@@ -340,6 +345,7 @@ def _enter(net, stack, src, port, amp, delay, mods, hops, refl, site) -> None:
     comp, wl = port.component, src.wavelength
     w = src.power * abs(amp) ** 2
     net.port_power[port.path] += w
+    net.port_wavelengths[port.path][wl] += w
     if comp.is_cord:
         flow = net.fibers.setdefault(
             comp.name, {"fwd": 0.0, "bwd": 0.0, "wavelength": wl}
@@ -623,6 +629,26 @@ def report(setup: Setup, net: Network | None = None) -> dict:
                         ),
                     }
                 )
+    for iso in setup.of_type(Isolator):
+        curve = iso.curve("isolation_db")
+        if curve is None:
+            continue
+        back = net.port_wavelengths.get(iso.ports["p2"].path, {})
+        outside = {wl: P for wl, P in back.items() if not curve.covers(wl)}
+        if outside:
+            lo, hi = curve.span
+            warnings.append(
+                {
+                    "level": "warn",
+                    "text": (
+                        f"{iso.name} ({iso.preset}) does not isolate"
+                        f" {_lams(outside)}: outside its isolation curve"
+                        f" ({lo * 1e9:.0f}–{hi * 1e9:.0f} nm). The"
+                        f" {fmt_si(sum(outside.values()), 'W')} of it entering the"
+                        " output passes backward at the insertion loss."
+                    ),
+                }
+            )
     for odl in setup.of_type(OpticalDelayLine):
         if odl.delay > odl.max_delay:
             warnings.append(

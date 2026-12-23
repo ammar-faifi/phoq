@@ -148,8 +148,9 @@ reflection count and the places it reflected. Popping an entry:
    reflected back into each side: 0.3 dB and −50 dB for FC/UPC pairs, −60 dB for FC/APC pairs,
    about 5 dB and a 3.6 % reflection into the flat side when an angled connector meets a flat one.
    The transmitted part enters the partner; the reflected part re-enters the component it came from.
-4. **Entering a component** (`_enter`): the power is added to `port_power` and, for a patch cord,
-   to its forward or backward flow (the lab draws the light flow from this). A detector's input
+4. **Entering a component** (`_enter`): the power is added to `port_power`, by wavelength to
+   `port_wavelengths` and, for a patch cord, to its forward or backward flow (the lab draws the
+   light flow from this). A detector's input
    (`inp`, or a balanced detector's `inp_plus` and `inp_minus`) ends the path and stores it in
    `Network.paths`, with the input it arrived at as `Path.port`. A laser ends it too and records the light in
    `Network.returned`: its own light by reflection site, others' by name. Anything else is asked for
@@ -185,6 +186,7 @@ The resulting `Network` holds:
 | `fibers` | cord name → forward and backward power and the dominant wavelength (for the lab's light flow) |
 | `open_ends` | each open connector's emitted power and wavelength (the report merges them per port) |
 | `port_power` | `"NAME.port"` → power arriving there (absolute maximum ratings) |
+| `port_wavelengths` | `"NAME.port"` → the same power by wavelength (light an isolator's curve does not cover) |
 | `returned` | laser → light coming back into it, by reflection site or by the other laser's name |
 
 Fiber is handled entirely inside `scatter`: a `Fiber` or `FiberSpool` of length $L$ multiplies the
@@ -192,9 +194,10 @@ amplitude by $`10^{-\alpha(\lambda)L/20}\,e^{-i2\pi n_\mathrm{eff}L/\lambda}`$, 
 the SMF-28 attenuation table (0.19 dB/km at 1550 nm), $n_\mathrm{eff} = 1.4677$, and adds a group
 delay $n_g L/c$ ($n_g = 1.4682$, 4.9 ns/m). A `Coupler` with bar ratio $r$ and excess loss is
 the unitary $`b_1 = \sqrt r\,a_1 + i\sqrt{1-r}\,a_2`$, $`b_2 = i\sqrt{1-r}\,a_1 + \sqrt r\,a_2`$, in both
-directions. Because the phase of each path is exact, interference between paths with any delay
-difference is exact too; the price is that the path count grows with every interferometer in
-series.
+directions. An `Isolator` weakens light by its insertion loss forward and by its isolation backward;
+with a preset's curve the isolation depends on λ (`isolation_at`). Because the phase of each path is
+exact, interference between paths with any delay difference is exact too; the price is that the path
+count grows with every interferometer in series.
 
 ## 4. The laser's field
 
@@ -556,9 +559,10 @@ with the time average of synthesized fields: 0.1085 mW against 0.1091 ± 0.0016 
 - **Warnings:** too much light on a single-photon detector; a balanced detector's RF OUTPUT or
   monitor driven past its swing, or set to a gain it does not offer; absolute maximum ratings from
   presets (optical input, per photodiode for a balanced detector, bias voltage, RF drive, photons
-  per pulse); a loaded pattern missing;
-  open connectors emitting more than 1 µW; an open connector whose reflections reach a detector
-  within −70 dB of its direct light (`STRAY_WARN`); angled connectors mated to flat ones.
+  per pulse); light entering an isolator's output outside its preset's isolation curve; a loaded
+  pattern missing; open connectors emitting more than 1 µW; an open connector whose reflections
+  reach a detector within −70 dB of its direct light (`STRAY_WARN`); angled connectors mated to flat
+  ones.
 
 ## 9. Conventions
 
@@ -585,8 +589,9 @@ with the time average of synthesized fields: 0.1085 mW against 0.1091 ± 0.0016 
   wanders (the delayed self-homodyne needs an explicit phase step for that reason). The room
   reaches every part at once, with no thermal lag, and a path sees it at the time its light is
   detected, not while the light crosses the fiber.
-- Couplers, attenuators, isolators and modulators are wavelength-independent; only fiber loss,
-  detector responsivity and single-photon-detector efficiency depend on λ.
+- Couplers, attenuators and modulators are wavelength-independent, and so is an isolator's insertion
+  loss; only fiber loss, detector responsivity, single-photon-detector efficiency and, with a
+  preset's curve, an isolator's isolation depend on λ.
 - At most two reflections per path: one Fabry–Pérot pass, no third reflection and no resummed
   cavity; doubly reflected paths below −90 dB are dropped. Light returning into a laser is reported
   but does not affect it (an internal isolator is assumed).

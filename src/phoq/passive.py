@@ -9,6 +9,7 @@ import warnings
 from .core import Component, FiberConnectors, Param, Transfer
 from .units import (
     C0,
+    COMMON_WAVELENGTHS,
     CONNECTORS,
     FIBER_DELAY,
     FIBER_TCD,
@@ -516,7 +517,15 @@ class OpticalDelayLine(FiberConnectors, Component):
 
 
 class Isolator(FiberConnectors, Component):
-    """Optical isolator: passes p1 → p2, blocks the reverse direction."""
+    """Optical isolator: passes p1 → p2 at its insertion loss and blocks the reverse
+    direction by its isolation.
+
+    A generic isolator has the same ``isolation_db`` at every wavelength. A preset's
+    datasheet curve makes the isolation depend on it: ``isolation_db`` then holds at
+    ``ref_wavelength``, and the curve gives the difference from there. Outside the curve
+    the datasheet shows no isolation and phoq counts none: light entering the output
+    passes backward at the insertion loss, and the report warns of it.
+    """
 
     category = "passive"
     prefix = "ISO"
@@ -524,19 +533,66 @@ class Isolator(FiberConnectors, Component):
     description = "One-way, 40 dB isolation"
     inputs = ("p1",)
     outputs = ("p2",)
+    spectral_curves = {"isolation_db": "dB"}
 
     bom_params = ("isolation_db", "insertion_loss_db", "connector")
 
     insertion_loss_db = Param(0.5, unit="dB", label="Insertion loss", min=0.0, max=10.0)
     isolation_db = Param(40.0, unit="dB", label="Isolation", min=0.0, max=100.0)
+    ref_wavelength = Param(
+        1550e-9,
+        unit="m",
+        label="Reference wavelength λ_ref",
+        min=200e-9,
+        max=2500e-9,
+        presets=COMMON_WAVELENGTHS,
+        display=("nm", 1e9),
+        doc=(
+            "Wavelength at which the isolation is quoted; with a preset's spectral"
+            " curve the isolation at other wavelengths follows the curve"
+        ),
+    )
 
     def _build(self):
         self.add_port("p1", "optical", "in")
         self.add_port("p2", "optical", "out")
 
+    def ui_fields(self):
+        fields = super().ui_fields()
+        if self.curve("isolation_db") is None:
+            fields.remove("ref_wavelength")
+        return fields
+
+    def bom_spec(self):
+        out = super().bom_spec()
+        if self.curve("isolation_db") is None:
+            return out
+        # at λ_ref when a datasheet curve gives the rest
+        label = type(self).isolation_db.label
+        at = type(self).ref_wavelength.format(self.ref_wavelength)
+        return [(k, f"{v} at {at}" if k == label else v) for k, v in out]
+
+    def info(self):
+        return self._curve_info("isolation_db", "Spectral isolation")
+
+    def isolation_at(self, wavelength: float) -> float:
+        """Isolation at a wavelength [dB], the loss of the reverse direction. A generic
+        isolator has ``isolation_db`` everywhere, one with a datasheet curve
+        ``isolation_db + curve(λ) − curve(λ_ref)``, but no less than the insertion loss,
+        which is all that is left outside the curve."""
+        c = self.curve("isolation_db")
+        if c is None:
+            return self.isolation_db
+        if not c.covers(wavelength):
+            return self.insertion_loss_db
+        # λ_ref outside the curve: anchor at its peak
+        at_ref = c.covers(self.ref_wavelength)
+        ref = c(self.ref_wavelength) if at_ref else c.peak
+        return max(self.insertion_loss_db, self.isolation_db + c(wavelength) - ref)
+
     def scatter(self, port, wavelength):
         if port.name == "p1":
-            return [
-                Transfer(self.ports["p2"], math.sqrt(db_to_t(self.insertion_loss_db)))
-            ]
-        return [Transfer(self.ports["p1"], math.sqrt(db_to_t(self.isolation_db)))]
+            other, loss = self.ports["p2"], self.insertion_loss_db
+        else:
+            other, loss = self.ports["p1"], self.isolation_at(wavelength)
+        return [Transfer(other, math.sqrt(db_to_t(loss)))]

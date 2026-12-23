@@ -41,13 +41,14 @@ Shipped presets, each citing the datasheet document and revision it was read fro
 | `thorlabs/dx25cf` | Thorlabs DX25CF 25 GHz GaAs detector | `Photodiode` | GaAs response, 0.5 A/W at 850 nm, 25 GHz, 25 Ω load; 10 dBm input limit |
 | `thorlabs/dx25hf`, `dx25ha` | Thorlabs DX25HF (FC/PC) and DX25HA (FC/APC) 25 GHz high-linearity InGaAs detectors | `Photodiode` | 0.45 A/W at 1550 nm with the 0.915–1.625 µm curve, 25 GHz, 25 Ω load, linear to 50 mA; 20 dBm input limit |
 | `thorlabs/pdb450c`, `pdb450a`, `pdb440c`, `pdb440a` | Thorlabs PDB450C/A (switchable gain 10³–10⁷ V/A, DC–150 MHz … 0.1 MHz) and PDB440C/A (51 × 10³ V/A, 15 MHz) balanced amplified photodetectors, InGaAs (C) and Si (A) | `BalancedPhotodetector` | each gain's bandwidth, NEP and swing; CMRR; responsivity with the spectral curve; monitor gain, bandwidth, swing, impedance and noise; 20 mW per photodiode |
+| `thorlabs/io-h-1550apc` | Thorlabs IO-H-1550APC single-stage, polarization-independent fiber isolator, 1530–1570 nm | `Isolator` | isolation, 41.5 dB at 1550 nm with the measured isolation-vs-wavelength curve (29 dB guaranteed); 0.7 dB maximum insertion loss; 300 mW limit on the forward and reverse light together. Return loss, polarization-dependent loss and the pigtails' delay kept as unsupported |
 | `fs/smfcsx-upc-upc`, `-apc-apc`, `-apc-upc` | FS SMFCSX 1 m OS2 (G.657.A1) simplex patch cords, SKUs 40740, 173580 and the 173581 hybrid | `Fiber` | connector A and B, 1 m length; ≤ 0.3 dB and UPC ≥ 50 / APC ≥ 60 dB, the mating table's values |
 
 Every preset also sets the part's connector from its datasheet, where the datasheet names one: FC/PC
 for the Thorlabs, MPD, ID Qube and Excelitas detectors (the balanced detectors' receptacles also take
-FC/APC, but phoq mates connectors as fiber to fiber), FC/APC for the Exail modulators, intensity and IQ
-(their FA ordering option; the default is bare fiber). The ID281 brochure names none, so
-`idq/id281-standard-1550` keeps phoq's default FC/UPC.
+FC/APC, but phoq mates connectors as fiber to fiber), FC/APC for the Thorlabs isolator and for the
+Exail modulators, intensity and IQ (their FA ordering option; the default is bare fiber). The ID281
+brochure names none, so `idq/id281-standard-1550` keeps phoq's default FC/UPC.
 
 **Writing one.** A preset is a TOML file whose id is `vendor/part` (the vendor slug and the file
 name, unless `id` is given; phoq lower-cases it):
@@ -86,8 +87,9 @@ plot), `datasheet-condition` (the condition a figure is quoted at, such as its w
 number, with the conditions in `spec`; a figure the model has no parameter for belongs in
 `[unsupported]`, not in a parameter it merely resembles.
 
-Detectors also take a spectral curve from their datasheet plot — `efficiency` for a
-`SinglePhotonDetector`, `responsivity` (A/W) for a `Photodiode` — zero outside its range:
+Detectors and isolators also take a spectral curve from their datasheet plot — `efficiency` for a
+`SinglePhotonDetector`, `responsivity` (A/W) for a `Photodiode`, `isolation_db` (dB) for an
+`Isolator` — zero outside its range:
 
 ```toml
 [params]
@@ -102,10 +104,13 @@ value = [0.085, 0.119, 0.179, …, 0.020]
 ```
 
 The curve gives the shape; the table value at `ref_wavelength` fixes the scale, so the datasheet's
-headline number is reproduced exactly where it was specified and the plot fills in the rest.
+headline number is reproduced exactly where it was specified and the plot fills in the rest. A
+curve in dB is scaled by adding: isolation(λ) = `isolation_db` + curve(λ) − curve(λ_ref). Where the
+table only guarantees an end and the plot is measured, as for the isolator's 29 dB minimum, the
+plot's own value at `ref_wavelength` stands, with the guarantee beside it.
 Where the plot and the table disagree (they often do by 5–20 %), the preset's `note` says so. The
-shipped curves were digitized from the vendor PDFs at 300 dpi by tracing the series color against
-the plot's gridlines.
+shipped curves were digitized from the vendor PDFs at 300 dpi, or from the product page's own image,
+by tracing the series color against the plot's gridlines.
 
 **Your own presets.** phoq looks, in this order, in the package, in packages that register the
 `phoq.presets` entry point, in `~/.config/phoq/presets`, in the directories of `$PHOQ_PRESETS`
@@ -128,3 +133,6 @@ What the datasheets made the models learn:
   PDE(λ)/PDE(λ_ref) when the preset gives a curve. A silicon SPAD on a 1550 nm link does not
   click, and the lab says so; the inspector lists the PDE at each incident wavelength. A generic
   detector keeps a flat efficiency.
+- Isolators have a wavelength-dependent isolation when the preset gives a curve. Outside the curve
+  phoq counts no isolation: light entering the output passes backward at the insertion loss, and the
+  lab says so and how much. A generic isolator keeps a flat isolation.

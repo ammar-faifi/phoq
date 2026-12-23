@@ -12,14 +12,16 @@ from phoq import (
     Component,
     Coupler,
     DCPowerSupply,
+    Fiber,
     IntensityModulator,
+    Isolator,
     Laser,
     Photodiode,
     Setup,
     SinglePhotonDetector,
     presets,
 )
-from phoq.engine import report
+from phoq.engine import report, trace
 from phoq.presets import PresetError
 
 SHIPPED = {
@@ -35,6 +37,7 @@ SHIPPED = {
     "thorlabs/det08cfc",
     "thorlabs/dx25cf",
     "thorlabs/dx25hf",
+    "thorlabs/io-h-1550apc",
 }
 
 
@@ -378,6 +381,173 @@ def test_spad_presets_set_the_datasheets_10_ns_output_pulse():
     assert SinglePhotonDetector().pulse_width == 5e-9  # without a preset, as before
 
 
+def test_io_h_1550apc_takes_the_measured_isolation_and_the_guaranteed_loss():
+    """Thorlabs, "IR Fiber Optic Isolators with SM Fiber (1290 - 2010 nm)", page read on
+    2026-12-23. Table: isolation 29 dB (Min) at the 1550 nm center wavelength, insertion
+    loss 0.7 dB (Max) without connectors, 300 mW, operating range 1530–1570 nm. The
+    performance graph (measured, 23 °C) reads 41.5 dB at 1550 nm and peaks at 42.6 dB at
+    1545 nm; Lab Facts, Figure 4.4 has the same curve from 1460 to 1640 nm."""
+    p = presets.get("thorlabs/io-h-1550apc")
+    assert p.part_number == "IO-H-1550APC" and p.limits == {"optical_input_w": 0.3}
+    assert {k: v.kind for k, v in p.provenance.items()} == {
+        "connector": "datasheet-typ",
+        "insertion_loss_db": "datasheet-max",
+        "isolation_db": "datasheet-graph",
+        "ref_wavelength": "datasheet-condition",
+    }
+    assert p.provenance["isolation_db"].min == 29.0  # what the table guarantees
+    assert {"return_loss_db", "pigtail_length_m", "temperature"} <= set(p.unsupported)
+
+    iso = Isolator("ISO", preset="thorlabs/io-h-1550apc")
+    assert (iso.insertion_loss_db, iso.isolation_db) == (0.7, 41.5)
+    assert (iso.ref_wavelength, iso.connector) == (1550e-9, "FC/APC")
+    graph = {1520: 31.0, 1530: 35.6, 1540: 41.6, 1545: 42.6, 1550: 41.5, 1560: 34.6}
+    graph |= {1570: 29.3, 1580: 26.1}
+    for nm, db in graph.items():
+        assert iso.isolation_at(nm / 1e9) == pytest.approx(db, abs=0.05), nm
+    # the guarantee holds over the whole operating range
+    assert min(iso.isolation_at(nm / 1e9) for nm in range(1530, 1571)) >= 29.0
+    assert iso.info() == {"Spectral isolation": "1460–1640 nm · datasheet graph"}
+    assert "ref_wavelength" in iso.ui_fields()
+    assert iso.bom_spec() == [
+        ("Isolation", "41.5 dB at 1550 nm"),
+        ("Insertion loss", "0.7 dB"),
+        ("Connectors", "FC/APC"),
+    ]
+
+
+def test_isolation_curve_scales_with_isolation_db_and_stops_at_the_insertion_loss():
+    iso = Isolator("ISO", preset="thorlabs/io-h-1550apc", isolation_db=29.0)
+    # the curve's shape, 12.5 dB lower everywhere
+    assert iso.isolation_at(1550e-9) == pytest.approx(29.0)
+    assert iso.isolation_at(1570e-9) == pytest.approx(29.3 - 12.5)
+    iso.isolation_db = 5.0  # below the insertion loss at the curve's ends, never a gain
+    assert iso.isolation_at(1460e-9) == iso.insertion_loss_db == 0.7
+    iso.isolation_db, iso.ref_wavelength = 40.0, 1310e-9
+    assert iso.isolation_at(1545e-9) == pytest.approx(40.0)  # anchored at the peak
+
+    generic = Isolator()  # no curve: flat, as before
+    assert [generic.isolation_at(wl) for wl in (850e-9, 1310e-9, 1550e-9)] == [40.0] * 3
+    assert generic.info() == {} and "ref_wavelength" not in generic.ui_fields()
+    assert generic.bom_spec()[0] == ("Isolation", "40 dB")
+
+
+def _behind_isolator(**laser):
+    """LD → ISO → a cord whose open FC/UPC end reflects 3.6 % back at the isolator."""
+    setup = Setup("isolator")
+    ld = setup.add(Laser("LD", mode="cw", power_dbm=0.0, connector="FC/APC", **laser))
+    iso = setup.add(Isolator("ISO", preset="thorlabs/io-h-1550apc"))
+    cord = setup.add(Fiber("CORD", connector_a="FC/APC", connector_b="FC/UPC"))
+    setup.connect(ld.out, iso.p1)
+    setup.connect(iso.p2, cord.a)
+    return setup
+
+
+def _returned_db(setup):
+    """Power returning to LD from the cord's open end, against what LD emits [dB]."""
+    back = trace(setup).returned[setup["LD"]][(True, "open FC/UPC end CORD.b")]
+    return 10 * math.log10(back / setup["LD"].power)
+
+
+def test_isolator_blocks_a_reflection_by_its_curve_at_the_lasers_wavelength():
+    setup = _behind_isolator(wavelength=1550e-9)
+    at_1550 = _returned_db(setup)
+    # there: 3 FC/APC pairs and the isolator; back: the same pairs and its isolation
+    assert at_1550 == pytest.approx(
+        10 * math.log10(0.036) - 6 * 0.3 - 0.7 - 41.5, abs=0.05
+    )
+    for nm, db in ((1530, 35.6), (1545, 42.6), (1570, 29.3)):
+        setup["LD"].wavelength = nm * 1e-9
+        assert _returned_db(setup) - at_1550 == pytest.approx(41.5 - db, abs=0.05)
+
+
+def _isolator_warnings(setup):
+    texts = [w["text"] for w in report(setup)["warnings"]]
+    return [t for t in texts if "does not isolate" in t]
+
+
+def test_light_outside_the_isolation_curve_passes_both_ways_and_is_reported():
+    setup = _behind_isolator(wavelength=1310e-9)
+    iso = setup["ISO"]
+    both = [iso.scatter(iso.ports[p], 1310e-9)[0].amp ** 2 for p in ("p1", "p2")]
+    assert both == [pytest.approx(10**-0.07)] * 2
+    # 1 mW, the 3.6 % reflected at the open end, less 0.7 dB and four FC/APC pairs
+    assert _isolator_warnings(setup) == [
+        "ISO (thorlabs/io-h-1550apc) does not isolate 1310 nm: outside its isolation"
+        " curve (1460–1640 nm). The 23.2 µW of it entering the output passes backward"
+        " at the insertion loss."
+    ]
+    setup["LD"].wavelength = 1550e-9
+    assert _isolator_warnings(setup) == []
+
+
+def test_another_lasers_reflected_light_outside_the_curve_is_reported():
+    """Two lasers share a coupler: B's 1310 nm light reflected at the coupler's open end
+    comes back through A's 1550 nm isolator."""
+    setup = Setup("two lasers")
+    a = setup.add(Laser("A", wavelength=1550e-9, connector="FC/APC"))
+    b = setup.add(Laser("B", wavelength=1310e-9))
+    iso = setup.add(Isolator("ISO", preset="thorlabs/io-h-1550apc"))
+    bs, pd = setup.add(Coupler("BS"), Photodiode("PD"))
+    setup.connect(a.out, iso.p1)
+    setup.connect(iso.p2, bs.a1)
+    setup.connect(b.out, bs.a2)
+    setup.connect(bs.b1, pd.inp)
+    net = trace(setup)
+    entering = net.port_wavelengths["ISO.p2"][1310e-9]
+    # the insertion loss and the cord's two FC/APC pairs are all that weakens it
+    into_a = net.returned[a][(False, "B")]
+    assert 10 * math.log10(into_a / entering) == pytest.approx(-0.7 - 0.6, abs=0.01)
+    (text,) = _isolator_warnings(setup)
+    assert "does not isolate 1310 nm" in text and "µW of it" in text
+    for port, power in net.port_power.items():
+        assert sum(net.port_wavelengths[port].values()) == pytest.approx(power)
+    b.wavelength = 1540e-9  # covered: blocked, and nothing to report
+    assert _isolator_warnings(setup) == []
+
+
+def test_isolator_limit_counts_the_light_of_both_directions():
+    """Thorlabs' maximum power is for the forward and reverse light together. A lower
+    rating here than the IO-H-1550APC's 300 mW: phoq's lasers stop at 100 mW."""
+    rated = presets.parse(
+        'component = "Isolator"\ntitle = "30 mW isolator"\n'
+        "[limits]\noptical_input_w = 0.03\n"
+    )
+    setup = Setup("both ways")
+    a = setup.add(Laser("A", mode="cw", power_dbm=13.0))
+    b = setup.add(Laser("B", mode="cw", power_dbm=-30.0))
+    iso = setup.add(Isolator("ISO"))
+    iso.apply_preset(rated)
+    setup.connect(a.out, iso.p1)
+    setup.connect(iso.p2, b.out)
+
+    def warned():
+        texts = [w["text"] for w in report(setup)["warnings"]]
+        return any(
+            t.startswith("ISO receives") and "optical input of 30 mW" in t
+            for t in texts
+        )
+
+    assert not warned()  # 20 mW forward
+    b.power_dbm = 13.0
+    assert warned()  # and 20 mW in reverse
+    a.power_dbm = -30.0
+    assert not warned()
+
+
+def test_a_curves_ends_belong_to_it():
+    head = 'component = "Isolator"\ntitle = "x"\n[curves.isolation_db]\n'
+    for lo, hi in ((1525, 1580), (1530.5, 1570.5), (1580, 1640)):
+        curve = presets.parse(
+            head + f"wavelength_nm = [{lo}, {hi}]\nvalue = [30, 25]\n"
+        ).curves["isolation_db"]
+        # as a laser is set to them; 1580 * 1e-9 is a little more than 1580e-9
+        ends = [float(f"{nm}e-9") for nm in (lo, hi)]
+        assert [curve(wl) for wl in ends] == [30.0, 25.0]
+        assert all(curve.covers(wl) for wl in ends)
+        assert not curve.covers(ends[0] - 1e-12) and not curve.covers(ends[1] + 1e-12)
+
+
 def test_curve_schema_is_checked(tmp_path):
     head = 'component = "SinglePhotonDetector"\ntitle = "x"\n[curves.efficiency]\n'
     p = presets.parse(
@@ -607,6 +777,9 @@ def test_cli_lists_and_shows_presets(capsys):
         "responsivity         915–1625 nm, 28 points, peak 0.559 · datasheet graph"
         in out
     )
+    main(["presets", "thorlabs/io-h-1550apc"])
+    out = capsys.readouterr().out
+    assert "insertion_loss_db    0.7 dB " in out  # not 700 mdB
     main(["presets", "--paths"])
     assert "phoq" in capsys.readouterr().out
     main(["catalog"])

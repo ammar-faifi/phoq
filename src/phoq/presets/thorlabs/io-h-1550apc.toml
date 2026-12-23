@@ -1,0 +1,49 @@
+# Thorlabs IO-H-1550APC — 1550 nm single-stage fiber isolator, single-mode fiber with FC/APC connectors.
+# Values are the product page's, as the table states them; "Lab Facts" and "Isolator Tutorial" are tabs of that page.
+schema = 1
+component = "Isolator"
+title = "Thorlabs IO-H-1550APC"
+vendor = "Thorlabs"
+part_number = "IO-H-1550APC"
+description = "Single-stage, polarization-independent fiber isolator, 1530–1570 nm, 300 mW CW, SMF-28e+ fiber with FC/APC connectors"
+tier = "datasheet"
+tags = ["isolator", "1550", "single mode", "single stage", "FC/APC"]
+notes = """
+IO-H-1550FC is the same isolator with FC/PC connectors and IO-H-1550 the one without; the table gives all three in one
+column. The isolation is the measured one of the performance graph, where the table only guarantees 29 dB. The insertion
+loss is the table's maximum, the only figure it gives, and units measure lower (see insertion_loss_db). The 300 mW limit
+is for the forward and reverse light together and holds without connectors: with them it is lower, the page does not say
+by how much.
+"""
+
+[source]
+title = "IR Fiber Optic Isolators with SM Fiber (1290 - 2010 nm)"
+url = "https://www.thorlabs.com/ir-fiber-optic-isolators-with-sm-fiber-1290---2010-nm"
+document = "Thorlabs product page, table column IO-H-1550 / IO-H-1550APC / IO-H-1550FC"
+revision = "product page as read on 2026-12-23"
+accessed = 2026-12-23
+conditions = "Table: 1550 nm center wavelength, without connectors. Performance graph: measured at 23 °C"
+
+[params]
+connector = { value = "FC/APC", from = "datasheet-typ", spec = "IO-H-1550APC: Fiber Isolator, 1550 nm, SM, FC/APC (2.0 mm narrow key)" }
+insertion_loss_db = { value = 0.7, from = "datasheet-max", spec = "Insertion Loss (Without Connectors): 0.7 dB (Max)", note = "The table gives no typical value. Lab Facts, Figure 4.3: two IO-H-1550APC units, placed in a fiber test path in front of an integrating sphere, transmit 90.8 % and 89.1 % at 1550 nm, 0.42 and 0.50 dB. phoq counts the loss of connections separately" }
+isolation_db = { value = 41.5, from = "datasheet-graph", spec = "Performance graph, measured at 23 °C: 41.5 dB at 1550 nm", min = 29.0, note = "The table's Isolation is 29 dB (Min), at the center wavelength. Lab Facts, Figure 4.4: the two units of Figure 4.3 read 45.5 and 51.3 dB at 1550 nm" }
+ref_wavelength = { value = 1550e-9, from = "datasheet-condition", spec = "Center Wavelength: 1550 nm, where the isolation is specified" }
+
+[curves.isolation_db]
+from = "datasheet-graph"
+spec = "1520–1580 nm: the performance graph, measured at 23 °C. Below and above: Lab Facts, Figure 4.4, whose 'Web' series is the same curve from 1460 to 1640 nm"
+note = "The two agree within 0.2 dB from 1520 to 1580 nm. The line smooths points taken every 10 nm: Figure 4.4 marks 43 dB at 1540 and at 1550 nm, where the line reads 41.6 and 41.5 dB. It peaks at 42.6 dB at 1545 nm and reads 35.6 and 29.3 dB at the ends of the operating range."
+wavelength_nm = [1460, 1470, 1480, 1490, 1500, 1510, 1515, 1520, 1525, 1530, 1532.5, 1535, 1537.5, 1540, 1542.5, 1545, 1547.5, 1550, 1552.5, 1555, 1557.5, 1560, 1565, 1570, 1575, 1580, 1585, 1590, 1600, 1610, 1620, 1630, 1640]
+value = [19.0, 20.1, 21.7, 23.3, 25.6, 27.4, 28.9, 31.0, 33.1, 35.6, 37.2, 38.9, 40.4, 41.6, 42.4, 42.6, 42.3, 41.5, 40.1, 38.4, 36.5, 34.6, 31.6, 29.3, 27.6, 26.1, 25.0, 24.3, 24.0, 23.6, 22.1, 20.8, 19.0]
+
+[limits]
+optical_input_w = 0.3
+
+[unsupported]
+wavelength_range_m = { min = 1530e-9, typ = 1550e-9, max = 1570e-9, note = "Operating Range and Center Wavelength. The model's insertion loss is the same at every wavelength; Figure 4.3's units vary by 0.05 dB or less over this range" }
+polarization_dependent_loss_db = { max = 0.15, note = "phoq has no polarization" }
+return_loss_db = "≥ 55 dB (input) and ≥ 50 dB (output): reflections of the isolator itself. phoq reflects light only at connectors, −60 dB for a pair of FC/APC"
+pigtail_length_m = { min = 0.8, max = 1.0, note = "SMF-28e+ fiber built into each side. phoq's isolator adds no delay: the two pigtails are 8 to 10 ns more on the bench" }
+temperature = "The graph is measured at 23 °C. Isolator Tutorial: the magnetic field and the Verdet constant both decrease with increased temperature. phoq's isolation does not follow the room's temperature"
+pulsed_light = "Designed for CW applications; not recommended for high-power pulsed applications"

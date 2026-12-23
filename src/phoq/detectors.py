@@ -31,19 +31,6 @@ class _Detector(FiberConnectors, Component):
     signal_unit = ""
 
 
-def _curve_info(curve, label: str) -> dict[str, str]:
-    """Inspector read-out naming a preset's spectral curve and where it comes from."""
-    if curve is None:
-        return {}
-    lo, hi = curve.span
-    return {
-        label: (
-            f"{lo * 1e9:.0f}–{hi * 1e9:.0f} nm ·"
-            f" {curve.provenance.kind.replace('-', ' ')}"
-        )
-    }
-
-
 class _Responsive:
     """Mixin for detectors built on PIN photodiodes: the material's typical responsivity
     curve, or a preset's datasheet curve, scaled to a datasheet responsivity at a
@@ -170,7 +157,7 @@ class Photodiode(_Responsive, _Detector):
         ]
 
     def info(self):
-        return _curve_info(self.curve("responsivity"), "Spectral response")
+        return self._curve_info("responsivity", "Spectral response")
 
     @property
     def dark_current(self) -> float:
@@ -449,7 +436,7 @@ class BalancedPhotodetector(_Responsive, _Detector):
         return out
 
     def info(self):
-        out = _curve_info(self.curve("responsivity"), "Spectral response")
+        out = self._curve_info("responsivity", "Spectral response")
         try:
             bw, nep, swing = self.setting()
         except ValueError as e:
@@ -593,7 +580,7 @@ class SinglePhotonDetector(_Detector):
         return [(k, value if k == label else v) for k, v in super().bom_spec()]
 
     def info(self):
-        return _curve_info(self.curve("efficiency"), "Spectral PDE")
+        return self._curve_info("efficiency", "Spectral PDE")
 
     def spectral_factor(self, wavelength: float) -> float:
         """η(λ)/efficiency: 1 for a generic detector, PDE(λ)/PDE(λ_ref) with a datasheet

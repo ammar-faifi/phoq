@@ -17,10 +17,10 @@ plot, a derived figure or an assumption::
     max = 6.0
 
 ``[curves]`` holds datasheet curves against wavelength that a class accepts (a
-detector's PDE or responsivity), ``[limits]`` absolute maximum ratings (the lab warns
-when a setup exceeds them) and ``[unsupported]`` the datasheet figures the model cannot
-represent, kept so that nothing is dropped silently. Every component also has a
-``generic`` preset: the class defaults.
+detector's PDE or responsivity, an isolator's isolation), ``[limits]`` absolute maximum
+ratings (the lab warns when a setup exceeds them) and ``[unsupported]`` the datasheet
+figures the model cannot represent, kept so that nothing is dropped silently. Every
+component also has a ``generic`` preset: the class defaults.
 
 Presets are collected from a search path — the ones shipped in ``phoq/presets``,
 packages that register the ``phoq.presets`` entry point, ``~/.config/phoq/presets``, the
@@ -144,8 +144,8 @@ class Provenance:
 
 @dataclass(frozen=True)
 class Curve:
-    """A datasheet curve against wavelength (a detector's PDE or responsivity), zero
-    outside it."""
+    """A datasheet curve against wavelength (a detector's PDE or responsivity, an
+    isolator's isolation), zero outside it."""
 
     name: str
     wavelength: tuple[float, ...]
@@ -166,6 +166,11 @@ class Curve:
     @property
     def span(self) -> tuple[float, float]:
         return self.wavelength[0], self.wavelength[-1]
+
+    def covers(self, wavelength: float) -> bool:
+        """Whether the datasheet gives a value at ``wavelength`` [m]."""
+        lo, hi = self.span
+        return lo <= wavelength <= hi
 
     def to_dict(self) -> dict:
         return {
@@ -285,6 +290,8 @@ class Preset:
 def _fmt(value: Any, unit: str = "") -> str:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return str(value)
+    if unit.startswith("dB"):  # no SI prefix: 0.7 dB, not 700 mdB
+        return f"{value:g} {unit}"
     return fmt_si(float(value), unit) if unit else f"{value:g}"
 
 
@@ -348,7 +355,9 @@ def _curve(name: str, entry: Any, where: str) -> Curve:
             f"{at}: unknown provenance {kind!r}; use one of {', '.join(KINDS)}"
         )
     prov = Provenance(kind, str(entry.get("spec", "")), note=str(entry.get("note", "")))
-    return Curve(name, tuple(x * 1e-9 for x in xs), tuple(ys), prov)
+    # x / 1e9 is exactly the 1525e-9 a laser is set to, x * 1e-9 often is not: the
+    # curve's ends belong to it
+    return Curve(name, tuple(x / 1e9 for x in xs), tuple(ys), prov)
 
 
 # ---- one file ------------------------------------------------------------------------

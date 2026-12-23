@@ -370,6 +370,20 @@ class Component:
         None."""
         return self._preset.curves.get(name) if self._preset is not None else None
 
+    def _curve_info(self, name: str, label: str) -> dict[str, str]:
+        """Inspector read-out naming a preset's spectral curve and where it comes from
+        (nothing without one)."""
+        curve = self.curve(name)
+        if curve is None:
+            return {}
+        lo, hi = curve.span
+        return {
+            label: (
+                f"{lo * 1e9:.0f}–{hi * 1e9:.0f} nm ·"
+                f" {curve.provenance.kind.replace('-', ' ')}"
+            )
+        }
+
     def apply_preset(self, preset) -> Component:
         """Set this part up as a product: ``im.apply_preset("exail/mx-ln-10")``.
 
