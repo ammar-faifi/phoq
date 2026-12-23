@@ -1,6 +1,6 @@
 // Side panels: toolbox (from the Python catalog), inspector (from each component's Param specs),
 // warnings, toasts, help and the server-connection banner. Every edit goes to the API.
-import { fmtSI, esc, press, wavelengthColor, fmtTable, TABLE, TABLES, TABLE_PRESETS, TABLE_LIMITS, connectorCss, EditGuard } from './util.js';
+import { fmtSI, fmtElapsed, esc, press, Rate, wavelengthColor, fmtTable, TABLE, TABLES, TABLE_PRESETS, TABLE_LIMITS, connectorCss, EditGuard } from './util.js';
 import { suggestTableSize } from './layout.js';
 import { NumBox, closeNumMenu } from './numfield.js';
 import { Tooltips } from './tooltip.js';
@@ -66,8 +66,14 @@ export class UI {
     $('btn-help').onclick = () => this.toggleHelp(true);
     $('help-close').onclick = () => this.toggleHelp(false);
     this.help.addEventListener('click', (e) => { if (e.target === this.help) this.toggleHelp(false); });
-    this.tooltips = new Tooltips(document.querySelector('.actions'));
+    this.tooltips = new Tooltips($('topbar'));
     this.buildLegend();
+    this.frames = new Rate();          // the simulation's, as they arrive
+    this.drawn = new Rate();           // this page's
+    this.rateEl = $('lab-rate');
+    this.timeEl = $('lab-time');
+    this.started = null;               // when the simulation started, on this page's clock [ms]
+    setInterval(() => this.showRate(), 500);
     $('offline-cmd').textContent = 'phoq serve examples/basic_link.py';
     this.setupToolboxDrawer();
     let seen = false;
@@ -213,6 +219,35 @@ export class UI {
     this.offline.hidden = ok;
     document.getElementById('server-dot').classList.toggle('on', ok);
     document.getElementById('server-label').textContent = ok ? this.lab.api.base.replace(/^https?:\/\//, '') : 'offline';
+    if (ok) return;
+    this.frames.clear();
+    this.started = null;
+    this.rateEl.hidden = this.timeEl.hidden = true;
+  }
+  /** A frame of the simulation is here, sent `elapsed` seconds after the start. That gives the
+   * start on this page's clock, best from the frame that was quickest to arrive. */
+  onFrame({ elapsed, limit }) {
+    const now = performance.now(), started = now - 1000 * elapsed;
+    this.frames.mark(now);
+    this.frameLimit = limit;
+    if (this.started === null || started < this.started || started > this.started + 500) this.started = started;
+    this.showTime(now);
+  }
+  /** The wall clock runs on between two frames, however long the next one takes. */
+  showTime(now) {
+    this.timeEl.hidden = this.started === null;
+    const text = this.timeEl.hidden ? '' : fmtElapsed((now - this.started) / 1000);
+    if (this.timeEl.textContent !== text) this.timeEl.textContent = text;
+  }
+  /** The rate the frames really come at: computing them takes longer on some benches. */
+  showRate() {
+    const now = performance.now(), hz = this.frames.hz(now);
+    this.showTime(now);
+    this.rateEl.hidden = hz === null;
+    if (hz === null) return;
+    this.rateEl.textContent = `${hz.toFixed(1)} Hz`;
+    this.rateEl.dataset.tip = `Frames the simulation computes and sends per second, ${this.frameLimit} at most. This page redraws the lab at ${Math.round(this.drawn.hz(now) ?? 0)} Hz.`;
+    if (this.tooltips.shown === this.rateEl) this.tooltips.show(this.rateEl);   // open: with the new numbers
   }
   setTitle(name) { document.getElementById('setup-name').textContent = name; }
 

@@ -113,6 +113,35 @@ export const snapToHole = (v) => Math.round((v - GRID / 2) / GRID) * GRID + GRID
 
 export const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
+/** Seconds since a start as hours:minutes:seconds, 00:03:25. The hours don't stop at 99. */
+export function fmtElapsed(s) {
+  const n = Math.floor(s), two = (v) => String(v).padStart(2, '0');
+  return `${two(Math.floor(n / 3600))}:${two(Math.floor(n / 60) % 60)}:${two(n % 60)}`;
+}
+
+/** How often something happens: mark(t) each time, hz(t) for the rate now, with t in ms. */
+export class Rate {
+  constructor(window = 3000) {
+    this.window = window;   // ms averaged over
+    this.times = [];
+  }
+
+  mark(t) {
+    this.times.push(t);
+    while (this.times.length > 2 && t - this.times[0] > this.window) this.times.shift();
+  }
+
+  /** Mean rate [Hz], falling towards 0 once nothing comes any more; null before the second mark. */
+  hz(t) {
+    const n = this.times.length - 1;
+    if (n < 1) return null;
+    const mean = (this.times[n] - this.times[0]) / n, since = t - this.times[n];
+    return 1000 / (since > 2 * mean ? since : mean);
+  }
+
+  clear() { this.times = []; }
+}
+
 /** Set a toggle button's state, for the eye and for a screen reader. */
 export function press(btn, on) {
   btn.classList.toggle('on', on);

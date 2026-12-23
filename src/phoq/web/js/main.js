@@ -58,6 +58,7 @@ class Lab {
     this.api.on('frame', (f) => this.parts.get(f.instrument)?.display?.setFrame(f));
     this.api.on('counter', (c) => { this.counters.set(c.instrument, c); this.parts.get(c.instrument)?.showCounts?.(c); });
     this.api.on('console', (c) => this.onConsole(c));
+    this.api.on('time', (t) => this.ui.onFrame(t));
     this.api.on('error', (e) => this.ui.toast(`Server: ${e.message}`, 'err'));
 
     new ResizeObserver(() => this.resize()).observe(this.viewport);
@@ -432,6 +433,7 @@ class Lab {
   }
 
   tick() {
+    this.ui.drawn.mark(performance.now());
     const dt = Math.min(this.clock.getDelta(), 0.05);
     const t = this.clock.elapsedTime;
     if (this.viewAnim) {

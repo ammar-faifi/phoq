@@ -8,8 +8,9 @@ back:
   set parameters, connect/disconnect ports, autoset, save/export). Interactive docs at
   ``/docs``.
 * WebSocket ``/ws`` streams ``state`` (after any change), ``report``
-  (powers, currents, warnings), ``frame`` (oscilloscope traces, ~15/s) and ``counter``
-  (photon-counter results, ~1/s).
+  (powers, currents, warnings), ``frame`` (oscilloscope traces, ~15/s), ``counter``
+  (photon-counter results, ~1/s) and ``time`` (the wall clock since the session began,
+  with every frame of the simulation).
 """
 
 from __future__ import annotations
@@ -38,6 +39,9 @@ from .engine import report, trace
 from .instruments import Oscilloscope, PhotonCounter, SpectrumAnalyzer
 
 FRAME_HZ = 15
+"""Frames of the simulation per second at most: the pause after each one is 1/FRAME_HZ,
+and computing it takes time on top."""
+
 COUNTER_PERIOD = 1.0
 
 
@@ -156,7 +160,8 @@ class LabSession:
         """Scope → id of the held sweep already streamed."""
 
         self.started = time.monotonic()
-        """When the session began: the lab clock (``setup.clock``) counts from here."""
+        """When the session began: the wall clock sent with every frame counts from here,
+        and without a protocol so does the lab clock (``setup.clock``)."""
 
         setup.on_change(self._changed)
 
@@ -233,12 +238,13 @@ class LabSession:
     def tick(self, with_counters: bool) -> list[dict]:
         """One streaming step: state (if changed), report, scope frames, counters."""
         msgs = []
+        elapsed = time.monotonic() - self.started
         with self.lock:
             # the lab clock runs with the wall clock, so a room temperature that an AWG
             # drives drifts in real time; a protocol run steps it block by block
             # instead (Experiment._clock)
             if self.experiment is None:
-                self.setup.clock = time.monotonic() - self.started
+                self.setup.clock = elapsed
                 self.setup.clock_source = "wall clock"
             net = trace(self.setup)
             msgs.append({"type": "report", "report": report(self.setup, net)})
@@ -292,6 +298,8 @@ class LabSession:
             if self.state_dirty:  # last, so a capture's new mode rides along
                 self.state_dirty = False
                 msgs.insert(0, {"type": "state", "state": self.state()})
+        elapsed = time.monotonic() - self.started  # as it goes out
+        msgs.append({"type": "time", "time": {"elapsed": elapsed, "limit": FRAME_HZ}})
         return [_clean(m) for m in msgs]
 
     def save(self) -> Path | None:

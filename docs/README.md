@@ -812,9 +812,10 @@ from:
 | Run | Lab clock |
 | --- | --- |
 | A protocol (`phoq run --protocol …`, or `phoq serve --protocol …`) | the time taggers' stream: block k starts k blocks in (k × slots × bin time), so 100 blocks of 200 µs are 20 ms of the room's drive at 1×. With a block period (`--block-period`, `Experiment(block_period=…)`), block k starts k periods in instead, the dead time between records included |
-| `phoq serve` without a protocol | the wall clock since the session started, read 15 times a second: a drift plays out in real time |
+| `phoq serve` without a protocol | the wall clock since the session started, read with every frame, at most 15 times a second: a drift plays out in real time |
 | A script | whatever it sets `setup.clock` to; 0 until it does |
 
+The lab's top bar shows the wall clock since the session started in every run, a protocol's too.
 The controller's Lab clock row gives the time and where it comes from, for example
 `5 s · 100 blocks × 50 ms block period`, `30 µs · 3 blocks × 10 µs, CNT-1's stream`,
 `12 s · wall clock` or `0 s · set by the script`; `report()["room"]` has the second part as
@@ -1491,7 +1492,7 @@ to 0.1 dB, the variance of δ per bin, and that the noise is shared by every pat
 | GET | `/api/export/schematic` | the setup as a 2D schematic, as SVG |
 | GET / POST | `/api/tasks` | analysis tasks; POST `{path}` loads a script's `@task` functions |
 | POST | `/api/tasks/{name}/{action}` | `restart`, `stop`, `start` or `clear` a task |
-| WS | `/ws` | streams `state`, `report`, `frame` (~15/s), `counter` (~1/s) and `console` (task output) |
+| WS | `/ws` | streams `state`, `report`, `frame` (~15/s), `counter` (~1/s), `console` (task output) and, with every frame of the simulation, `time`: `elapsed`, the wall clock since the session started [s], and `limit`, the most frames per second |
 
 ## Development and releases
 
@@ -1499,9 +1500,10 @@ to 0.1 dB, the variance of δ per bin, and that the noise is shared by every pat
 uv sync --all-extras && uv run pytest -q
 ```
 
-The lab's number boxes run in the browser, so their checks are a Node.js script,
-`tests/js/numfield.test.mjs`. pytest runs it where Node.js 18 or newer is installed and skips it
-elsewhere; `node tests/js/numfield.test.mjs` runs it alone.
+The lab's number boxes and the read-outs in its top bar run in the browser, so their checks are
+Node.js scripts, `tests/js/numfield.test.mjs` and `tests/js/util.test.mjs`. pytest runs them where
+Node.js 18 or newer is installed and skips them elsewhere; `node tests/js/numfield.test.mjs` runs
+one alone.
 
 The docstrings are reStructuredText, which `phoq docs` reads with Sphinx: ` ``code`` `, a role such
 as `` :class:`~phoq.Fiber` `` for a reference, `::` before an indented equation or example, and a

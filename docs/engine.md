@@ -93,9 +93,10 @@ feed many acquisitions. Three callers drive the pipeline:
   together with `report()`; `acquire()`, `sweep()` and `average_spectrum()` build on it. One
   `numpy` generator per runner, seeded by `Setup(seed=…)` or `Runner(seed=…)`, makes runs
   repeatable.
-- **The lab server** (`phoq serve`): about 15 times a second it traces, sends the `report`, and an
-  oscilloscope frame per running scope. A spectrum analyzer sweeps at most every max(0.2 s, 3 × its
-  last sweep time), and photon counters acquire once a second.
+- **The lab server** (`phoq serve`): up to 15 times a second it traces, sends the `report`, and an
+  oscilloscope frame per running scope; the time this takes adds to the 1/15 s between two frames,
+  and the lab's top bar shows the rate reached. A spectrum analyzer sweeps at most every max(0.2 s,
+  3 × its last sweep time), and photon counters acquire once a second.
 - **`Experiment`** (protocols): per block of pulses, every party programs its generators
   (`prepare`), the time tagger records the block with `acquire(start=block·slots)`, and the party
   owning it receives the batch (`measure`).

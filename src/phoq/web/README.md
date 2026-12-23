@@ -44,6 +44,14 @@ The buttons in the top bar are icons. Rest the pointer on one, or `Tab` to it, f
 its name, its key and what it does; when a button is off, the tooltip says why. The Help window
 (`H`) lists the icons with their names, also for a touch screen, which has no pointer to rest.
 
+Under the setup's name the top bar shows the server's address, the effective frame rate and the wall
+clock. The frame rate is how many frames of the simulation really arrive per second, averaged over
+three seconds: 15 at most, fewer where a frame takes long to compute, and falling to 0 if they stop.
+Its tooltip adds how often this page redraws the lab. The wall clock counts from 00:00:00 when the
+server starts, whether or not a page is open, and runs on however slowly the frames come. In a
+protocol run it is not the lab clock, which steps block by block
+([docs/README.md](../../../docs/README.md), "The lab clock").
+
 The **Inspector** button in the top bar (or `I`) hides the inspector, and the 3D view takes its
 width. Unlike the toolbox it never opens or closes by itself: it stays as you set it, also after
 a reload, until you press the button again.
@@ -103,7 +111,7 @@ js/scope.js         scope display (also the 3D screen texture) and scope window
 js/interaction.js   picking, dragging, port snapping, keyboard, toolbox drops
 js/ui.js            toolbox, generated inspector, table and Export menus, warnings, toasts, help
 js/numfield.js      number boxes: typed values with units, ▾ common values, limits refused
-js/tooltip.js       the top bar's tooltips: each icon's name, key and what it does
+js/tooltip.js       the top bar's tooltips: each icon's name, key and what it does, each read-out
 js/schematic.js     the 2D view: the server's schematic, panned, zoomed and selected in
 js/scene.js         renderer, camera, lights, tables, shelves, the image export
 js/textures.js      procedural canvas textures

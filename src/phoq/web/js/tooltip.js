@@ -1,6 +1,7 @@
 // The top bar's tooltips: a button's name (aria-label), its key (aria-keyshortcuts) and what it does
-// (data-tip), under the button the pointer rests on or the keyboard has moved to. One element
-// serves all of them. It is not in the bar, which scrolls in a narrow window and would cut it off.
+// (data-tip), under the button the pointer rests on or the keyboard has moved to. A read-out has one
+// too, named by data-name. One element serves all of them. It is not in the bar, whose buttons
+// scroll in a narrow window and would cut it off.
 import { esc } from './util.js';
 
 const DELAY = 350;   // ms the pointer rests before the first one
@@ -25,7 +26,7 @@ export class Tooltips {
     bar.addEventListener('pointerleave', () => this.enter(null));
     bar.addEventListener('pointerdown', () => this.hide());   // stays closed until the pointer comes back
     bar.addEventListener('click', () => this.hide());         // pressed from the keyboard
-    bar.addEventListener('scroll', () => this.hide());
+    bar.addEventListener('scroll', () => this.hide(), { capture: true });   // the buttons' own scrolling
     bar.addEventListener('focusin', (e) => { if (e.target.matches('[data-tip]:focus-visible')) this.show(e.target); });
     bar.addEventListener('focusout', () => this.hide());
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') this.hide(); });
@@ -49,7 +50,7 @@ export class Tooltips {
     this.hide();
     if (document.querySelector('.popover:not([hidden])')) return;   // an open menu hangs there
     const key = btn.getAttribute('aria-keyshortcuts');
-    this.el.innerHTML = `<b>${esc(btn.getAttribute('aria-label'))}</b>${key ? `<kbd>${esc(key)}</kbd>` : ''}<span>${esc(btn.dataset.tip)}</span>`
+    this.el.innerHTML = `<b>${esc(btn.getAttribute('aria-label') ?? btn.dataset.name)}</b>${key ? `<kbd>${esc(key)}</kbd>` : ''}<span>${esc(btn.dataset.tip)}</span>`
       + (btn.disabled ? `<span class="off">${esc(btn.dataset.off)}</span>` : '');
     this.el.hidden = false;
     const r = btn.getBoundingClientRect(), w = this.el.offsetWidth;
