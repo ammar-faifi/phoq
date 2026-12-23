@@ -228,7 +228,8 @@ line's delay. A fiber patch cord is the line between two parts, without its name
 terminator is an end mark on the port it closes. Cables are thinner and end in an arrow at the
 input. An instrument's connectors are in port order, from the left. The room temperature controller
 is drawn too, though the bill of materials doesn't count it as a part. The background is
-transparent.
+transparent. The file's metadata names phoq, with the version that drew it, as the creator; none of
+that shows in the picture.
 
 The schematic has a layout of its own, not that of the lab's table. The light runs left to right
 from the sources, and the parts are ordered so that the fewest fibers cross. For that a coupler may

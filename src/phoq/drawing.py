@@ -64,6 +64,9 @@ from .symbols import (
     symbol_of,
 )
 
+HOMEPAGE = "https://github.com/ammar-faifi/phoq"
+"""phoq's address, given in each file's metadata."""
+
 LANE = 7.0
 """Distance between cables side by side over or under the optics."""
 
@@ -90,7 +93,8 @@ class Schematic:
 
     def to_svg(self) -> str:
         """The schematic as an SVG document, black and red on a transparent
-        background."""
+        background. Its metadata names phoq, with version and address, as the
+        creator."""
         return self._svg
 
     def _repr_svg_(self) -> str:
@@ -99,6 +103,24 @@ class Schematic:
 
 
 # ---- the SVG -------------------------------------------------------------------------
+def _metadata() -> str:
+    """phoq and its version as the file's creator, in the Dublin Core terms that
+    Inkscape and other programs read. There is no date: the same setup gives the same
+    file."""
+    from . import __version__
+
+    return (
+        "<metadata>\n"
+        '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"'
+        ' xmlns:cc="http://creativecommons.org/ns#"'
+        ' xmlns:dc="http://purl.org/dc/elements/1.1/">\n'
+        '<cc:Work rdf:about="">\n'
+        f"<dc:creator><cc:Agent><dc:title>phoq {__version__}, {HOMEPAGE}</dc:title>"
+        "</cc:Agent></dc:creator>\n"
+        "</cc:Work>\n</rdf:RDF>\n</metadata>\n"
+    )
+
+
 class _Sheet:
     """Draws a page as SVG."""
 
@@ -163,6 +185,7 @@ class _Sheet:
             f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}"'
             f' viewBox="{x0:.1f} {y0:.1f} {width} {height}" font-family="{FONT}">\n'
             f"<title>{html.escape(page.setup.name)}</title>\n"
+            + _metadata()
             + "\n".join(element for element in body if element)
             + "\n</svg>\n"
         )

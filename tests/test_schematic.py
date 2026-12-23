@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 import xml.etree.ElementTree as ET
 from itertools import combinations
 from pathlib import Path
@@ -15,6 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import phoq
 from phoq import (
     ArbitraryWaveformGenerator,
     Attenuator,
@@ -600,6 +602,22 @@ def test_the_svg_stands_alone():
     assert schematic(s)._repr_svg_() == schematic(s).to_svg()
 
 
+def test_the_metadata_names_phoq_and_its_version_as_the_creator(monkeypatch):
+    s = bench({"LD": Laser, "PD": Photodiode}, "LD.out PD.inp")
+    dc, cc = "{http://purl.org/dc/elements/1.1/}", "{http://creativecommons.org/ns#}"
+
+    def creator():
+        root = ET.fromstring(schematic(s).to_svg())
+        assert root[1].tag.endswith("}metadata")  # after the title, which comes first
+        return root[1].findtext(f".//{dc}creator/{cc}Agent/{dc}title")
+
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    homepage = project["project"]["urls"]["Homepage"]
+    assert creator() == f"phoq {phoq.__version__}, {homepage}"
+    monkeypatch.setattr(phoq, "__version__", "9.8.7")
+    assert creator() == f"phoq 9.8.7, {homepage}"
+
+
 def test_the_same_setup_gives_the_same_bytes():
     """In any process: nothing depends on the order of a set."""
     code = (
@@ -655,10 +673,14 @@ def test_the_server_serves_the_schematic_as_the_setup_is_now():
         assert ">3.0 dB<" in client.get("/api/export/schematic").text
 
 
-def test_the_documents_pictures_are_the_drawings_of_now():
+def test_the_documents_pictures_are_the_drawings_of_now(monkeypatch):
+    """Whichever version of phoq drew them: a release needs no new pictures."""
     tool = import_source(ROOT / "tools" / "schematic" / "build.py")
+    monkeypatch.setattr(phoq, "__version__", "a later one")
     for file, svg in tool.pictures().items():
-        assert (ROOT / "docs" / "images" / file).read_text(encoding="utf-8") == svg, (
+        there = (ROOT / "docs" / "images" / file).read_text(encoding="utf-8")
+        there = re.sub("phoq [^ ]+, https", "phoq a later one, https", there)
+        assert there == svg, (
             f"{file} is not the current drawing; rebuild it with"
             " `uv run python tools/schematic/build.py`"
         )

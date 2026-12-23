@@ -161,7 +161,7 @@ def side_by_side(
     for name, drawing in drawings.items():
         svg = drawing.to_svg()
         box = [float(v) for v in re.search('viewBox="([^"]+)"', svg)[1].split()]
-        body = svg.partition("</title>\n")[2].removesuffix("</svg>\n")
+        body = svg.partition("</metadata>\n")[2].removesuffix("</svg>\n")
         boxed.append((name, box, body))
     head, tallest = 24, max(box[3] for _, box, _ in boxed)
     x, high, cards = 0.5, head + tallest, []
@@ -204,7 +204,7 @@ def mpqkd() -> str:
     svg = schematic(protocol.build(), protocol.PARTIES).to_svg()
     x, y, *_ = svg.partition('viewBox="')[2].split()
     paper = f'<rect x="{x}" y="{y}" width="100%" height="100%" fill="#fff"/>'
-    return svg.replace("</title>\n", f"</title>\n{paper}\n", 1)
+    return svg.replace("</metadata>\n", f"</metadata>\n{paper}\n", 1)
 
 
 def pictures() -> dict[str, str]:
