@@ -74,11 +74,11 @@ Then wire it:
 3. **The spare port.** Click the empty table to show the setup overview. It counts **Spare ports
    open: 1**, the coupler's second input `a2`. Click **Cap spare ports**: a terminator of the
    port's own type plugs onto it. Section 9 shows why this matters.
-4. **The analyzer.** Click **Oscilloscope** in the top bar to open the instrument panel. It shows
-   the analyzer, ESA-1; if the panel is collapsed to its title bar, click its **+**. Set Start
-   **0**, Stop **2 MHz**, RBW **10 kHz**, VBW **100 Hz**, Detector **RMS**, Trace
-   **average**, Ref **−60 dBm**, Scale **5 dB/div**. The green **RUN** in the title bar means it
-   is acquiring. If it reads **STOP**, click it.
+4. **The analyzer.** Click the **Oscilloscope** icon in the top bar to open the instrument panel. It
+   shows the analyzer, ESA-1; if the panel is collapsed to its title bar, click its **+**. Set Start
+   **0**, Stop **2 MHz**, RBW **10 kHz**, VBW **100 Hz**, Detector **RMS**, Trace **average**, Ref
+   **−60 dBm**, Scale **5 dB/div**. The green **RUN** in the title bar means it is acquiring. If it
+   reads **STOP**, click it.
 
 The measurement box under the screen shows the **Median level**: on a noise floor, that is the
 noise power in one resolution bandwidth. Press **Clear trace** after every change so the

@@ -1,6 +1,6 @@
 // Laptop consoles. Every process the server runs (a party, or an analysis task) is assigned to a
 // laptop; the drawer shows one tab per laptop and, inside it, that laptop's processes.
-import { esc } from './util.js';
+import { esc, press } from './util.js';
 
 const MAX_LINES = 2000;
 export const STATUS_COLOR = { idle: '#34d399', running: '#22d3ee', starting: '#fbbf24', error: '#f87171', stopped: '#64748b' };
@@ -116,14 +116,14 @@ export class ConsoleDrawer {
     else if (!this.procsOf(this.activeLaptop).some((p) => p.name === this.activeProc)) this.activeProc = this.procsOf(this.activeLaptop)[0]?.name ?? null;
     this.el.hidden = false;
     document.getElementById('viewport').classList.add('has-console');
-    this.btn.classList.add('on');
+    press(this.btn, true);
     this.renderTabs();
     this.renderActive(true);
   }
   close() {
     this.el.hidden = true;
     document.getElementById('viewport').classList.remove('has-console');
-    this.btn.classList.remove('on');
+    press(this.btn, false);
   }
   toggle() { this.el.hidden ? this.open() : this.close(); }
 
@@ -131,7 +131,7 @@ export class ConsoleDrawer {
     const n = this.procs.size;
     this.badge.hidden = this.laptops.size === 0;
     this.badge.textContent = this.laptops.size;
-    this.btn.title = n ? `${this.laptops.size} laptop${this.laptops.size > 1 ? 's' : ''}, ${n} process${n > 1 ? 'es' : ''}` : 'Laptops (start the server with --protocol or --analysis)';
+    this.btn.dataset.tip = n ? `${this.laptops.size} laptop${this.laptops.size > 1 ? 's' : ''}, ${n} process${n > 1 ? 'es' : ''}: their output and controls` : 'None yet: start the server with --protocol or --analysis';
     const worst = (procs) => procs.some((p) => p.status === 'error') ? 'error' : procs.some((p) => p.status === 'running') ? 'running' : procs.some((p) => p.status === 'idle') ? 'idle' : procs.some((p) => p.status === 'starting') ? 'starting' : 'stopped';
     this.tabs.innerHTML = [...this.laptops.values()].map((l) => {
       const procs = this.procsOf(l.name);

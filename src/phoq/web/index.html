@@ -34,19 +34,42 @@
         </div>
       </div>
       <div class="actions">
-        <button id="btn-2d" class="toggle" title="Show the setup as a 2D schematic instead of the 3D lab" aria-controls="schematic" aria-pressed="false">2D</button>
-        <button id="btn-flow" class="toggle on" title="Show light traveling in the fibers">Light flow</button>
-        <button id="btn-scope" class="toggle on" title="Show or hide the oscilloscope window">Oscilloscope</button>
-        <button id="btn-console" class="toggle" title="Laptops">Laptops <span id="console-count" class="badge" hidden>0</span></button>
-        <button id="btn-inspector" class="toggle on" title="Show or hide the inspector (I)" aria-controls="inspector" aria-expanded="true">Inspector</button>
-        <button id="btn-table" title="Choose the optical table size" aria-haspopup="dialog" aria-expanded="false">
-          <svg viewBox="0 0 20 14" width="16" height="12" aria-hidden="true"><rect x="1" y="1" width="18" height="12" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><g fill="currentColor" opacity=".7"><circle cx="5" cy="5" r=".9"/><circle cx="10" cy="5" r=".9"/><circle cx="15" cy="5" r=".9"/><circle cx="5" cy="9" r=".9"/><circle cx="10" cy="9" r=".9"/><circle cx="15" cy="9" r=".9"/></g></svg>
-          <span id="table-size">1.5 × 0.9 m</span>
+        <!-- Icons only: tooltip.js shows a button's name (aria-label), its key and what it does (data-tip; data-off
+             says why it is disabled). The Help window lists the same icons with their names. -->
+        <button id="btn-2d" class="icon toggle" aria-label="2D" data-tip="Show the setup as a schematic instead of the 3D lab" aria-controls="schematic" aria-pressed="false">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4.5" width="7" height="6" rx="1.2"/><rect x="14.5" y="4.5" width="7" height="6" rx="1.2"/><rect x="8.5" y="15" width="7" height="6" rx="1.2"/><path d="M9.5 7.5h5M12 7.5V15"/></svg>
         </button>
-        <button id="btn-layout" title="Re-arrange the parts along the light path">Auto layout</button>
-        <button id="btn-view" title="Reset the camera">Reset view</button>
-        <button id="btn-export" title="Save the setup as an image, a schematic, a script or a bill of materials" aria-haspopup="menu" aria-expanded="false" aria-controls="export-menu">Export <span aria-hidden="true">▾</span></button>
-        <button id="btn-help" class="icon" title="Help (H)">?</button>
+        <button id="btn-flow" class="icon toggle on" aria-label="Light flow" data-tip="Show light traveling in the fibers" data-off="Only in the 3D lab" aria-pressed="true">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12c1-4.4 3-4.4 4 0s3 4.4 4 0 3-4.4 4 0h7M18 8.5l3.5 3.5-3.5 3.5"/></svg>
+        </button>
+        <i class="sep"></i>
+        <button id="btn-scope" class="icon toggle on" aria-label="Oscilloscope" data-tip="Show or hide the oscilloscope window" aria-pressed="true">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="14" rx="2"/><path d="M6 11c1.3-4.6 2.7-4.6 4 0s2.7 4.6 4 0 2.7-4.6 4 0M7 21h1.5M15.5 21H17"/></svg>
+        </button>
+        <button id="btn-console" class="icon toggle" aria-label="Laptops" data-tip="None yet: start the server with --protocol or --analysis" aria-pressed="false">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="5" width="15" height="10.5" rx="1.6"/><path d="M2 19h20"/></svg>
+          <span id="console-count" class="badge" hidden>0</span>
+        </button>
+        <button id="btn-inspector" class="icon toggle on" aria-label="Inspector" aria-keyshortcuts="I" data-tip="Show or hide the panel with the selected part's settings" aria-controls="inspector" aria-expanded="true">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M13.5 4.5v15M16.5 8.5h1.6M16.5 12h1.6M16.5 15.5h1.6"/></svg>
+        </button>
+        <i class="sep"></i>
+        <button id="btn-table" class="icon" aria-label="Optical table" data-tip="Choose its size" data-off="Only in the 3D lab" aria-haspopup="dialog" aria-expanded="false">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5.5" width="20" height="13" rx="1.8"/><g class="dot"><circle cx="6.5" cy="9.8" r="1.1"/><circle cx="12" cy="9.8" r="1.1"/><circle cx="17.5" cy="9.8" r="1.1"/><circle cx="6.5" cy="14.2" r="1.1"/><circle cx="12" cy="14.2" r="1.1"/><circle cx="17.5" cy="14.2" r="1.1"/></g></svg>
+        </button>
+        <button id="btn-layout" class="icon" aria-label="Auto layout" data-tip="Re-arrange the parts along the light path" data-off="Only in the 3D lab">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12H5M10 12h4M19 12h2.5"/><rect x="5" y="9.5" width="5" height="5" rx="1"/><rect x="14" y="9.5" width="5" height="5" rx="1"/><path d="M12 2.5v4M10 4.8l2 2 2-2M12 21.5v-4M10 19.2l2-2 2 2"/></svg>
+        </button>
+        <button id="btn-view" class="icon" aria-label="Reset view" data-tip="Go back to the default view">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.2l9-7.4 9 7.4M5.5 9.5V20h13V9.5M10 20v-5.5h4V20"/></svg>
+        </button>
+        <i class="sep"></i>
+        <button id="btn-export" class="icon menu" aria-label="Export" data-tip="Save the setup as an image, a schematic, a script or a bill of materials" aria-haspopup="menu" aria-expanded="false" aria-controls="export-menu">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11.5M7.5 10.2l4.5 4.5 4.5-4.5M4 16v2.8a1.7 1.7 0 0 0 1.7 1.7h12.6a1.7 1.7 0 0 0 1.7-1.7V16"/></svg><span aria-hidden="true">▾</span>
+        </button>
+        <button id="btn-help" class="icon" aria-label="Help" aria-keyshortcuts="H" data-tip="How the lab works, and what these buttons do">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.4 9.5a2.6 2.6 0 1 1 3.8 2.3c-.8.45-1.2.95-1.2 1.9"/><circle class="dot" cx="12" cy="16.9" r="1"/></svg>
+        </button>
       </div>
     </header>
 
@@ -209,6 +232,8 @@
         <li><b>Measure.</b> Wire a detector's electrical output to an oscilloscope or photon counter (Inspector → Electrical connections). Traces are computed in Python and streamed here.</li>
       </ol>
       <p class="muted">The layout is automatic. Move parts to tidy up (remembered in this browser), or press <b>Auto layout</b>. <b>2D</b> shows the setup as a schematic instead.</p>
+      <h3>The buttons at the top</h3>
+      <ul id="help-bar"></ul>
       <h3>Inside the engine and the instruments</h3>
       <p class="muted">Animated walkthroughs of the engine running a setup, of each instrument's code, of a station reading its tagger, and of Bob finding Alice's clock in his time stamps, line by line, run on a real bench. They open in a new tab.</p>
       <ul class="walks">

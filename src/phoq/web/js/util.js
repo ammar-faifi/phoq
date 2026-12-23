@@ -113,6 +113,12 @@ export const snapToHole = (v) => Math.round((v - GRID / 2) / GRID) * GRID + GRID
 
 export const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
+/** Set a toggle button's state, for the eye and for a screen reader. */
+export function press(btn, on) {
+  btn.classList.toggle('on', on);
+  btn.setAttribute('aria-pressed', String(on));
+}
+
 /**
  * Holds a panel's rebuild while the user works in one of its controls. The lab's state
  * arrives on every change on the server, a party's AWG pattern each block among them, and a

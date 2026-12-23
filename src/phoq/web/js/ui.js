@@ -1,8 +1,9 @@
 // Side panels: toolbox (from the Python catalog), inspector (from each component's Param specs),
 // warnings, toasts, help and the server-connection banner. Every edit goes to the API.
-import { fmtSI, esc, wavelengthColor, fmtTable, TABLE, TABLES, TABLE_PRESETS, TABLE_LIMITS, connectorCss, EditGuard } from './util.js';
+import { fmtSI, esc, press, wavelengthColor, fmtTable, TABLE, TABLES, TABLE_PRESETS, TABLE_LIMITS, connectorCss, EditGuard } from './util.js';
 import { suggestTableSize } from './layout.js';
 import { NumBox, closeNumMenu } from './numfield.js';
+import { Tooltips } from './tooltip.js';
 
 const svg = (body) => `<svg viewBox="0 0 32 32" width="28" height="28" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
 export const ICONS = {
@@ -54,7 +55,7 @@ export class UI {
     this.lastWarn = '';
     this.throttle = new Map();
 
-    $('btn-flow').onclick = (e) => { lab.showFlow = !lab.showFlow; e.currentTarget.classList.toggle('on', lab.showFlow); };
+    $('btn-flow').onclick = (e) => { lab.showFlow = !lab.showFlow; press(e.currentTarget, lab.showFlow); };
     this.scopeBtn.onclick = () => this.showScope(document.getElementById('scope-panel').classList.contains('hidden'));
     this.inspectorBtn.onclick = () => this.toggleInspector();
     this.toggleInspector(!document.documentElement.classList.contains('no-inspector'));   // as the page loaded it
@@ -65,6 +66,8 @@ export class UI {
     $('btn-help').onclick = () => this.toggleHelp(true);
     $('help-close').onclick = () => this.toggleHelp(false);
     this.help.addEventListener('click', (e) => { if (e.target === this.help) this.toggleHelp(false); });
+    this.tooltips = new Tooltips(document.querySelector('.actions'));
+    this.buildLegend();
     $('offline-cmd').textContent = 'phoq serve examples/basic_link.py';
     this.setupToolboxDrawer();
     let seen = false;
@@ -194,8 +197,7 @@ export class UI {
 
   setTableSize({ w, d }) {
     const n = TABLES.length, parties = this.lab.parties.length > 1;
-    document.getElementById('table-size').textContent = n > 1 ? `${n} tables · ${fmtTable(w, d)}` : fmtTable(w, d);
-    document.getElementById('btn-table').title = `Choose the size of the optical table${n > 1 ? 's (one per party)' : ''}${parties ? ', and whether each party has its own' : ''}`;
+    document.getElementById('btn-table').dataset.tip = `${n > 1 ? `${n} tables, ${fmtTable(w, d)} each` : fmtTable(w, d)}. Choose another size${parties ? ', or whether each party has its own table' : ''}`;
     document.getElementById('table-pop-title').textContent = n > 1 ? 'Optical tables, one per party' : parties ? 'Optical table, shared by all parties' : 'Optical table';
     document.getElementById('table-each-row').hidden = !parties;
     document.getElementById('table-each').checked = n > 1;
@@ -214,13 +216,21 @@ export class UI {
   }
   setTitle(name) { document.getElementById('setup-name').textContent = name; }
 
+  /** The top bar's icons with their names, for the Help window: touch has no hover to show a tooltip. */
+  buildLegend() {
+    document.getElementById('help-bar').innerHTML = [...document.querySelectorAll('.actions > button')].map((b) => {
+      const key = b.getAttribute('aria-keyshortcuts');
+      return `<li>${b.querySelector('svg').outerHTML}${esc(b.getAttribute('aria-label'))}${key ? `<kbd>${esc(key)}</kbd>` : ''}</li>`;
+    }).join('');
+  }
+
   toggleHelp(show = this.help.classList.contains('hidden')) {
     this.help.classList.toggle('hidden', !show);
     if (!show) { try { localStorage.setItem('phoq.helpSeen2', '1'); } catch { /* ignore */ } }
   }
   showScope(show) {
     document.getElementById('scope-panel').classList.toggle('hidden', !show);
-    this.scopeBtn.classList.toggle('on', show);
+    press(this.scopeBtn, show);
   }
   /** Show or hide the inspector. It stays as set, also across reloads (remembered in this
    * browser): selecting a part neither opens it nor does anything close it but this toggle. */

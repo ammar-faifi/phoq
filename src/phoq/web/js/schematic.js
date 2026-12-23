@@ -2,6 +2,8 @@
 // (phoq.schematic), as Export → Schematic saves it; here it takes the lab's colors (style.css),
 // follows the setup as it changes, pans and zooms, and its parts and fibers can be selected.
 
+import { press } from './util.js';
+
 const MAX_FIT = 2.4;      // px per unit of the drawing: a small setup is not blown up beyond this
 const MAX_ZOOM = 14;
 const MARGIN = 28;        // px kept free around the drawing
@@ -47,8 +49,7 @@ export class SchematicView {
     this.shown = show;
     this.el.hidden = !show;
     this.lab.viewport.classList.toggle('flat', show);
-    this.btn.classList.toggle('on', show);
-    this.btn.setAttribute('aria-pressed', String(show));
+    press(this.btn, show);
     for (const id of ['btn-flow', 'btn-table', 'btn-layout']) document.getElementById(id).disabled = show;   // these only change the 3D scene
     try { localStorage.setItem('phoq.view', show ? '2d' : '3d'); } catch { /* storage unavailable */ }
     this.refresh();

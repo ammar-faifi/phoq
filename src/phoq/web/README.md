@@ -40,16 +40,20 @@ pass your own script that defines `setup`. To use another server, open the page 
 Moving or rotating parts (`R`) only changes the layout. That is remembered in this browser per
 setup, and **Auto layout** re-arranges everything along the light path.
 
+The buttons in the top bar are icons. Rest the pointer on one, or `Tab` to it, for a tooltip with
+its name, its key and what it does; when a button is off, the tooltip says why. The Help window
+(`H`) lists the icons with their names, also for a touch screen, which has no pointer to rest.
+
 The **Inspector** button in the top bar (or `I`) hides the inspector, and the 3D view takes its
 width. Unlike the toolbox it never opens or closes by itself: it stays as you set it, also after
 a reload, until you press the button again.
 
-The **table** button in the top bar picks the optical-table size: presets from a 0.9 × 0.6 m
-breadboard to a 4.8 × 1.8 m (16′ × 6′) table, or any custom width × depth from 600 × 450 mm to
-5000 × 2000 mm. By default the parts are re-arranged to use the new space. Untick that to keep
-them where they are; anything that no longer fits is pulled back onto the table. **Fit to
-setup** sizes the table to the current layout, in 5 cm steps, with the laptops and the
-instruments on its shelf in one row each, 4 cm apart. A setup you open for the first time gets
+The **Optical table** button in the top bar picks the table's size, which its tooltip shows:
+presets from a 0.9 × 0.6 m breadboard to a 4.8 × 1.8 m (16′ × 6′) table, or any custom width ×
+depth from 600 × 450 mm to 5000 × 2000 mm. By default the parts are re-arranged to use the new
+space. Untick that to keep them where they are; anything that no longer fits is pulled back onto
+the table. **Fit to setup** sizes the table to the current layout, in 5 cm steps, with the laptops
+and the instruments on its shelf in one row each, 4 cm apart. A setup you open for the first time gets
 the standard 1.5 × 0.9 m table, or that size where the setup needs more, and each setup
 remembers its table. On a narrower table the shelf's instruments move closer together, down to
 1 cm apart; instruments and laptops that still don't fit go on boards added above, the laptops'
@@ -59,7 +63,7 @@ The **2D** button shows the setup as a schematic in place of the 3D scene, the o
 **Export → Schematic** saves, in the lab's colors. It follows the setup as it changes. Click a
 part or a fiber to select it: the inspector, `Del` and `Space` work as in 3D. Drag to pan, and
 use the wheel to zoom; **Reset view** shows all of it again. The view stays as you set it, also
-after a reload. **Light flow**, the table button and **Auto layout** only change the 3D scene, so
+after a reload. **Light flow**, **Optical table** and **Auto layout** only change the 3D scene, so
 they are off in the meantime. The server draws the schematic, with a frame for each party it
 runs; [docs/README.md](../../../docs/README.md#schematic) explains its layout and symbols.
 
@@ -99,6 +103,7 @@ js/scope.js         scope display (also the 3D screen texture) and scope window
 js/interaction.js   picking, dragging, port snapping, keyboard, toolbox drops
 js/ui.js            toolbox, generated inspector, table and Export menus, warnings, toasts, help
 js/numfield.js      number boxes: typed values with units, ▾ common values, limits refused
+js/tooltip.js       the top bar's tooltips: each icon's name, key and what it does
 js/schematic.js     the 2D view: the server's schematic, panned, zoomed and selected in
 js/scene.js         renderer, camera, lights, tables, shelves, the image export
 js/textures.js      procedural canvas textures

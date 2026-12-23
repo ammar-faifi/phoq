@@ -66,12 +66,12 @@ time, which its software selects from 1 µs to 3 ms. The preset's 100 µs is the
 the datasheet quotes the dark count rate; this bench uses 40 µs. Under **Electrical
 connections**, the detector's **SMA click out** goes to the analyzer's input, `ESA.inp`.
 
-The instrument panel shows the analyzer, ESA; if it is hidden, click **Oscilloscope** in the top
-bar. If it covers a part you want to select, drag it aside by its title bar, or click its **–** to
-fold it to the title bar and its **+** to open it again. Its settings are Start **49.87** MHz,
-Stop **50.13** MHz, RBW **1 kHz**, VBW **Auto**, Detector **RMS**, Trace **average**, Count
-**100**, Ref **0 dBm** and Scale **10 dB/div**: a ±130 kHz view around the laser's 50 MHz clock,
-in 1601 display points.
+The instrument panel shows the analyzer, ESA; if it is hidden, click the **Oscilloscope** icon in
+the top bar. If it covers a part you want to select, drag it aside by its title bar, or click its
+**–** to fold it to the title bar and its **+** to open it again. Its settings are Start **49.87**
+MHz, Stop **50.13** MHz, RBW **1 kHz**, VBW **Auto**, Detector **RMS**, Trace **average**, Count
+**100**, Ref **0 dBm** and Scale **10 dB/div**: a ±130 kHz view around the laser's 50 MHz clock, in
+1601 display points.
 
 The measurement box under the screen shows the **Peak level** and **Peak at**, the tallest point
 of the trace, and the **Median level**: where noise covers most of the span, the noise power in one
