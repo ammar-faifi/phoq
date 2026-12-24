@@ -380,8 +380,12 @@ phoq run examples/mpqkd --analysis my_analysis.py --batches 20   # headless
 (time-ordered `(t, ch)` records), `counts`, `rates`, `coincidences(a, b)`, `t0`, `seq`. Bins run
 on from one batch to the next, so time stamps are absolute. From Python, `Session(setup).run(10)`
 does the same, and a script can run itself with `analysis.main("setup.py")` under
-`if __name__ == "__main__":`. `examples/analysis_pairing.py` computes Charlie's click statistics
-and the mode-pairing rate against Eq. (4) of the MP-QKD paper.
+`if __name__ == "__main__":`.
+
+[`examples/analysis_tasks.py`](../examples/analysis_tasks.py) is the one to start from: three short
+tasks (click rates, g²(0) and the dead time) with a small bench to run them on.
+`examples/analysis_pairing.py` computes Charlie's click statistics and the mode-pairing rate against
+Eq. (4) of the MP-QKD paper.
 
 **How tasks run.** Each task runs in its own worker process (`multiprocessing`, spawn): a thread
 would share the interpreter lock with the simulation and could not be stopped if the user's code
@@ -391,7 +395,8 @@ isolation, its own interpreter lock, a plain pipe for stdout/stderr that feeds t
 clean kill. **Restart** re-imports the script, so edits take effect without restarting the lab;
 the new process starts from nothing.
 A task that falls more than two batches behind has the next ones dropped, with a note in its
-console (the tagger's buffer overflowing). An exception is printed to the console and the worker
+console (the tagger's buffer overflowing). Only a headless run without a protocol waits for its
+tasks, so there every task gets every batch. An exception is printed to the console and the worker
 goes on with the next batch.
 
 In the virtual lab every process lives on a laptop (its party's, or the lab PC for plain tasks):

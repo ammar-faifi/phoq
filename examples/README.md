@@ -64,6 +64,7 @@ window walks through COW vacuum's reading line by line, under "Time stamps".
 | [vacuum_noise_qrng.py](vacuum_noise_qrng.py) | A quantum random number generator from vacuum fluctuations, digitized by the scope | [below](#quantum-random-numbers-from-vacuum-fluctuations) |
 | [clock_sync.py](clock_sync.py) | Alice's clock and the delay recovered from single-photon time stamps | [below](#clock-and-frame-synchronization-from-time-stamps) |
 | [clock_sync_dli.py](clock_sync_dli.py) | The same at 1 GHz on three SPADs: a direct line, and a DLI's bright and dark lines, each with its own pattern | [below](#three-spads-behind-a-dli-at-1-ghz) |
+| [analysis_tasks.py](analysis_tasks.py) | Your own analysis beside a bench: three short `@task` functions find the click rates, g²(0) and the dead time of two detectors behind a coupler | [Post-processing clicks with your own script](../docs/README.md#post-processing-clicks-with-your-own-script) |
 | [analysis_pairing.py](analysis_pairing.py) | An analysis script on Charlie's clicks: the mode-pairing rate against Eq. (4) of the paper | [Post-processing clicks with your own script](../docs/README.md#post-processing-clicks-with-your-own-script) |
 
 ## Delay-line interferometer: DPSK and the COW monitoring line
