@@ -95,7 +95,7 @@ class Alice(Party):
         sent = kind[idx]
         decoy = sent >= DECOY1
         kept = np.flatnonzero(~decoy)  # positions among Bob's data-line events
-        sample = kept[self.rng.random(kept.size) < self.params.sample_fraction]
+        sample = kept[self.post_rng.random(kept.size) < self.params.sample_fraction]
         dropped = flags_of(msg.dropped, kind.size)  # none unless all_open
         monitor = monitor_table(kind, msg.mon, msg.det, dropped)
         boundary = boundary_counts(kind, msg.edge0, msg.edge1)

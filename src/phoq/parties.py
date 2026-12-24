@@ -22,6 +22,12 @@ records the block, hands the time-tagger batch to the party owning the tagger
 ``receive(message)``. Printed output goes to the party's laptop console in the virtual
 lab; ``report(**values)`` shows live read-outs.
 
+A party has two random generators, so that a seed repeats a run: ``self.rng`` for what
+it draws in ``prepare`` and ``measure``, and ``self.post_rng`` for what it draws in
+``receive``, such as a check sample. Messages come sooner in one run and later in
+another, and must not shift the random numbers of the pulses. ``tests/test_blocks.py``
+checks this for every protocol in ``examples``.
+
 Write each party in its own file and load them with ``--party alice.py``, or bundle a
 protocol as a package exposing ``PARTIES`` and ``build()`` and use ``--protocol
 examples/mpqkd``.
@@ -396,6 +402,15 @@ class Party:
         self.hw = hw
         self.net = net
         self.rng = rng
+        """Random numbers for ``prepare`` and ``measure``. These come block by block, so
+        with a seed they draw the same numbers in every run."""
+
+        self.post_rng = rng.spawn(1)[0]
+        """Random numbers for the post-processing, in ``receive``. A message comes
+        before or after the next ``prepare``, depending on how busy the computer is.
+        Drawing from ``rng`` it would shift the next block's pulses in one run and not
+        in another, and a seed would no longer repeat a run."""
+
         self._report = report
 
     # ---- hooks -----------------------------------------------------------------------
@@ -416,7 +431,8 @@ class Party:
         instruments."""
 
     def receive(self, msg: Message) -> None:
-        """Classical channel: a message from another party."""
+        """Classical channel: a message from another party. Draw random numbers from
+        ``self.post_rng`` here, never from ``self.rng``."""
 
     def restarted(self, peer: str) -> None:
         """Classical channel: another party has been started again, and this is called
@@ -424,7 +440,8 @@ class Party:
         what the two of you had begun together, or you wait for it forever."""
 
     def idle(self) -> None:
-        """Called regularly when nothing else is pending."""
+        """Called regularly when nothing else is pending. How often differs from run to
+        run, so a seed can't repeat what is drawn at random here."""
 
     # ---- helpers ---------------------------------------------------------------------
     def report(self, **readouts) -> None:

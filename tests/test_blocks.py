@@ -59,7 +59,11 @@ from phoq.parties import (
 from phoq.server import LabSession, create_app
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
-PROTOCOLS = ("mpqkd", "bb84", "cow", "cow_vacuum")
+PROTOCOLS = sorted(
+    init.parent.name
+    for init in EXAMPLES.glob("*/__init__.py")
+    if "PARTIES" in init.read_text(encoding="utf-8")
+)
 OPAQUE = (
     type,
     types.ModuleType,
@@ -373,6 +377,47 @@ def test_a_bench_that_cant_be_copied_waits_for_its_blocks_and_says_so():
     del lab.setup["VOA-1"].link
     lab.experiment.poll()
     assert not any("waits for every block" in text for text in warnings())
+
+
+# ---- a seed repeats a run ------------------------------------------------------------
+QUICK = {
+    "bb84": lambda m: m.build(pulses=20_000, eve=False),
+    "cow": lambda m: m.build(slots=60_000, eve=False),
+    "cow_vacuum": lambda m: m.build(m.COWParams(mu=0.5), slots=60_000),
+    "mpqkd": lambda m: m.build(m.MPQKDParams(distance=10e3), rounds=100_000),
+}
+"""Small benches on which every block still has something to sift. A protocol that is
+not here runs on its own ``build()``."""
+
+
+@pytest.mark.parametrize("name", PROTOCOLS)
+def test_a_seed_repeats_a_run_whenever_the_messages_come(name):
+    """A party prepares the next block before it hears about the last one, as when the
+    lab runs straight on, or after it, as when the others are quicker. It must say the
+    same in both: see ``Party.post_rng`` if a new protocol fails here."""
+    protocol, said = load_protocol(EXAMPLES / name), []
+    for heard_first in (False, True):
+        setup = QUICK.get(name, lambda m: m.build())(protocol)
+        run = Experiment(setup, protocol.PARTIES, seed=8)
+        run.start()
+        try:
+            for block in (1, 2, 3):
+                play(run, block)
+                if heard_first or block == 3:
+                    assert all(w.wait_idle() for w in run.workers)
+                    assert run.wait_quiet(0.4)
+        finally:
+            run.stop()
+        said.append(
+            {
+                w.name: sorted(
+                    line for line in w.lines if not line.startswith(("──", "listening"))
+                )
+                for w in run.party_workers
+            }
+        )
+    assert min(map(len, said[0].values())) > 3
+    assert said[0] == said[1]
 
 
 # ---- the lab's loops -----------------------------------------------------------------

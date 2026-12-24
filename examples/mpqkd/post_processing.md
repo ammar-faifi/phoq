@@ -71,9 +71,9 @@ if __name__ == "__main__":  # the parties start processes of their own
 The stations talk while the lab records the next blocks, yet a rerun with the same seed gives the
 same numbers, line for line. Three choices in `station.py` make that so:
 
-- Alice draws the Cascade and hash seeds, Bob the tag seeds. Each station draws them from a
-  generator of its own, spawned from the one that draws its pulses, so a seed drawn early or late
-  never shifts a pulse.
+- Alice draws the Cascade and hash seeds, Bob the tag seeds. Each station draws them from its
+  `post_rng`, the second random generator that every party has for its post-processing, and never
+  from the one that draws its pulses. So a seed drawn early or late never shifts a pulse.
 - A chunk takes the oldest pooled blocks until it holds 1,000 bits.
 - Privacy amplification is sized on the tally up to the last block of the chunks it hashes.
 

@@ -32,7 +32,7 @@ leaked and subtracted.
 
 A seeded run comes out the same however the messages interleave with the lab's blocks:
 the public seeds of the post-processing (Cascade, tag, Toeplitz) come from a generator
-of their own, spawned from the station's, so they never shift the pulses' draws; a
+of their own (``Party.post_rng``), so they never shift the pulses' draws; a
 chunk takes the oldest pooled blocks until it holds ``chunk_bits``; and privacy
 amplification is sized on the tally up to the last block of the chunks it hashes.
 """
@@ -89,8 +89,6 @@ class Station(Party):
     # ---- lifecycle -------------------------------------------------------------------
     def setup(self) -> None:
         p = self.params
-        # the post-processing's public seeds: a stream apart from the pulses' draws
-        self.post_rng = self.rng.spawn(1)[0]
         self.blocks: dict[int, dict] = {}
         self.laser = (
             0.0,

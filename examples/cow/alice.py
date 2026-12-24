@@ -89,7 +89,7 @@ class Alice(Party):
         sent = kind[idx]
         decoy = sent == DECOY
         kept = np.flatnonzero(~decoy)  # positions among Bob's detections
-        sample = kept[self.rng.random(kept.size) < self.params.sample_fraction]
+        sample = kept[self.post_rng.random(kept.size) < self.params.sample_fraction]
         monitor = monitor_counts(kind, msg.dm1, msg.dm2)
         st.update(
             idx=idx,

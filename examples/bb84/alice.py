@@ -108,7 +108,7 @@ class Alice(Party):
         zmu = keep & (basis_d == B_Z) & (label_d == I_MU)  # Z-μ detections: the key
         pos = np.flatnonzero(zmu)
         # disclosed for E_μ^Z
-        sample = pos[self.rng.random(pos.size) < p.sample_fraction]
+        sample = pos[self.post_rng.random(pos.size) < p.sample_fraction]
         st["sift"] = dict(
             sent=sent,
             keep=keep,
