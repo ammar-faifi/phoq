@@ -52,7 +52,6 @@ from phoq.parties import (
     Message,
     Party,
     PartyWorker,
-    free_port,
     load_parties,
     load_protocol,
 )
@@ -582,9 +581,13 @@ def test_the_others_go_on_without_a_party_and_with_it_again(tmp_path):
         until(lambda: ping.done == 5)
         told = [line for line in ping.lines if line.startswith("ConnectionError")]
         assert len(told) == 3 and "PONG is not listening" in told[0]
-        pong.start()
-        play(run, 7)
-        until(lambda: ping.result == {"heard": "[0, 1, 'PONG anew', 5, 6]"})
+        # another program takes its port meanwhile, so it comes back on a new one
+        before = pong.address
+        with socket.create_server(before):
+            pong.start()
+            play(run, 7)
+            until(lambda: ping.result == {"heard": "[0, 1, 'PONG anew', 5, 6]"})
+        assert pong.address != before
 
 
 def test_late_messages_of_the_old_process_dont_count_for_the_new_one():
@@ -596,22 +599,28 @@ def test_late_messages_of_the_old_process_dont_count_for_the_new_one():
         is_alive = staticmethod(lambda: False)
 
     asked = []
-    worker = PartyWorker(Nobody, {"NOBODY": (HOST, 0)}, KEY, lambda *a: asked.append(a))
+    worker = PartyWorker(Nobody, ("NOBODY",), 0, KEY, lambda *a: asked.append(a))
     worker.out_q, worker.reply_q, worker.status = queue.Queue(), queue.Queue(), "idle"
     late = queue.Queue()
     for q in (late, worker.out_q):
         q.put(("line", "last words"))
         q.put(("hw", 1, "set", "VOA-1", (), {"attenuation_db": 3.0}))
         q.put(("prepared", 7, 100))
+        q.put(("listening", (HOST, 5551)))
         q.put(("result", {"key": 5}))
         q.put(("done", 6, None, "error"))
     worker._drain(Ended, late)
     assert list(worker.lines) == ["last words"] and not asked
     assert (worker.prepared, worker.result, worker.done) == (None, None, 0)
+    assert worker.address is None
     assert worker.status == "idle" and worker.reply_q.empty()
     worker._drain(Ended, worker.out_q)  # the new one's do
     assert len(asked) == 1 and worker.reply_q.get_nowait()[:2] == (1, True)
     assert (worker.prepared, worker.result, worker.done) == ((7, 100), {"key": 5}, 1)
+    assert worker.address == (HOST, 5551)
+    worker.reset()  # and nothing of this counts for the one after it
+    assert (worker.prepared, worker.result, worker.done) == (None, None, 0)
+    assert worker.address is None
 
 
 def test_a_restart_lets_the_party_finish_and_the_lab_go_on(tmp_path):
@@ -800,6 +809,15 @@ def test_a_script_doesnt_wait_long_for_a_tagger(tmp_path, monkeypatch):
 
 
 # ---- the classical channel -----------------------------------------------------------
+def channel(name: str, book: dict, port: int = 0) -> ClassicalChannel:
+    """A party's classical channel, in this process. ``book`` stands in for the lab: who
+    listens where."""
+    names = ("EVE", "ALICE", "BOB")
+    net = ClassicalChannel(name, names, KEY, port, lambda peer: (True, book.get(peer)))
+    book[name] = net.address
+    return net
+
+
 def heard(channel: ClassicalChannel, count: int = 1) -> list[tuple]:
     """The next messages: who sent each, its topic, and whether it is the first of a
     new process."""
@@ -808,16 +826,58 @@ def heard(channel: ClassicalChannel, count: int = 1) -> list[tuple]:
     return [(m.sender, m.topic, m._restarted) for m in got]
 
 
-def addresses(*names: str) -> dict:
-    return {name: (HOST, free_port(0)) for name in names}
+def test_a_party_gets_the_port_it_asks_for_or_a_free_one():
+    with socket.create_server((HOST, 0)) as other:
+        port = other.getsockname()[1]
+        alice = channel("ALICE", {}, port)
+        assert alice.address[0] == HOST and alice.address[1] != port
+    bob = channel("BOB", {}, port)
+    assert bob.address == (HOST, port)
+
+
+def test_two_runs_that_start_together_keep_to_themselves(tmp_path):
+    """Their parties ask for the same ports in the same moment. Every one gets a port,
+    and its messages stay within its run."""
+    script = """
+    class Ping(Party):
+        name = 'PING'; instruments = ('CNT-1',)
+        def measure(self, batch):
+            self.net.send('PONG', 'ball', block=batch.seq, clicks=batch.counts['ch1'])
+        def receive(self, msg):
+            self.report(**{str(msg.block): msg.clicks})
+    class Pong(Party):
+        name = 'PONG'
+        def receive(self, msg):
+            self.net.send('PING', 'back', block=msg.block, clicks=msg.clicks)
+    """
+    classes = script_parties(tmp_path, script)
+    runs = [Experiment(click_bench(2_000), classes, seed=seed) for seed in (1, 2)]
+    try:
+        with ThreadPoolExecutor(2) as beside:
+            list(beside.map(Experiment.start, runs))
+        workers = [w for run in runs for w in run.party_workers]
+        assert all(w.alive for w in workers), [list(w.lines) for w in workers]
+        assert len({w.port for w in workers}) == 4
+        for a, b in zip(*(run.party_workers for run in runs), strict=True):
+            assert a.asks_for == b.asks_for  # which one of them can have at most
+            assert any("is not free" in line for line in (*a.lines, *b.lines))
+        for run in runs:
+            clicks = {}
+            until(lambda: clicks.update(run.poll() or {}) or run.block == 1)
+            ping, _ = run.party_workers
+            until(lambda: ping.result is not None)
+            assert ping.result == {"0": clicks["CNT-1"].counts["ch1"]}
+    finally:
+        for run in runs:
+            run.stop()
 
 
 def test_a_restarted_party_gets_every_message():
     """The first one too: a socket takes it without a word although nobody is left to
     read it."""
-    peers = addresses("ALICE", "BOB")
-    old = Listener(peers["ALICE"], authkey=KEY)
-    bob = ClassicalChannel("BOB", peers, KEY)
+    old = Listener((HOST, 0), authkey=KEY)
+    book = {"ALICE": old.address}
+    bob = channel("BOB", book)
     with ThreadPoolExecutor(1) as beside:
         came = beside.submit(old.accept)
         bob.send("ALICE", "one")
@@ -825,7 +885,7 @@ def test_a_restarted_party_gets_every_message():
     assert pickle.loads(conn.recv_bytes()).topic == "one"
     conn.close()
     old.close()
-    alice = ClassicalChannel("ALICE", peers, KEY)
+    alice = channel("ALICE", book)
     bob.send("ALICE", "two")
     bob.send("ALICE", "three")
     assert heard(alice, 2) == [("BOB", "two", False), ("BOB", "three", False)]
@@ -833,14 +893,14 @@ def test_a_restarted_party_gets_every_message():
 
 def test_a_message_gets_through_to_a_party_that_leaves_right_then():
     """As it accepts the connection, and between the look at it and the message."""
-    peers = addresses("ALICE", "BOB")
-    bob = ClassicalChannel("BOB", peers, KEY)
-    leaving = socket.create_server(peers["ALICE"])
+    leaving = socket.create_server((HOST, 0))
+    book = {"ALICE": leaving.getsockname()}
+    bob = channel("BOB", book)
     with ThreadPoolExecutor(1) as beside:
         sent = beside.submit(bob.send, "ALICE", "one")
         leaving.accept()[0].close()
         leaving.close()
-        alice = ClassicalChannel("ALICE", peers, KEY)
+        alice = channel("ALICE", book)
         sent.result(10)
     assert heard(alice) == [("BOB", "one", False)]
     bob.conns["ALICE"].send_bytes = broken
@@ -855,24 +915,22 @@ def broken(*args):
 def test_a_message_waits_for_a_party_that_starts_not_for_a_stopped_one():
     """The lab says which it is. A restart looks like a stop for a moment, between its
     two processes, so one "no" isn't enough."""
-    peers, answers = addresses("ALICE", "BOB"), [False, False]
-    bob = ClassicalChannel("BOB", peers, KEY, lambda peer: not answers or answers.pop())
+    bob = channel("BOB", {})
+    answers = [(False, None), (False, None)]
+    bob.find = lambda peer: answers.pop()
     with pytest.raises(ConnectionError, match="ALICE is not listening"):
         bob.send("ALICE", "hello?")
     assert not answers
-    answers += [True, False, True]
-    with ThreadPoolExecutor(1) as beside:
-        sent = beside.submit(bob.send, "ALICE", "hello")
-        until(lambda: not answers)
-        alice = ClassicalChannel("ALICE", peers, KEY)
-        sent.result(10)
-    assert heard(alice) == [("BOB", "hello", False)]
+    alice = channel("ALICE", {})
+    answers += [(True, alice.address), (True, None), (False, None), (True, None)]
+    bob.send("ALICE", "hello")
+    assert not answers and heard(alice) == [("BOB", "hello", False)]
 
 
 def test_a_broadcast_reaches_whoever_is_there(monkeypatch):
     monkeypatch.setattr(parties, "START_WAIT", 0.1)
-    peers = addresses("EVE", "ALICE", "BOB")
-    alice, bob = (ClassicalChannel(name, peers, KEY) for name in ("ALICE", "BOB"))
+    book = {}
+    alice, bob = channel("ALICE", book), channel("BOB", book)
     with pytest.raises(ConnectionError, match="EVE is not listening"):
         bob.broadcast("clicks")
     assert heard(alice) == [("BOB", "clicks", False)]
@@ -881,28 +939,28 @@ def test_a_broadcast_reaches_whoever_is_there(monkeypatch):
 def test_a_party_listens_on_whatever_touches_its_port():
     """A browser on the port the lab shows, a program with another key, a party that is
     stopped as it connects."""
-    peers = addresses("ALICE", "BOB")
-    alice = ClassicalChannel("ALICE", peers, KEY)
-    with socket.create_connection(peers["ALICE"]) as browser:
+    book = {}
+    alice = channel("ALICE", book)
+    with socket.create_connection(alice.address) as browser:
         browser.sendall(b"GET / HTTP/1.1\r\n\r\n")
-    socket.create_connection(peers["ALICE"]).close()
+    socket.create_connection(alice.address).close()
     with pytest.raises(Exception):
-        Client(peers["ALICE"], authkey=b"another").close()
-    bob = ClassicalChannel("BOB", peers, KEY)
+        Client(alice.address, authkey=b"another").close()
+    bob = channel("BOB", book)
     threading.Thread(target=bob.send, args=("ALICE", "hello"), daemon=True).start()
     assert heard(alice) == [("BOB", "hello", False)]
 
 
 def test_only_a_new_process_counts_as_restarted(capsys):
-    peers = addresses("ALICE", "BOB")
-    alice, bob = (ClassicalChannel(name, peers, KEY) for name in ("ALICE", "BOB"))
+    book = {}
+    alice, bob = channel("ALICE", book), channel("BOB", book)
     bob.send("ALICE", "one")
     bob._conn("ALICE").send_bytes(b"no message")  # complained about, and that is all
     bob.send("ALICE", "two")
     assert heard(alice, 2) == [("BOB", "one", False), ("BOB", "two", False)]
     assert "UnpicklingError" in capsys.readouterr().err
     bob.close()
-    bob = ClassicalChannel("BOB", peers, KEY)
+    bob = channel("BOB", book)
     bob.send("ALICE", "three")
     bob.send("ALICE", "four")
     assert heard(alice, 2) == [("BOB", "three", True), ("BOB", "four", False)]

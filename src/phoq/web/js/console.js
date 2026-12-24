@@ -88,7 +88,8 @@ export class ConsoleDrawer {
     }
     const prevNet = p.net;
     Object.assign(p, { kind: c.kind, laptop: c.laptop ?? 'LAB', status: c.status, batches: c.batches, dropped: c.dropped, result: c.result, file: c.file, sources: c.sources, net: c.net, port: c.port, host: c.host });
-    if (!this.laptops.has(p.laptop)) this.laptops.set(p.laptop, { name: p.laptop, kind: c.kind === 'party' ? 'party' : 'lab', port: c.port, host: c.host });
+    if (!this.laptops.has(p.laptop)) this.laptops.set(p.laptop, { name: p.laptop, kind: c.kind === 'party' ? 'party' : 'lab' });
+    if (c.kind === 'party') Object.assign(this.laptops.get(p.laptop), { port: c.port, host: c.host });   // a restarted party may get another port
     if (!this.activeLaptop) this.activeLaptop = p.laptop;
     if (!this.activeProc && p.laptop === this.activeLaptop) this.activeProc = p.name;
     if (c.full) p.lines = c.lines.slice(-MAX_LINES);

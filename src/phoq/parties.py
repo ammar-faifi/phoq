@@ -39,7 +39,6 @@ import math
 import pickle
 import queue
 import secrets
-import socket
 import sys
 import threading
 import time
@@ -70,19 +69,6 @@ START_WAIT = 20.0
 TAGGER_WAIT = 5.0
 """How long ``Experiment.run`` goes on while no time tagger records [s]: a party may have
 stopped its own for a moment."""
-
-
-def free_port(preferred: int) -> int:
-    """The preferred TCP port if nobody listens on it, else one the OS hands out."""
-    for port in (preferred, 0):
-        with socket.socket() as s:
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            try:
-                s.bind((HOST, port))
-                return s.getsockname()[1]
-            except OSError:
-                continue
-    raise OSError("no free TCP port on localhost")
 
 
 def _joined(names: list[str]) -> str:
@@ -159,6 +145,10 @@ class ClassicalChannel:
     are queued and handed to the party's ``receive``. Everything is sent in clear and
     counted in ``stats``.
 
+    A party listens on ``port`` or, when another program has it, such as a second run of
+    the same protocol, on any free one. So nobody knows a party's port before it
+    listens: whoever has a message for it asks the lab (``find``).
+
     A message waits for a party that is starting, or starting again. To one that is
     stopped it raises ``ConnectionError``, until that party is back.
     """
@@ -166,15 +156,19 @@ class ClassicalChannel:
     def __init__(
         self,
         me: str,
-        peers: dict[str, tuple[str, int]],
+        peers: tuple[str, ...],
         authkey: bytes,
-        running: Callable[[str], bool] = lambda peer: True,
+        port: int,
+        find: Callable[[str], tuple[bool, tuple[str, int] | None]],
     ):
         self.me = me
         self.peers = peers
+        """Every party of the run by name, this one too."""
+
         self.authkey = authkey
-        self.running = running
-        """Whether a party has a process: asked when it doesn't listen."""
+        self.find = find
+        """Whether a party has a process, and the address that it listens on, if it does
+        yet."""
 
         self.inbox: queue.Queue = queue.Queue()
         self.conns: dict[str, Any] = {}
@@ -192,14 +186,17 @@ class ClassicalChannel:
             "peers": {p: {"sent": 0, "recv": 0} for p in peers if p != me},
         }
         self.lock = threading.Lock()
-        self.listener = Listener(peers[me], family="AF_INET", authkey=authkey)
+        try:
+            self.listener = Listener((HOST, port), family="AF_INET", authkey=authkey)
+        except OSError:
+            self.listener = Listener((HOST, 0), family="AF_INET", authkey=authkey)
         threading.Thread(
             target=self._accept_loop, name=f"{me}-listener", daemon=True
         ).start()
 
     @property
     def address(self) -> tuple[str, int]:
-        return self.peers[self.me]
+        return self.listener.address
 
     def _accept_loop(self) -> None:
         while not self.closed:
@@ -246,23 +243,23 @@ class ClassicalChannel:
                 raise KeyError(
                     f"{self.me}: unknown party {peer!r} (known: {sorted(self.peers)})"
                 )
-            deadline, stopped = time.monotonic() + START_WAIT, 0
-            while True:
-                try:
-                    conn = Client(
-                        self.peers[peer], family="AF_INET", authkey=self.authkey
-                    )
-                    break
-                except OSError, EOFError:
-                    # a restart is between two processes for a moment, so ask twice
-                    stopped = 0 if self.running(peer) else stopped + 1
-                    if stopped > 1 or time.monotonic() > deadline:
-                        raise ConnectionError(
-                            f"{self.me}: {peer} is not listening on {self.peers[peer]}"
-                        ) from None
-                    time.sleep(0.1)
-            self.conns[peer] = conn
+            conn = self.conns[peer] = self._connect(peer)
         return conn
+
+    def _connect(self, peer: str):
+        deadline, stopped = time.monotonic() + START_WAIT, 0
+        while True:
+            running, address = self.find(peer)
+            if running and address:
+                try:
+                    return Client(address, family="AF_INET", authkey=self.authkey)
+                except OSError, EOFError:
+                    pass  # it is just leaving
+            # a restart is between two processes for a moment, so ask twice
+            stopped = 0 if running else stopped + 1
+            if stopped > 1 or time.monotonic() > deadline:
+                raise ConnectionError(f"{self.me}: {peer} is not listening")
+            time.sleep(0.1)
 
     def _drop(self, peer: str) -> None:
         self.conns.pop(peer).close()
@@ -322,7 +319,7 @@ class ClassicalChannel:
 # ---- the hardware link ---------------------------------------------------------------
 class Hardware:
     """Proxy to this station's instruments in the lab (request/reply over the worker's
-    pipe). The lab also answers on it which parties are running."""
+    pipe). The lab also answers on it where the other parties are."""
 
     def __init__(self, out_q, reply_q, allowed: tuple[str, ...]):
         self.out_q, self.reply_q, self.allowed = out_q, reply_q, tuple(allowed)
@@ -359,9 +356,10 @@ class Hardware:
         rate)``."""
         return self._request("call", instrument, method, *args, **kw)
 
-    def running(self, party: str) -> bool:
-        """Whether a party's process is running or starting."""
-        return self._ask("running", party)
+    def find(self, party: str) -> tuple[bool, tuple[str, int] | None]:
+        """Whether a party's process is running or starting, and the address of its
+        classical channel, None before it listens."""
+        return self._ask("find", party)
 
 
 # ---- the party -----------------------------------------------------------------------
@@ -372,7 +370,8 @@ class Party:
 
     name: ClassVar[str] = "PARTY"
     port: ClassVar[int] = 0
-    """Classical-channel port (0: BASE_PORT + index)."""
+    """Classical-channel port that the party asks for (0: BASE_PORT + index). When
+    another program has it, the party gets a free one. Its laptop shows which."""
 
     instruments: ClassVar[tuple[str, ...]] = ()
     """Lab instruments this station owns."""
@@ -496,7 +495,7 @@ def load_protocol(name: str):
 
 # ---- the party's process -------------------------------------------------------------
 def _party_main(
-    source: str, clsname: str, peers: dict, authkey: bytes, seed, reply_q, in_q, out_q
+    source: str, clsname: str, peers, port: int, authkey, seed, reply_q, in_q, out_q
 ) -> None:
     sys.stdout = sys.stderr = QueueWriter(out_q)
     net = None
@@ -506,7 +505,8 @@ def _party_main(
         pool = PARTY_REGISTRY[before:] or PARTY_REGISTRY
         cls = next(c for c in pool if c.__name__ == clsname or c.name == clsname)
         hw = Hardware(out_q, reply_q, cls.instruments)
-        net = ClassicalChannel(cls.name, peers, authkey, hw.running)
+        net = ClassicalChannel(cls.name, peers, authkey, port, hw.find)
+        out_q.put(("listening", net.address))
         rng = np.random.default_rng(seed)
         party = cls(hw, net, rng, lambda readouts: out_q.put(("result", readouts)))
         party.setup()
@@ -516,11 +516,11 @@ def _party_main(
         out_q.put(("status", "error"))
         return
     print(
-        f"listening on {net.address[0]}:{net.address[1]} · peers:"
-        f" {', '.join(p for p in peers if p != cls.name)}"
+        f"listening on {net.address[0]}:{net.address[1]}"
+        + (f" ({port} is not free)" if port not in (0, net.address[1]) else "")
+        + f" · peers: {', '.join(p for p in peers if p != cls.name)}"
     )
     sys.stdout.flush()
-    out_q.put(("ready", net.address[1]))
     out_q.put(("status", "idle"))
     last_stats, last_idle = None, 0.0
 
@@ -592,7 +592,8 @@ class PartyWorker(ProcessWorker):
     def __init__(
         self,
         cls: type[Party],
-        peers: dict,
+        peers: tuple[str, ...],
+        port: int,
         authkey: bytes,
         hw_handler,
         source: str | None = None,
@@ -605,7 +606,12 @@ class PartyWorker(ProcessWorker):
         self.hw_handler = hw_handler
         self.source = source or getattr(cls, "source", None) or cls.__module__
         self.seed = seed
-        self.port = peers[cls.name][1]
+        self.asks_for = port
+        """The port its process tries first."""
+
+        self.address: tuple[str, int] | None = None
+        """Where its process listens, once it does."""
+
         self.asked: tuple[int, int] | None = None
         """The block its process was last asked to prepare, and of how many pulses."""
 
@@ -621,10 +627,15 @@ class PartyWorker(ProcessWorker):
             self.source,
             self.cls.__name__,
             self.peers,
+            self.asks_for,
             self.authkey,
             self.seed,
             self.reply_q,
         )
+
+    @property
+    def port(self) -> int:
+        return self.address[1] if self.address else self.asks_for
 
     def extra(self) -> dict:
         return {
@@ -638,7 +649,7 @@ class PartyWorker(ProcessWorker):
 
     def reset(self) -> None:
         super().reset()
-        self.asked = self.prepared = None
+        self.asked = self.prepared = self.address = None
 
     def handle(self, msg: tuple) -> None:
         kind = msg[0]
@@ -654,8 +665,8 @@ class PartyWorker(ProcessWorker):
             self.prepared = msg[1:]
         elif kind == "net":
             self.net = msg[1]
-        elif kind == "ready":
-            self.status = "idle"
+        elif kind == "listening":
+            self.address = msg[1]
 
     def send_prepare(self, block: int, n: int) -> None:
         if self.alive:
@@ -713,15 +724,13 @@ class Experiment:
         self.authkey = authkey or secrets.token_bytes(16)
         self.blocks_ahead = blocks_ahead
         classes = list(PARTY_REGISTRY) if parties is None else list(parties)
-        peers = {
-            cls.name: (HOST, free_port(cls.port or BASE_PORT + i))
-            for i, cls in enumerate(classes)
-        }
+        peers = tuple(cls.name for cls in classes)
         sources = sources or {}
         self.party_workers = [
             PartyWorker(
                 cls,
                 peers,
+                cls.port or BASE_PORT + i,
                 self.authkey,
                 self._hw,
                 sources.get(cls.name),
@@ -771,8 +780,9 @@ class Experiment:
 
     # ---- hardware requests from the parties (run in the readers' threads) ------------
     def _hw(self, op: str, instrument: str, args, kw):
-        if op == "running":
-            return any(w.name == instrument and w.alive for w in self.party_workers)
+        if op == "find":
+            w = next(w for w in self.party_workers if w.name == instrument)
+            return w.alive, w.address
         with self.lock:
             comp = self.setup[instrument]
             if op == "get":
