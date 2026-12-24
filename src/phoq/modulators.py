@@ -16,7 +16,7 @@ from typing import ClassVar
 
 import numpy as np
 
-from .core import Component, FiberConnectors, Param, Transfer
+from .core import Component, FiberConnectors, Param, Transfer, kept
 from .units import db_to_t
 
 DRIVE_PORTS = ("rf", "bias")
@@ -130,6 +130,7 @@ class _Modulator(FiberConnectors, Component):
         """Complex field factor when nothing driving it is time-varying."""
         return complex(np.asarray(self.response([self.static_voltage()]))[0])
 
+    @kept
     def mean_factor(self) -> float:
         """Time-averaged power factor ``|response|²`` of the current drive
         (bias taken as DC)."""
@@ -484,6 +485,7 @@ class IQModulator(_Modulator):
             )
         )
 
+    @kept
     def mean_factor(self) -> float:
         """Time-averaged ``|E_out/E_in|²`` of the present drive
         (DC inputs taken at their mean). I and Q loaded as patterns of one length are
@@ -549,6 +551,10 @@ class _SwitchRoute:
     def __init__(self, switch: OpticalSwitch, crossed: bool):
         self.switch, self.crossed = switch, crossed
 
+    @property
+    def setup(self):
+        return self.switch.setup
+
     def drivers(self) -> list:
         return self.switch.drivers()
 
@@ -567,6 +573,7 @@ class _SwitchRoute:
     def factor(self, t_mod, t_emit) -> np.ndarray:
         return self.response(self.switch.drive_voltage(t_mod, t_emit))
 
+    @kept
     def mean_factor(self) -> float:
         return float(np.mean(np.abs(self.response(self.switch.drive_samples())) ** 2))
 

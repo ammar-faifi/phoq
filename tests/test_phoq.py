@@ -4,6 +4,7 @@ layer."""
 import base64
 import json
 import math
+import threading
 import time
 import warnings
 from pathlib import Path
@@ -1349,9 +1350,11 @@ def test_mpqkd_keyrate_estimate_reproduces_the_theory():
     )
 
 
-def test_relay_stage_re_encodes_within_the_block(tmp_path):
+@pytest.mark.parametrize("lock", [None, threading.RLock()], ids=["script", "lab"])
+def test_relay_stage_re_encodes_within_the_block(tmp_path, lock):
     """A stage-1 party's measure() runs before the stage-0 counters are recorded, so
-    what it programs from its clicks reaches the end station in the same block."""
+    what it programs from its clicks reaches the end station in the same block; also in
+    the lab, where each stage is computed on a copy of the bench."""
     from phoq.parties import Experiment
 
     script = tmp_path / "relay.py"
@@ -1385,7 +1388,8 @@ def test_relay_stage_re_encodes_within_the_block(tmp_path):
     s.connect(de.out, ce.ch1)
     relay, end = load_parties(script)
     assert relay.stage == 1 and end.stage == 0
-    w_relay, w_end = Experiment(s, [relay, end], seed=2).run(blocks=4, echo=False)
+    exp = Experiment(s, [relay, end], seed=2, lock=lock)
+    w_relay, w_end = exp.run(blocks=4, echo=False)
     assert w_relay.batches == 4 and w_end.batches == 4
     counts = {int(k): v for k, v in w_end.result.items()}
     assert counts[0] > 1000 and counts[2] > 1000 and counts[1] == 0 and counts[3] == 0

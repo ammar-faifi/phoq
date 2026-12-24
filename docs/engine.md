@@ -97,10 +97,16 @@ feed many acquisitions. Three callers drive the pipeline:
   oscilloscope frame per running scope. The frames keep a steady beat of 1/15 s; one that takes
   longer is followed by the next after 10 ms, in which edits get their turn. The lab's top bar shows
   the rate reached. A spectrum analyzer sweeps at most every max(0.2 s, 3 × its last sweep time),
-  and photon counters acquire once a second.
+  and photon counters acquire once a second unless a protocol runs.
 - **`Experiment`** (protocols): per block of pulses, every party programs its generators
   (`prepare`), the time tagger records the block with `acquire(start=block·slots)`, and the party
-  owning it receives the batch (`measure`).
+  owning it receives the batch (`measure`). In the lab the frames go on meanwhile: a block is
+  computed in a thread of its own, on a copy of the bench as it stood when the block began
+  (`Setup.copy()`), so an edit shows in the frames at once and counts from the next block. With a
+  relay station each stage has its own copy, so there an edit counts from the next stage. Of what
+  the block leaves on the copy's parts, the time tagger gets back where its stream stopped and the
+  dead time its detectors carry over (`PhotonCounter.resume()`). A bench with a part that can't be
+  copied waits for its blocks, and a warning in the lab names the part.
 
 ## 3. `trace()`: from components to paths
 
@@ -545,9 +551,10 @@ summed over the paths of each laser (different lasers add in power), with the mu
 The overlap is $e^{-r^2/8\sigma^2}$ for Gaussian pulses, with $r$ the delay modulo the period, and the
 overlap of the on-windows for OOK. For phase-randomized pulses it is zero between different pulses.
 Modulators enter with their exact complex factor when static, and with the square root of their
-mean power factor when driven. Two paths that pass driven modulators interfere only if they pass the
-same ones and have equal delays; otherwise they add in power. On an unbalanced Mach–Zehnder the
-steady state agrees
+mean power factor when driven. That mean runs over every symbol of a loaded pattern, so it is kept
+until anything in the setup changes (`kept()` in `core.py`). Two paths that pass driven modulators
+interfere only if they pass the same ones and have equal delays; otherwise they add in power. On an
+unbalanced Mach–Zehnder the steady state agrees
 with the time average of synthesized fields: 0.1085 mW against 0.1091 ± 0.0016 mW with a 300 m arm
 ($\gamma = 0.63$ at 100 kHz), and 0.268 against 0.274 ± 0.003 mW with 3 km ($\gamma = 0.01$).
 

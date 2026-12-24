@@ -20,6 +20,7 @@ import json
 import math
 import threading
 import time
+from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -44,6 +45,9 @@ FRAME_HZ = 15
 BREATH = 0.01
 """The least time between two frames [s]. An edit has to wait while a frame is computed,
 and gets its turn here even where the frames take longer than the beat."""
+
+BLOCK_PAUSE = 0.5
+"""From the end of a protocol's block to the start of the next [s]."""
 
 COUNTER_PERIOD = 1.0
 
@@ -152,6 +156,10 @@ class LabSession:
         self.save_path = save_path
         self.rng = np.random.default_rng(seed if seed is not None else setup.seed)
         self.clients: set[WebSocket] = set()
+        self.outbox: deque[dict] = deque()
+        """Messages that go out with the next frame: the counts of the protocol's blocks,
+        which run beside the frames, and their errors."""
+
         self.version = 0
         self.state_dirty = True
         self.save_at = 0.0
@@ -239,7 +247,8 @@ class LabSession:
             )
 
     def tick(self, with_counters: bool) -> list[dict]:
-        """One streaming step: state (if changed), report, scope frames, counters."""
+        """One streaming step: state (if changed), report, scope frames and, without a
+        protocol, the counters."""
         msgs = []
         elapsed = time.monotonic() - self.started
         with self.lock:
@@ -250,7 +259,12 @@ class LabSession:
                 self.setup.clock = elapsed
                 self.setup.clock_source = "wall clock"
             net = trace(self.setup)
-            msgs.append({"type": "report", "report": report(self.setup, net)})
+            rep = report(self.setup, net)
+            if self.experiment and self.experiment.held_up:
+                rep["warnings"].insert(
+                    0, {"level": "warn", "text": self.experiment.held_up}
+                )
+            msgs.append({"type": "report", "report": rep})
             for inst in self.setup.of_type(Oscilloscope):
                 frame = None
                 if inst.armed:  # single shot: one try per tick
@@ -273,11 +287,7 @@ class LabSession:
                     # long sweeps run less often
                     self.esa_next[inst.name] = now + max(0.2, 3 * took)
                     msgs.append({"type": "frame", "frame": res.to_json()})
-            if self.experiment:  # parties drive the blocks
-                if time.monotonic() - self.experiment.last_acquire >= 0.5:
-                    for res in (self.experiment.poll() or {}).values():
-                        msgs.append({"type": "counter", "counter": res.to_json()})
-            elif with_counters:
+            if self.experiment is None and with_counters:
                 for inst in self.setup.of_type(PhotonCounter):
                     if inst.running and any(p.peer for p in inst.ports.values()):
                         res = inst.acquire(net, self.rng)
@@ -345,6 +355,13 @@ class LabSession:
                 self.clients.discard(ws)
 
     async def stream(self) -> None:
+        """Keep the lab going: its frames and, beside them, a protocol's blocks."""
+        async with asyncio.TaskGroup() as loops:
+            loops.create_task(self._frames())
+            if self.experiment:
+                loops.create_task(self._blocks())
+
+    async def _frames(self) -> None:
         due = time.monotonic()
         while True:
             due = next_frame(due, time.monotonic())
@@ -361,8 +378,36 @@ class LabSession:
             try:
                 msgs = await asyncio.to_thread(self.tick, with_counters)
             except Exception as exc:  # keep streaming; show the problem in the UI
-                msgs = [{"type": "error", "message": f"{type(exc).__name__}: {exc}"}]
+                msgs = [_problem(exc)]
+            while self.outbox:
+                msgs.append(self.outbox.popleft())
             await self.broadcast(msgs)
+
+    async def _blocks(self) -> None:
+        """Run the protocol while a browser watches, each block in a thread of its own."""
+        while True:
+            await asyncio.sleep(BREATH if self.clients else 1 / FRAME_HZ)
+            if not self.clients:
+                continue
+            try:
+                if not await asyncio.to_thread(self._block):
+                    continue  # the parties aren't ready
+            except Exception as exc:
+                self.outbox.append(_problem(exc))
+            await asyncio.sleep(BLOCK_PAUSE)
+
+    def _block(self) -> bool:
+        """Advance the protocol by at most one block; True when one was recorded."""
+        batches = self.experiment.poll()
+        if batches is None:
+            return False
+        for res in batches.values():
+            self.outbox.append(_clean({"type": "counter", "counter": res.to_json()}))
+        return True
+
+
+def _problem(exc: Exception) -> dict:
+    return {"type": "error", "message": f"{type(exc).__name__}: {exc}"}
 
 
 def next_frame(due: float, now: float) -> float:

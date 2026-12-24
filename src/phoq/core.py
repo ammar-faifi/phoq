@@ -16,6 +16,7 @@ through a fiber patch cord; connecting two bulkhead ports directly inserts a 1 m
 
 from __future__ import annotations
 
+import copy
 import json
 import keyword
 import math
@@ -23,6 +24,7 @@ import re
 import runpy
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from functools import wraps
 from pathlib import Path
 from typing import Any, ClassVar, NamedTuple
 
@@ -511,6 +513,26 @@ class Component:
         return f"{type(self).__name__}({', '.join(args)})"
 
 
+def kept(read_out: Callable) -> Callable:
+    """Decorates a part's read-out that is slow to compute, such as an average over every
+    symbol of a loaded pattern. On a bench it is computed once and kept until anything
+    there changes: a setting, a pattern, a connection or the room's temperature."""
+    name = f"_kept_{read_out.__name__}"
+
+    @wraps(read_out)
+    def get(self):
+        if self.setup is None:
+            return read_out(self)
+        now = (self.setup, self.setup.changes, self.setup.room_temperature())
+        then, value = vars(self).get(name, (None, None))
+        if then != now:
+            value = read_out(self)
+            vars(self)[name] = (now, value)
+        return value
+
+    return get
+
+
 class FiberConnectors:
     """Mixin for parts with fiber ports: one ``connector`` type for all of them."""
 
@@ -543,6 +565,9 @@ class Setup:
         self.seed = seed
         self.components: dict[str, Component] = {}
         self._listeners: list[Callable] = []
+        self.changes = 0
+        """How often anything in the setup has changed; see :func:`kept`."""
+
         self._clock = 0.0
         """The lab clock's reading [s]; see ``clock``."""
 
@@ -843,6 +868,7 @@ class Setup:
     def _notify(
         self, event: str, component: Component | None = None, param: str | None = None
     ) -> None:
+        self.changes += 1
         self._room_at = None
         self._room_traces = None
         for fn in list(self._listeners):
@@ -890,6 +916,40 @@ class Setup:
         from .units import REFERENCE_TEMPERATURE
 
         return self.held_at(REFERENCE_TEMPERATURE)
+
+    # ---- copies ----------------------------------------------------------------------
+    def copy(self) -> Setup:
+        """A bench of its own at the same lab clock: the same parts, wired alike, with
+        their settings and what they hold (an AWG's pattern, a captured sweep). A change
+        to one bench leaves the other as it is, and whoever listens to this one
+        (:meth:`on_change`) hears nothing of the copy."""
+        # deepcopy looks up in ``memo`` what has its copy already. With every part and
+        # port in there it never follows the wiring from part to part, which on a long
+        # chain would go deeper than Python can.
+        memo = {
+            id(self): copy.copy(self),
+            id(self._listeners): [],
+            # they lead through this bench's parts: the copy traces its own when it needs
+            # them
+            id(self._room_traces): None,
+        }
+        for c in self:
+            memo[id(c)] = copy.copy(c)
+            memo[id(c._preset)] = c._preset  # a datasheet, which nothing changes
+            memo |= {id(p): copy.copy(p) for p in c.ports.values()}
+        for c in self:
+            for p in c.ports.values():
+                twin = memo[id(p)]
+                twin.component, twin.peer = memo[id(c)], memo.get(id(p.peer))
+        for thing in (self, *self):
+            for key, value in vars(thing).items():
+                try:
+                    vars(memo[id(thing)])[key] = copy.deepcopy(value, memo)
+                except Exception as exc:
+                    raise TypeError(
+                        f"{thing.name} can't be copied, because of its {key!r} ({exc})"
+                    ) from exc
+        return memo[id(self)]
 
     # ---- persistence -----------------------------------------------------------------
     def to_dict(self, full: bool = False) -> dict:

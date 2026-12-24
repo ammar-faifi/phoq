@@ -929,6 +929,11 @@ class PhotonCounter(Component):
         laser = _sync_laser(net, dets, self.sync_source)
         return 1.0 / (self.bin_rate or (laser.rep_rate if laser else 1e6))
 
+    def resume(self, other: PhotonCounter) -> None:
+        """Go on from where ``other``, this time tagger on a copy of the bench, stopped:
+        its next bin and the dead time its detectors carry over."""
+        self.position, self._blind = other.position, other._blind
+
     def acquire(
         self, net: Network, rng: np.random.Generator, start: int | None = None
     ) -> CounterResult:

@@ -405,7 +405,8 @@ time included, for a room that drifts through the run (see
 every party gets a table of its own for its station, with its name on the front, and a laptop on
 that table's shelf showing its console, read-outs and TCP port, wired with an Ethernet cable to a
 (purely visual) layer-3 switch whose port LEDs blink with the traffic; clicking a laptop opens its
-console. The table menu can put all the stations on one table instead.
+console. The table menu can put all the stations on one table instead. The lab goes on while a
+block is computed: an edit shows on the scopes at once and counts from the next block.
 
 A station that re-encodes what it detects — a relay, a trusted node, an eavesdropper — sets
 `stage = 1`. The lab then records its counters first, hands it the batch, waits for its

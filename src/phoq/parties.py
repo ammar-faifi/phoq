@@ -555,8 +555,8 @@ class Experiment:
 
     Per block: every party prepares, the lab records the block, the batch goes to the
     party owning each counter and to the tasks. ``poll()`` advances at most one block
-    and is safe to call repeatedly (the server does so on its ticks); ``run(blocks)``
-    drives it headless.
+    and is safe to call repeatedly (the lab server does so beside its frames);
+    ``run(blocks)`` drives it headless.
     """
 
     def __init__(
@@ -581,6 +581,17 @@ class Experiment:
 
         self.rng = np.random.default_rng(seed if seed is not None else setup.seed)
         self.lock = lock or threading.RLock()
+        """Held by whoever reads or changes the bench."""
+
+        self.shared = lock is not None
+        """Whoever passed the ``lock`` uses the bench beside the blocks: the lab, for its
+        frames and edits. A block is then computed on a copy of the bench, so that
+        nobody waits for it."""
+
+        self.held_up: str | None = None
+        """Why a ``shared`` bench waits for its blocks all the same: the part that can't
+        be copied."""
+
         self.authkey = authkey or secrets.token_bytes(16)
         self.blocks_ahead = blocks_ahead
         classes = list(PARTY_REGISTRY) if parties is None else list(parties)
@@ -613,7 +624,6 @@ class Experiment:
         self._results: dict[str, CounterResult] = {}
         """This block's batches so far."""
 
-        self.last_acquire = 0.0
         self.stopped: str | None = None
         """Why run() ended before its last block."""
 
@@ -695,68 +705,88 @@ class Experiment:
         by stage, and the block only goes on once their ``measure`` has returned; the
         remaining counters are recorded last.
         """
-        senders = [w for w in self.party_workers if w.alive]
-        if self.phase == "prepare":
-            if not self._asked:
-                for w in senders:
-                    w.send_prepare(self.block, self.block_size())
-                self._asked = True
-            if any(w.prepared <= self.block for w in senders):
+        while (counters := self._due()) is not None:
+            self._record(counters)
+            if self.phase == "relay":
+                self._recorded.add(self._stage)
+                continue
+            results, self._results = self._results, {}
+            self.block += 1
+            self.phase, self._asked = "prepare", False
+            return results
+        return None
+
+    def _due(self) -> list[PhotonCounter] | None:
+        """The counters to record next: a relay stage's or, once the phase is "acquire",
+        all that are left. None while a party isn't ready."""
+        with self.lock:  # so that no edit or restart of a party comes in between
+            senders = [w for w in self.party_workers if w.alive]
+            if self.phase == "prepare":
+                if not self._asked:
+                    for w in senders:
+                        w.send_prepare(self.block, self.block_size())
+                    self._asked = True
+                if any(w.prepared <= self.block for w in senders):
+                    return None
+                self.phase, self._stage, self._recorded, self._results = (
+                    "relay",
+                    1,
+                    set(),
+                    {},
+                )
+            consumers = [
+                w
+                for w in self.workers
+                if w.alive
+                and any(
+                    w.laptop == c.name or getattr(w, "cls", None) and w.cls.owns(c.name)
+                    for c in self.counters()
+                )
+            ]
+            # let the slowest consumer catch up; one that was restarted counts from 0
+            if any(w.sent - w.done > self.blocks_ahead for w in consumers):
                 return None
-            self.phase, self._stage, self._recorded, self._results = (
-                "relay",
-                1,
-                set(),
-                {},
-            )
-        consumers = [
-            w
-            for w in self.workers
-            if w.alive
-            and any(
-                w.laptop == c.name or getattr(w, "cls", None) and w.cls.owns(c.name)
-                for c in self.counters()
-            )
-        ]
-        if any(w.done < self.block - self.blocks_ahead for w in consumers):
-            return None  # let the slowest consumer catch up
-        if self.phase == "relay":
-            last = max((w.cls.stage for w in senders), default=0)
-            while self._stage <= last:
-                staged = [w for w in senders if w.cls.stage == self._stage]
-                if self._stage not in self._recorded:
-                    self._recorded.add(self._stage)
-                    self._record(
-                        [
+            if self.phase == "relay":
+                last = max((w.cls.stage for w in senders), default=0)
+                while self._stage <= last:
+                    staged = [w for w in senders if w.cls.stage == self._stage]
+                    if self._stage not in self._recorded:
+                        return [
                             c
                             for c in self.counters()
                             if any(w.cls.owns(c.name) for w in staged)
                         ]
-                    )
-                if any(w.done < w.sent for w in staged):
-                    # their measure() — where they re-encode — must return first
-                    return None
-                self._stage += 1
-            self.phase = "acquire"
-        self._record([c for c in self.counters() if c.name not in self._results])
-        results, self._results = self._results, {}
-        self.last_acquire = time.monotonic()
-        self.block += 1
-        self.phase, self._asked = "prepare", False
-        return results
+                    if any(w.done < w.sent for w in staged):
+                        # their measure() — where they re-encode — must return first
+                        return None
+                    self._stage += 1
+                self.phase = "acquire"
+            return [c for c in self.counters() if c.name not in self._results]
 
     def _record(self, counters) -> None:
         """Record this block on ``counters`` and hand the batches to their owners and
-        the tasks."""
+        the tasks.
+
+        A ``shared`` bench is copied as it stands now, and the block computed on the
+        copy: the lock is held only to take the copy and to hand the batches over. An
+        edit made meanwhile counts from the next record."""
         with self.lock:
             net = trace(self.setup)
             # the lab clock steps block by block, so a room that an AWG drives drifts
             # through the run
             if self._set_clock(net) and self.setup.room is not None:
                 net = trace(self.setup)
-            for cnt in counters:
-                res = cnt.acquire(net, self.rng, start=self.block * cnt.slots)
-                res.seq = self.block
+            # an edit may just have taken one off the bench
+            counters = [c for c in counters if c.setup is self.setup]
+            bench = self._copy() if self.shared else None
+            if bench is None:
+                batches = self._acquire(net, counters)
+        if bench is not None:
+            batches = self._acquire(trace(bench), [bench[c.name] for c in counters])
+        with self.lock:
+            for cnt, res in zip(counters, batches, strict=True):
+                if bench is not None:
+                    cnt.resume(bench[cnt.name])
                 self._results[cnt.name] = res
                 for w in self.party_workers:
                     if w.cls.owns(cnt.name):
@@ -764,6 +794,28 @@ class Experiment:
                 for t in self.task_workers:
                     if t.task.accepts(cnt.name):
                         t.send(res)
+        # A part and its ports point at each other, so Python would free the copy only
+        # when it next looks for such loops, with every AWG pattern in it.
+        for part in bench or ():
+            vars(part).clear()
+
+    def _acquire(self, net, counters) -> list[CounterResult]:
+        """This block, as ``counters`` record it on the bench ``net`` was traced on."""
+        batches = [
+            cnt.acquire(net, self.rng, start=self.block * cnt.slots) for cnt in counters
+        ]
+        for res in batches:
+            res.seq = self.block
+        return batches
+
+    def _copy(self) -> Setup | None:
+        """The bench as it stands; None when a part of it can't be copied, which
+        ``held_up`` then says."""
+        try:
+            bench, self.held_up = self.setup.copy(), None
+        except TypeError as exc:
+            bench, self.held_up = None, f"The lab waits for every block: {exc}."
+        return bench
 
     def _set_clock(self, net) -> bool:
         """Set the lab clock to this block's start and say where it comes from; True
