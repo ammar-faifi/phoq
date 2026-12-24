@@ -97,12 +97,11 @@ def build(
             ref_level=-80.0,
         )
     )  # 48 records × 80 RBWs in BAND: ±1.7 % a reading in theory, ±1.9 % measured
-    setup.connect(laser.out, voa.p1)
-    setup.connect(voa.p2, bs.a1)
-    setup.connect(bs.b1, bpd.inp_plus, length=1.0)
+    laser >> voa >> bs.a1
+    bs.b1 >> 1.0 >> bpd.inp_plus
     if inputs == 2:
-        setup.connect(bs.b2, bpd.inp_minus, length=1.0)
-    setup.connect(bpd.rf, esa.inp)
+        bs.b2 >> 1.0 >> bpd.inp_minus
+    bpd.rf >> esa
     # the spare input (and the blocked arm): open, they send light back in
     setup.terminate_spares()
     return setup

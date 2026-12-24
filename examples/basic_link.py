@@ -17,10 +17,10 @@ laser = Laser(
 pd = Photodiode("PD-1", material="InGaAs", bandwidth=1e9)
 scope = Oscilloscope("OSC-1", timebase=20e-9, ch1_scale=500e-6)
 
-# Wire it like a pipeline: each item is connected to the next one.
-setup = Setup.from_chain(
-    laser, Fiber(length=1.0), pd, scope, name="Basic fiber link", seed=1
-)
+setup = Setup("Basic fiber link", seed=1)
+setup.add(laser)
+# Wire it like a pipeline: an arrow connects a part to the next, which joins the setup.
+laser >> Fiber(length=1.0) >> pd >> scope.ch1
 
 if __name__ == "__main__":
     print(setup.describe(), "\n")

@@ -223,10 +223,8 @@ def transmitter(setup: Setup, p: COWParams) -> Attenuator:
     )
     att = setup.add(Attenuator("ALICE-ATT", attenuation_db=30.0))
     voa = setup.add(Attenuator("ALICE-VOA", attenuation_db=40.0))
-    setup.connect(laser.out, im.p1)
-    setup.connect(im.p2, att.p1)
-    setup.connect(att.p2, voa.p1)
-    setup.connect(awg.ch1, im.rf)
+    laser >> im >> att >> voa
+    awg.ch1 >> im.rf
     return voa
 
 
@@ -244,11 +242,8 @@ def receiver(setup: Setup, p: COWParams, slots: int) -> Coupler:
     bs1, bs2 = setup.add(Coupler("BOB-BS1"), Coupler("BOB-BS2"))
     ps, odl = setup.add(PhaseShifter("BOB-PS"), OpticalDelayLine("BOB-ODL"))
     voa = setup.add(Attenuator("BOB-VOA", attenuation_db=0.0))
-    setup.connect(bs1.b1, ps.p1, length=0.5)
-    setup.connect(ps.p2, odl.p1, length=0.25)
-    setup.connect(odl.p2, bs2.a1, length=0.5)
-    setup.connect(bs1.b2, voa.p1, length=1.0)
-    setup.connect(voa.p2, bs2.a2, length=0.5)
+    bs1.b1 >> 0.5 >> ps >> 0.25 >> odl >> 0.5 >> bs2.a1
+    bs1.b2 >> 1.0 >> voa >> 0.5 >> bs2.a2
     spd = dict(preset=p.detector, dead_time=p.dead_time)
     dt, dm0, dm1 = (
         setup.add(SinglePhotonDetector(n, **spd)) for n in ("DT", "DM0", "DM1")
@@ -262,12 +257,10 @@ def receiver(setup: Setup, p: COWParams, slots: int) -> Coupler:
             oversample=SUB_BINS,
         )
     )
-    setup.connect(tap.b1, dt.inp)
-    setup.connect(tap.b2, bs1.a1)
-    setup.connect(bs2.b1, dm0.inp)
-    setup.connect(bs2.b2, dm1.inp)
-    for d, ch in ((dt, tagger.ch1), (dm0, tagger.ch2), (dm1, tagger.ch3)):
-        setup.connect(d.out, ch)
+    tap.b1 >> dt >> tagger.ch1
+    tap.b2 >> bs1.a1
+    bs2.b1 >> dm0 >> tagger.ch2
+    bs2.b2 >> dm1 >> tagger.ch3
     return tap
 
 
@@ -284,8 +277,7 @@ def build(p: COWParams | None = None, slots: int = 1_000_000) -> Setup:
     voa = transmitter(setup, p)
     tap = receiver(setup, p, slots)
     spool = setup.add(FiberSpool("SPL", length=p.distance))
-    setup.connect(voa.p2, spool.p1)
-    setup.connect(spool.p2, tap.a1)
+    voa >> spool >> tap.a1
     setup.terminate_spares()  # the tap's and the DLI's spare inputs
     calibrate(setup, p)
     return setup

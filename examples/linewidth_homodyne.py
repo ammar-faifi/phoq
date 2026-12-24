@@ -65,15 +65,12 @@ def build(
             ref_level=-30.0,
         )
     )
-    setup.connect(laser.out, split.a1)
-    setup.connect(split.b1, spool.p1)  # long arm
-    setup.connect(spool.p2, merge.a1)
-    setup.connect(split.b2, voa.p1)  # short arm
-    setup.connect(voa.p2, merge.a2)
-    setup.connect(merge.b1, pd.inp)
+    laser >> split.a1
+    split.b1 >> spool >> merge.a1  # long arm
+    split.b2 >> voa >> merge.a2  # short arm
+    merge.b1 >> pd >> esa
     # every unused coupler port capped: open, a flat port reflects 3.6 %
     setup.terminate_spares()
-    setup.connect(pd.rf, esa.inp)
     return setup
 
 

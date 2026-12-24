@@ -86,9 +86,9 @@ def build(
         trace="average",
         sweep_count=SWEEPS,
     )
-    bench = Setup.from_chain(
-        laser, att, voa, spd, esa, name="Clicks on a spectrum analyzer", seed=1
-    )
+    bench = Setup("Clicks on a spectrum analyzer", seed=1)
+    bench.add(laser)
+    laser >> att >> voa >> spd >> esa
     gain = sum(abs(q.amp) ** 2 for q in trace(bench).paths[spd] if q.source is laser)
     voa.attenuation_db = voa.attenuation_db + 10 * math.log10(
         laser.mean_photon_number * gain / mu

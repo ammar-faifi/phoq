@@ -11,12 +11,11 @@ bs_in, bs_out = setup.add(Coupler("BS-IN"), Coupler("BS-OUT"))
 shifter = setup.add(PhaseShifter("PS-1"))
 meters = setup.add(PowerMeter("OPM-1"), PowerMeter("OPM-2"))
 
-setup.connect(laser.out, bs_in.a1)
-setup.connect(bs_in.b1, shifter.p1)
-setup.connect(shifter.p2, bs_out.a1)
-setup.connect(bs_in.b2, bs_out.a2)
-setup.connect(bs_out.b1, meters[0].inp)
-setup.connect(bs_out.b2, meters[1].inp)
+laser >> bs_in.a1
+bs_in.b1 >> shifter >> bs_out.a1
+bs_in.b2 >> bs_out.a2
+bs_out.b1 >> meters[0]
+bs_out.b2 >> meters[1]
 setup.terminate_spares()  # BS-IN's spare input, capped
 
 if __name__ == "__main__":

@@ -127,11 +127,8 @@ def dli(setup: Setup) -> tuple[Coupler, Coupler]:
     bs1, bs2 = setup.add(Coupler("DLI-BS1"), Coupler("DLI-BS2"))
     ps, odl = setup.add(PhaseShifter("DLI-PS"), OpticalDelayLine("DLI-ODL"))
     voa = setup.add(Attenuator("DLI-VOA", attenuation_db=0.0))
-    setup.connect(bs1.b1, ps.p1, length=0.5)
-    setup.connect(ps.p2, odl.p1, length=0.25)
-    setup.connect(odl.p2, bs2.a1, length=0.5)
-    setup.connect(bs1.b2, voa.p1, length=1.0)
-    setup.connect(voa.p2, bs2.a2, length=0.5)
+    bs1.b1 >> 0.5 >> ps >> 0.25 >> odl >> 0.5 >> bs2.a1
+    bs1.b2 >> 1.0 >> voa >> 0.5 >> bs2.a2
     return bs1, bs2
 
 
@@ -191,17 +188,14 @@ def build(record: float = RECORD, seed: int = 7) -> Setup:
         )
     )
     bs1, bs2 = dli(setup)
-    setup.connect(laser.out, im.p1)
-    setup.connect(im.p2, voa.p1)
-    setup.connect(voa.p2, spool.p1)
-    setup.connect(spool.p2, tap.a1)
-    setup.connect(tap.b1, spd["direct"].inp)
-    setup.connect(tap.b2, bs1.a1)
-    setup.connect(bs2.b1, spd["bright"].inp)
-    setup.connect(bs2.b2, spd["dark"].inp)
-    setup.connect(awg.ch1, im.rf)
+    laser >> im >> voa >> spool >> tap.a1
+    awg.ch1 >> im.rf
+    tap.b1 >> spd["direct"]
+    tap.b2 >> bs1.a1
+    bs2.b1 >> spd["bright"]
+    bs2.b2 >> spd["dark"]
     for i, line in enumerate(LINES, 1):
-        setup.connect(spd[line].out, getattr(tagger, f"ch{i}"))
+        spd[line] >> tagger[f"ch{i}"]
     setup.terminate_spares()  # the tap's and the DLI's spare inputs
     # each line's SPAD and tagger channel
     setup.lines = {line: (spd[line].name, f"ch{i}") for i, line in enumerate(LINES, 1)}

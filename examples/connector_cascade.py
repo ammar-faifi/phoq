@@ -31,18 +31,15 @@ def build(
     setup = Setup(name, seed=1)
     ld = setup.add(Laser("LD-1", mode="cw", power_dbm=0.0, connector=laser))
     pd = setup.add(Photodiode("PD-1", connector=detector))
-    prev = ld.out
+    last = ld
     for i, kind in enumerate(cords, 1):
         a, b = (kind, kind) if isinstance(kind, str) else kind
         cord = setup.add(Fiber(f"FIB-{i}", connector_a=a, connector_b=b))
         if i > 1:  # join this cord to the previous one through a sleeve
-            sleeve = setup.add(MatingSleeve(f"SLV-{i - 1}"))
-            setup.connect(prev, sleeve.p1)
-            prev = sleeve.p2
-        setup.connect(prev, cord.a)
-        prev = cord.b
+            last = last >> MatingSleeve(f"SLV-{i - 1}")
+        last = last >> cord
     if plugged:
-        setup.connect(prev, pd.inp)
+        last >> pd
     return setup
 
 

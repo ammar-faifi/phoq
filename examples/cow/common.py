@@ -210,9 +210,8 @@ def transmitter(setup: Setup, p: COWParams) -> Attenuator:
         )
     )
     voa = setup.add(Attenuator("ALICE-VOA", attenuation_db=40.0))
-    setup.connect(laser.out, im.p1)
-    setup.connect(im.p2, voa.p1)
-    setup.connect(awg.ch1, im.rf)
+    laser >> im >> voa
+    awg.ch1 >> im.rf
     return voa
 
 
@@ -228,11 +227,8 @@ def receiver(setup: Setup, p: COWParams, slots: int) -> Coupler:
     bs1, bs2 = setup.add(Coupler("BOB-BS1"), Coupler("BOB-BS2"))
     ps, odl = setup.add(PhaseShifter("BOB-PS"), OpticalDelayLine("BOB-ODL"))
     voa = setup.add(Attenuator("BOB-VOA", attenuation_db=0.0))
-    setup.connect(bs1.b1, ps.p1, length=0.5)
-    setup.connect(ps.p2, odl.p1, length=0.5)
-    setup.connect(odl.p2, bs2.a1, length=0.5)
-    setup.connect(bs1.b2, voa.p1, length=1.0)
-    setup.connect(voa.p2, bs2.a2, length=1.0)
+    bs1.b1 >> 0.5 >> ps >> 0.5 >> odl >> 0.5 >> bs2.a1
+    bs1.b2 >> 1.0 >> voa >> 1.0 >> bs2.a2
     spd = dict(
         efficiency=p.efficiency,
         dark_count_rate=p.dark_count_rate,
@@ -250,12 +246,10 @@ def receiver(setup: Setup, p: COWParams, slots: int) -> Coupler:
             sync_source="ALICE-LD",
         )
     )
-    setup.connect(tap.b1, db.inp)
-    setup.connect(tap.b2, bs1.a1)
-    setup.connect(bs2.b1, dm1.inp)
-    setup.connect(bs2.b2, dm2.inp)
-    for d, ch in ((db, tagger.ch1), (dm1, tagger.ch2), (dm2, tagger.ch3)):
-        setup.connect(d.out, ch)
+    tap.b1 >> db >> tagger.ch1
+    tap.b2 >> bs1.a1
+    bs2.b1 >> dm1 >> tagger.ch2
+    bs2.b2 >> dm2 >> tagger.ch3
     return tap
 
 
@@ -307,13 +301,10 @@ def eavesdropper(setup: Setup, p: COWParams, e: EveParams, slots: int) -> Optica
             ch2_offset=0.0,
         )
     )
-    setup.connect(sw.b2, det.inp)
-    setup.connect(det.out, tagger.ch1)
-    setup.connect(laser.out, im.p1)
-    setup.connect(im.p2, voa.p1)
-    setup.connect(voa.p2, sw.a2)
-    setup.connect(awg.ch1, im.rf)
-    setup.connect(awg.ch2, sw.ctrl)
+    sw.b2 >> det >> tagger.ch1
+    laser >> im >> voa >> sw.a2
+    awg.ch1 >> im.rf
+    awg.ch2 >> sw.ctrl
     return sw
 
 
@@ -343,18 +334,15 @@ def build(
     tap = receiver(setup, p, slots)
     if e is None:
         spool = setup.add(FiberSpool("SPL", length=p.distance))
-        setup.connect(voa.p2, spool.p1)
-        setup.connect(spool.p2, tap.a1)
+        voa >> spool >> tap.a1
     else:
         sw = eavesdropper(setup, p, e, slots)
         spl_a = setup.add(FiberSpool("SPL-A", length=max(1.0, e.position * p.distance)))
         spl_b = setup.add(
             FiberSpool("SPL-B", length=max(1.0, (1 - e.position) * p.distance))
         )
-        setup.connect(voa.p2, spl_a.p1)
-        setup.connect(spl_a.p2, sw.a1)
-        setup.connect(sw.b1, spl_b.p1)
-        setup.connect(spl_b.p2, tap.a1)
+        voa >> spl_a >> sw.a1
+        sw.b1 >> spl_b >> tap.a1
     setup.terminate_spares()  # the tap's and the DLI's spare inputs
     calibrate(setup, p)
     return setup

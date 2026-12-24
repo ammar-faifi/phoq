@@ -16,12 +16,9 @@ def build() -> Setup:
         Oscilloscope("OSC-1", timebase=2e-6, ch1_scale=500e-6, ch2_scale=500e-6)
     )
 
-    setup.connect(laser.out, bs.a1)  # bulkhead ↔ bulkhead: a 1 m cord is inserted
-    setup.connect(bs.b1, pd1.inp)
-    setup.connect(bs.b2, spool.p1)
-    setup.connect(spool.p2, pd2.inp)
-    setup.connect(pd1.rf, scope.ch1)
-    setup.connect(pd2.rf, scope.ch2)
+    laser >> bs.a1  # bulkhead ↔ bulkhead: a 1 m cord is inserted
+    bs.b1 >> pd1 >> scope.ch1
+    bs.b2 >> spool >> pd2 >> scope.ch2
     # BS-1's spare input: no cord, the terminator plugs straight in
     setup.terminate_spares()
     return setup

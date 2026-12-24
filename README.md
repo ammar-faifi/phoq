@@ -56,10 +56,11 @@ for `phoq docs`, which builds the API reference. Python 3.14 or newer. Inside th
 `uv sync` installs everything and commands are run with `uv run …`.
 
 ```python
-from phoq import Setup, Laser, Fiber, Photodiode, Oscilloscope
+from phoq import Setup, Laser, Photodiode, Oscilloscope
 
-laser = Laser(power_dbm=-7, mode="pulsed", rep_rate=10e6, pulse_width=5e-9)
-setup = Setup.from_chain(laser, Fiber(length=2), Photodiode(bandwidth=1e9), Oscilloscope(timebase=20e-9))
+setup = Setup()
+laser = setup.add(Laser(power_dbm=-7, mode="pulsed", rep_rate=10e6, pulse_width=5e-9))
+laser >> 2 >> Photodiode(bandwidth=1e9) >> Oscilloscope(timebase=20e-9).ch1    # over 2 m of fiber
 
 print(setup.run().summary())     # OSC-1: ch1 ← PD-1: mean 163 µA, pk-pk 2.99 mA, f 10 MHz
 laser.power_dbm = 0              # parameters are plain, validated attributes

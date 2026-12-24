@@ -86,7 +86,7 @@ def build(swing: float = SWING, period: float = PERIOD) -> Setup:
             ch2_enabled=False,
         )
     )
-    setup.connect(awg.ch1, room.mod)
+    awg.ch1 >> room.mod
     return setup
 
 

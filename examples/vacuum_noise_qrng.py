@@ -133,12 +133,12 @@ def build(
             ch1_offset=0.0,
         )
     )
-    setup.connect(lo.out, bs.a1)
+    lo >> bs.a1
     if cap is not None:  # bs.a2 is the vacuum input
         setup.terminate(bs.a2, cap)
-    setup.connect(bs.b1, bpd.inp_plus, length=1.0)
-    setup.connect(bs.b2, bpd.inp_minus, length=1.0)
-    setup.connect(bpd.rf, osc.ch1)
+    bs.b1 >> 1.0 >> bpd.inp_plus
+    bs.b2 >> 1.0 >> bpd.inp_minus
+    bpd.rf >> osc.ch1
     return setup
 
 

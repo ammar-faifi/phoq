@@ -101,31 +101,25 @@ def build(
             ch2_offset=-2.5,
         )
     )  # I above Q
-    setup.connect(laser.out, tap.a1)
-    setup.connect(tap.b1, iqm.p1)
-    setup.connect(iqm.p2, voa.p1)
-    setup.connect(voa.p2, hyb_s.a1)
+    laser >> tap.a1
+    tap.b1 >> iqm >> voa >> hyb_s.a1
     # 2 m here, 1 m everywhere else: 4 m on every path
-    setup.connect(tap.b2, hyb_l.a1, length=2.0)
-    setup.connect(hyb_s.b1, mix_i.a1)
-    setup.connect(hyb_s.b2, mix_q.a1)
-    for ps, b, mix in ((ps_i, hyb_l.b1, mix_i), (ps_q, hyb_l.b2, mix_q)):
-        setup.connect(b, ps.p1)
-        setup.connect(ps.p2, mix.a2)
+    tap.b2 >> 2.0 >> hyb_l.a1
+    hyb_s.b1 >> mix_i.a1
+    hyb_s.b2 >> mix_q.a1
+    hyb_l.b1 >> ps_i >> mix_i.a2
+    hyb_l.b2 >> ps_q >> mix_q.a2
     # INPUT+ takes b2: there the signal and the LO have crossed as many couplers, so the
     # phase lock lands on 0 and π/2
     for mix, bpd, ch in ((mix_i, bpd_i, osc.ch1), (mix_q, bpd_q, osc.ch2)):
-        setup.connect(mix.b2, bpd.inp_plus)
-        setup.connect(mix.b1, bpd.inp_minus)
-        setup.connect(bpd.rf, ch)
-    for out, port in (
-        (psu1.ch1, iqm.bias_i),
-        (psu1.ch2, iqm.bias_q),
-        (psu2.ch1, iqm.bias_p),
-    ):
-        setup.connect(out, port)
-    setup.connect(fg.ch1, iqm.rf_i)
-    setup.connect(fg.ch2, iqm.rf_q)
+        mix.b2 >> bpd.inp_plus
+        mix.b1 >> bpd.inp_minus
+        bpd.rf >> ch
+    psu1.ch1 >> iqm.bias_i
+    psu1.ch2 >> iqm.bias_q
+    psu2.ch1 >> iqm.bias_p
+    fg.ch1 >> iqm.rf_i
+    fg.ch2 >> iqm.rf_q
     setup.terminate_spares()  # the tap's and both hybrids' spare inputs
 
     bias = iqm.operating_bias()

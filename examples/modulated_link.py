@@ -58,11 +58,11 @@ psu = setup.add(DCPowerSupply("PSU-1", ch1_voltage=im.v_pi / 2))
 room = setup.add(RoomTemperatureController("RTC-1", gain=1.0))
 fg2 = setup.add(ArbitraryWaveformGenerator("FG-2"))
 
-setup.chain(laser, im, spool, pd, scope)  # optical path, then PD → OSC ch1
-setup.connect(psu.ch1, im.bias)  # DC bias
-setup.connect(fg.ch1, im.rf)  # small-signal drive
-setup.connect(fg.ch2, scope.ch2)  # monitor a copy of the drive
-setup.connect(fg2.ch1, room.mod)  # the room's drive
+laser >> im >> spool >> pd >> scope.ch1  # the light, then the photocurrent
+psu.ch1 >> im.bias  # DC bias
+fg.ch1 >> im.rf  # small-signal drive
+fg.ch2 >> scope.ch2  # monitor a copy of the drive
+fg2.ch1 >> room.mod  # the room's drive
 
 # A 1 Vpp sine about quadrature modulates the power almost linearly.
 fg.set(ch1_shape="sine", ch1_freq=10e6, ch1_vpp=1.0)

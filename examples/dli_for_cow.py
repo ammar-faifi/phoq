@@ -97,18 +97,13 @@ def build(
         setup.add(SinglePhotonDetector(n, **spd)) for n in ("DB", "DM1", "DM2")
     )
     cnt = setup.add(PhotonCounter("CNT", slots=200 * n_bits * 2))
-    setup.connect(laser.out, im.p1)
-    setup.connect(im.p2, voa.p1)
-    setup.connect(voa.p2, spool.p1)
-    setup.connect(spool.p2, tap.a1)
-    setup.connect(tap.b1, db.inp)
+    laser >> im >> voa >> spool >> tap.a1
+    fg.ch1 >> im.rf
+    tap.b1 >> db >> cnt.ch1
     bs_in, bs_out, _, _ = dli(setup, "DLI")
-    setup.connect(tap.b2, bs_in.a1)
-    setup.connect(bs_out.b1, dm1.inp)
-    setup.connect(bs_out.b2, dm2.inp)
-    setup.connect(fg.ch1, im.rf)
-    for d, ch in ((db, cnt.ch1), (dm1, cnt.ch2), (dm2, cnt.ch3)):
-        setup.connect(d.out, ch)
+    tap.b2 >> bs_in.a1
+    bs_out.b1 >> dm1 >> cnt.ch2
+    bs_out.b2 >> dm2 >> cnt.ch3
     setup.terminate_spares()  # the tap's and the DLI's spare inputs
 
     kind, slots = cow_sequence(n_bits)

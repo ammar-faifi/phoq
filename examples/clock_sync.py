@@ -173,16 +173,13 @@ def build(
             ch1_delay=epoch,
         )
     )
-    setup.connect(laser.out, im.p1)
-    setup.connect(im.p2, voa.p1)
+    laser >> im >> voa
     if km > 0:
-        spool = setup.add(FiberSpool("SPL", length=km * 1e3))
-        setup.connect(voa.p2, spool.p1)
-        setup.connect(spool.p2, spd.inp)
+        voa >> FiberSpool("SPL", length=km * 1e3) >> spd
     else:
-        setup.connect(voa.p2, spd.inp)
-    setup.connect(awg.ch1, im.rf)
-    setup.connect(spd.out, tagger.ch1)
+        voa >> spd
+    spd >> tagger.ch1
+    awg.ch1 >> im.rf
 
     string = np.random.default_rng(seed).integers(0, 2, L).astype(np.int8)
     samples = np.zeros(L * carve)

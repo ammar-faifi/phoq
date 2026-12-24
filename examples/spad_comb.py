@@ -82,9 +82,9 @@ def build(rate: float = RATE, hold_off: float = HOLD_OFF, wait: float = WAIT) ->
         trace="average",
         sweep_count=SWEEPS,
     )
-    bench = Setup.from_chain(
-        laser, att, voa, spd, esa, name="The comb of a SPAD", seed=1
-    )
+    bench = Setup("The comb of a SPAD", seed=1)
+    bench.add(laser)
+    laser >> att >> voa >> spd >> esa
     gain = sum(abs(q.amp) ** 2 for q in trace(bench).paths[spd] if q.source is laser)
     # photons per pulse at the SPAD for that wait: 1 / (η μ f) = wait
     mu = 1 / (spd.efficiency_at(laser.wavelength) * wait * rate)

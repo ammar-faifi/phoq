@@ -180,15 +180,13 @@ def unbalanced_mzi(setup: Setup, tag: str, p: BB84Params, shifter: bool):
     """
     bs_in, bs_out = setup.add(Coupler(f"{tag}-BS1"), Coupler(f"{tag}-BS2"))
     pm = setup.add(PhaseModulator(f"{tag}-PM"))
-    setup.connect(bs_in.b1, bs_out.a1, length=3.0)  # short arm
+    bs_in.b1 >> 3.0 >> bs_out.a1  # short arm
     extra = p.slot / FIBER_DELAY  # long arm: +ΔT
     if shifter:
-        ps = setup.add(PhaseShifter(f"{tag}-PS"))
-        setup.connect(bs_in.b2, ps.p1, length=1.0)
-        setup.connect(ps.p2, pm.p1, length=1.0)
+        bs_in.b2 >> 1.0 >> PhaseShifter(f"{tag}-PS") >> 1.0 >> pm
     else:
-        setup.connect(bs_in.b2, pm.p1, length=2.0)
-    setup.connect(pm.p2, bs_out.a2, length=1.0 + extra)
+        bs_in.b2 >> 2.0 >> pm
+    pm >> (1.0 + extra) >> bs_out.a2
     return bs_in, bs_out
 
 
@@ -213,19 +211,19 @@ def transmitter(
         )
     )
     im = setup.add(IntensityModulator(f"{tag}-IM", extinction_db=p.extinction_db))
-    setup.connect(laser.out, im.p1)
+    laser >> im
     bs_in, bs_out = unbalanced_mzi(setup, tag, p, shifter)
-    setup.connect(im.p2, bs_in.a1)
+    im >> bs_in.a1
     voa = setup.add(Attenuator(f"{tag}-VOA", attenuation_db=50.0))
-    setup.connect(bs_out.b1, voa.p1)
-    setup.connect(bs_out.b2, setup.add(PowerMeter(f"{tag}-OPM")).inp)
+    bs_out.b1 >> voa
+    bs_out.b2 >> PowerMeter(f"{tag}-OPM")
     awg = setup.add(
         ArbitraryWaveformGenerator(
             f"{tag}-AWG", ch1_shape="dc", ch1_offset=0.0, ch2_shape="dc", ch2_offset=0.0
         )
     )
-    setup.connect(awg.ch1, im.rf)
-    setup.connect(awg.ch2, setup[f"{tag}-PM"].rf)
+    awg.ch1 >> im.rf
+    awg.ch2 >> setup[f"{tag}-PM"].rf
     return voa
 
 
@@ -261,16 +259,14 @@ def receiver(
             sync_source="ALICE-LD",
         )
     )
-    setup.connect(bs_out.b1, det[0].inp)
-    setup.connect(bs_out.b2, det[1].inp)
-    setup.connect(det[0].out, cnt.ch1)
-    setup.connect(det[1].out, cnt.ch2)
+    bs_out.b1 >> det[0] >> cnt.ch1
+    bs_out.b2 >> det[1] >> cnt.ch2
     awg = setup.add(
         ArbitraryWaveformGenerator(
             f"{tag}-AWG", ch1_shape="dc", ch1_offset=0.0, ch2_shape="dc", ch2_offset=0.0
         )
     )
-    setup.connect(awg.ch1, setup[f"{tag}-PM"].rf)
+    awg.ch1 >> setup[f"{tag}-PM"].rf
     return bs_in
 
 
@@ -296,8 +292,7 @@ def build(
     bob = receiver(setup, "BOB", p, pulses, ("DET-0", "DET-1"), "TAGGER")
     if not eve:
         spool = setup.add(FiberSpool("SPL", length=p.distance, splice_loss_db=0.0))
-        setup.connect(voa.p2, spool.p1)
-        setup.connect(spool.p2, bob.a1)
+        voa >> spool >> bob.a1
     else:
         l_a = max(1.0, p.eve_position * p.distance)
         spl_a = setup.add(FiberSpool("SPL-A", length=l_a, splice_loss_db=0.0))
@@ -305,20 +300,17 @@ def build(
             FiberSpool("SPL-B", length=max(1.0, p.distance - l_a), splice_loss_db=0.0)
         )
         sw = setup.add(OpticalSwitch("EVE-SW"))
-        setup.connect(voa.p2, spl_a.p1)
-        setup.connect(spl_a.p2, sw.a1)
-        setup.connect(sw.b1, spl_b.p1)
-        setup.connect(spl_b.p2, bob.a1)
+        voa >> spl_a >> sw.a1
+        sw.b1 >> spl_b >> bob.a1
         rx = receiver(
             setup, "EVE-RX", p, pulses, ("EVE-DET-0", "EVE-DET-1"), "EVE-TAGGER"
         )
-        setup.connect(sw.b2, rx.a1)
+        sw.b2 >> rx.a1
         # CH2 of her receiver's AWG throws the switch
-        setup.connect(setup["EVE-RX-AWG"].ch2, sw.ctrl)
+        setup["EVE-RX-AWG"].ch2 >> sw.ctrl
         tx_voa = transmitter(setup, "EVE-TX", p, shifter=True)
         delay = setup.add(FiberSpool("EVE-DELAY", length=1.0, splice_loss_db=0.0))
-        setup.connect(tx_voa.p2, delay.p1)
-        setup.connect(delay.p2, sw.a2)
+        tx_voa >> delay >> sw.a2
     # the interferometers' spare inputs: open, they reflect light back in
     setup.terminate_spares()
     calibrate(setup, p, eve)

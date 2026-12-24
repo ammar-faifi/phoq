@@ -81,15 +81,12 @@ def build(
             ref_level=-40.0,
         )
     )
-    setup.connect(laser.out, split.a1)
-    setup.connect(split.b1, spool.p1)  # long arm
-    setup.connect(spool.p2, merge.a1)
-    setup.connect(split.b2, shifter.p1)  # short arm: sets the bias phase θ
-    setup.connect(shifter.p2, merge.a2)
-    setup.connect(merge.b1, pd.inp)
+    laser >> split.a1
+    split.b1 >> spool >> merge.a1  # long arm
+    split.b2 >> shifter >> merge.a2  # short arm: sets the bias phase θ
+    merge.b1 >> pd >> esa
     # every unused coupler port capped: open, a flat port reflects 3.6 %
     setup.terminate_spares()
-    setup.connect(pd.rf, esa.inp)
     return setup
 
 

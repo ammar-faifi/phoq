@@ -61,9 +61,9 @@ $`\tfrac12[e(\varphi_I) + e^{j\varphi_P}e(\varphi_Q)]`$, with $e$ the signed fie
 extinction. Its `mean_factor()` averages $|\cdot|^2$ symbol by symbol when I and Q are patterns of
 one length, and over every pairing otherwise ([README](README.md#iq-modulator), "IQ modulator").
 
-**Setup.** A `Setup` owns named components and the connections between their ports.
-`connect(a, b)` mates two ports. Two bulkhead optical ports never touch directly: phoq inserts a
-1 m `Fiber` patch cord whose two connectors match the two ports, as a lab would. `chain(...)` wires
+**Setup.** A `Setup` owns named components and the connections between their ports. `connect(a, b)`,
+or `a >> b`, mates two ports. Two bulkhead optical ports never touch directly: phoq inserts a 1 m
+`Fiber` patch cord whose two connectors match the two ports, as a lab would. `chain(...)` wires
 parts one after another through their declared `inputs` and `outputs`. A `MatingSleeve` is an
 adaptor: the connectors plugged into its two sides mate with each other inside it. The setup
 serializes to JSON and to a runnable Python script; part presets (`presets.py`) set a component's

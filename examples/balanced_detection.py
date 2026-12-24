@@ -102,16 +102,15 @@ def build(gain: float = 1e4, signal: bool = True, rin: float = RIN) -> Setup:
             ch3_offset=-4.0,
         )
     )  # RF below, the monitors overlaid above
-    setup.connect(lo.out, im.p1)
-    setup.connect(im.p2, bs.a1)
-    setup.connect(sig.out, bs.a2)
+    lo >> im >> bs.a1
+    sig >> bs.a2
     # equal cords: the beat and the noise arrive in step
-    setup.connect(bs.b1, bpd.inp_plus, length=1.0)
-    setup.connect(bs.b2, bpd.inp_minus, length=1.0)
-    setup.connect(fg.ch1, im.rf)
-    setup.connect(bpd.rf, osc.ch1)
-    setup.connect(bpd.mon_plus, osc.ch2)
-    setup.connect(bpd.mon_minus, osc.ch3)
+    bs.b1 >> 1.0 >> bpd.inp_plus
+    bs.b2 >> 1.0 >> bpd.inp_minus
+    fg.ch1 >> im.rf
+    bpd.rf >> osc.ch1
+    bpd.mon_plus >> osc.ch2
+    bpd.mon_minus >> osc.ch3
     # the IM sits at quadrature, T = ½, and the pattern moves it by δ: the LO's
     # intensity noise
     rate = 4e6

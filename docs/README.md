@@ -296,9 +296,9 @@ add on the electrodes: `rf` for an AWG output and `bias` for a DC supply output.
 
 ```python
 psu = setup.add(DCPowerSupply(ch1_voltage=im.v_pi / 2))                      # quadrature bias
-setup.connect(psu.ch1, im.bias)
+psu.ch1 >> im.bias
 fg = setup.add(ArbitraryWaveformGenerator())
-setup.connect(fg.ch1, im.rf)
+fg.ch1 >> im.rf
 fg.set(ch1_shape="sine", ch1_freq=10e6, ch1_vpp=1.0)                           # linear modulation
 fg.set_pattern("ch2", pm.voltage_for(2 * np.pi * k / 16), rate=laser.rep_rate)   # one voltage per pulse
 ```

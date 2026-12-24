@@ -32,10 +32,8 @@ def dli(setup: Setup, tag: str):
     line."""
     bs_in, bs_out = setup.add(Coupler(f"{tag}-BS1"), Coupler(f"{tag}-BS2"))
     ps, odl = setup.add(PhaseShifter(f"{tag}-PS"), OpticalDelayLine(f"{tag}-ODL"))
-    setup.connect(bs_in.b1, ps.p1, length=0.5)
-    setup.connect(ps.p2, bs_out.a1, length=0.5)
-    setup.connect(bs_in.b2, odl.p1, length=1.0)
-    setup.connect(odl.p2, bs_out.a2, length=2.0)
+    bs_in.b1 >> 0.5 >> ps >> 0.5 >> bs_out.a1
+    bs_in.b2 >> 1.0 >> odl >> 2.0 >> bs_out.a2
     return bs_in, bs_out, ps, odl
 
 

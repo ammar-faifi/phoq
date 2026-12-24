@@ -90,15 +90,13 @@ def build(linewidth: float = 100e3, bits: np.ndarray | None = None) -> Setup:
             ch3_offset=1.5,
         )
     )
-    setup.connect(laser.out, pm.p1)
+    laser >> pm
     bs_in, bs_out, _, _ = dli(setup, "DLI")
-    setup.connect(pm.p2, bs_in.a1)
-    setup.connect(bs_out.b1, pd_c.inp)
-    setup.connect(bs_out.b2, pd_d.inp)
-    setup.connect(fg.ch1, pm.rf)
-    setup.connect(pd_c.rf, osc.ch1)
-    setup.connect(pd_d.rf, osc.ch2)
-    setup.connect(fg.ch2, osc.ch3)
+    pm >> bs_in.a1
+    bs_out.b1 >> pd_c >> osc.ch1
+    bs_out.b2 >> pd_d >> osc.ch2
+    fg.ch1 >> pm.rf
+    fg.ch2 >> osc.ch3
     setup.terminate_spares()  # the DLI's spare input
 
     bits = dpsk_bits() if bits is None else np.asarray(bits)

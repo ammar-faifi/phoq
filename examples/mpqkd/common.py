@@ -142,7 +142,7 @@ def build(p: MPQKDParams | None = None, rounds: int = 200_000) -> Setup:
     p = p or MPQKDParams()
     setup = Setup("MP-QKD link")
     for tag in STATIONS:
-        setup.chain(
+        laser = setup.add(
             Laser(
                 f"{tag}-LD",
                 wavelength=p.wavelength,
@@ -151,15 +151,18 @@ def build(p: MPQKDParams | None = None, rounds: int = 200_000) -> Setup:
                 rep_rate=p.rep_rate,
                 pulse_width=p.pulse_width,
                 linewidth=p.linewidth,
-            ),
-            IntensityModulator(f"{tag}-IM", extinction_db=p.extinction_db),
-            PhaseModulator(f"{tag}-PM"),
-            Attenuator(f"{tag}-VOA", attenuation_db=50.0),
-            FiberSpool(f"{tag}-SPL", length=p.distance / 2, splice_loss_db=0.0),
+            )
+        )
+        (
+            laser
+            >> IntensityModulator(f"{tag}-IM", extinction_db=p.extinction_db)
+            >> PhaseModulator(f"{tag}-PM")
+            >> Attenuator(f"{tag}-VOA", attenuation_db=50.0)
+            >> FiberSpool(f"{tag}-SPL", length=p.distance / 2, splice_loss_db=0.0)
         )
         awg = setup.add(ArbitraryWaveformGenerator(f"{tag}-AWG"))
-        setup.connect(awg.ch1, setup[f"{tag}-IM"].rf)
-        setup.connect(awg.ch2, setup[f"{tag}-PM"].rf)
+        awg.ch1 >> setup[f"{tag}-IM"].rf
+        awg.ch2 >> setup[f"{tag}-PM"].rf
     bs = setup.add(Coupler("CHARLIE", excess_loss_db=0.0))
     det = [
         setup.add(
@@ -173,12 +176,10 @@ def build(p: MPQKDParams | None = None, rounds: int = 200_000) -> Setup:
         for n in ("DET-L", "DET-R")
     ]
     tagger = setup.add(PhotonCounter("TAGGER", slots=rounds, sync_source="ALICE-LD"))
-    setup.connect(setup["ALICE-SPL"].p2, bs.a1)
-    setup.connect(setup["BOB-SPL"].p2, bs.a2)
-    setup.connect(bs.b1, det[0].inp)
-    setup.connect(bs.b2, det[1].inp)
-    setup.connect(det[0].out, tagger.ch1)
-    setup.connect(det[1].out, tagger.ch2)
+    setup["ALICE-SPL"] >> bs.a1
+    setup["BOB-SPL"] >> bs.a2
+    bs.b1 >> det[0] >> tagger.ch1
+    bs.b2 >> det[1] >> tagger.ch2
     calibrate_mu(setup, p.mu)
     return setup
 
