@@ -58,7 +58,8 @@ from .loading import (
 ClickBatch = CounterResult
 REGISTRY: list[Task] = []
 MAX_BACKLOG = 2
-"""Batches a slow worker may fall behind before new ones are dropped."""
+"""Batches a slow worker may fall behind before new ones are dropped, or before a
+headless run waits for it."""
 
 
 # ---- registration --------------------------------------------------------------------
@@ -200,6 +201,12 @@ class ProcessWorker:
         self.result: dict | None = None
         self.proc = None
         self.lock = threading.Lock()
+        self._feeds: list = []
+        """The queues that the lab fills for the process."""
+
+        self._reader: threading.Thread | None = None
+        """Takes in what the process sends (``_drain``)."""
+
         self._changing = threading.Lock()
         """Held while the process is started or stopped: two clicks in the lab may ask
         for it at once."""
@@ -234,10 +241,8 @@ class ProcessWorker:
             if self.alive:
                 return
             ctx = mp.get_context("spawn")
-            self.in_q, self.out_q = ctx.Queue(), ctx.Queue()
-            # what the process hasn't read when it ends must not keep Python, which
-            # waits for its queues to empty, from ending too
-            self.in_q.cancel_join_thread()
+            self._feeds = []
+            self.in_q, self.out_q = self._feed(), ctx.Queue()
             self.reset()
             self.status = "starting"
             fn, args = self.target()
@@ -249,30 +254,37 @@ class ProcessWorker:
             )
             self.proc.start()
             self._log(f"── started {self.name} (pid {self.proc.pid})")
-            threading.Thread(
+            self._reader = threading.Thread(
                 target=self._drain,
                 args=(self.proc, self.out_q),
                 name=f"phoq-{self.kind}-{self.name}-reader",
                 daemon=True,
-            ).start()
+            )
+            self._reader.start()
 
     def stop(self, timeout: float = 1.0) -> None:
         """Let the process finish what it is doing and end; after ``timeout`` seconds it
-        is killed."""
+        is killed. All that it sent has then been taken in."""
         with self._changing:
             proc = self.proc
             if proc is None:
                 return
             if proc.is_alive():
-                try:
-                    self.in_q.put(None)
-                except Exception:
-                    pass
+                self._put(self.in_q, None)
                 proc.join(timeout)
                 if proc.is_alive():
                     proc.terminate()
                     proc.join(1.0)
                     self._log("── killed (did not stop in time)")
+            # Python warns of leaked semaphores when it ends while one of these threads
+            # cleans up after a queue: the reader, and the one that fills each queue, for
+            # which Python has no public name. One that is stuck, on what the process
+            # never read or on half a message, is left behind.
+            self._reader.join(0.5)
+            for q in self._feeds:
+                q.close()
+                if q._thread is not None:
+                    q._thread.join(0.2)
             self.status = "stopped"
             self.proc = None
 
@@ -287,6 +299,22 @@ class ProcessWorker:
             self.new = []
 
     # ---- data ------------------------------------------------------------------------
+    def _feed(self):
+        """A new queue to the process. Python waits at its end until its queues are
+        empty; not for this one, which the process may leave without reading it all."""
+        q = mp.get_context("spawn").Queue()
+        q.cancel_join_thread()
+        self._feeds.append(q)
+        return q
+
+    def _put(self, q, message) -> bool:
+        """Hand the process a message; False when it has ended, its queues closed."""
+        try:
+            q.put(message)
+        except ValueError:
+            return False
+        return True
+
     def send(self, batch: CounterResult) -> bool:
         """Queue a batch; a worker more than MAX_BACKLOG batches behind drops it
         (buffer overflow)."""
@@ -299,16 +327,19 @@ class ProcessWorker:
                 " batches behind)"
             )
             return False
-        self.in_q.put(("batch", batch))
+        if not self._put(self.in_q, ("batch", batch)):
+            return False
         self.sent += 1
         return True
 
-    def wait_idle(self, timeout: float = 30.0) -> bool:
-        """Block until every sent batch has been processed (or the worker died)."""
+    def wait_idle(self, timeout: float = 30.0, behind: int = 0) -> bool:
+        """Block until all sent batches but the last ``behind`` have been processed;
+        False if the worker died or ``timeout`` ran out first."""
         end = time.monotonic() + timeout
         while time.monotonic() < end:
-            if self.done >= self.sent or not self.alive:
-                return self.done >= self.sent
+            caught_up = self.sent - self.done <= behind
+            if caught_up or not self.alive:
+                return caught_up
             time.sleep(0.02)
         return False
 
@@ -329,6 +360,8 @@ class ProcessWorker:
             kind = msg[0]
             if kind == "line":
                 self._log(msg[1])
+            elif msg == ("status", "stopped"):
+                return  # the last thing that a process says
             elif out_q is not self.out_q:
                 continue
             elif kind == "status":
@@ -474,10 +507,16 @@ class Session:
         self, batches: int = 10, echo: bool = True, timeout: float = 60.0
     ) -> list[TaskWorker]:
         """Start the workers, acquire ``batches`` batches, wait for the tasks to finish,
-        stop."""
+        stop. No batch is lost: the next one waits for a task that is behind, or still
+        starting. Only one that stays behind for ``timeout`` seconds is no longer waited
+        for, and loses batches as in the lab."""
         self.start()
+        waited_for = self.workers
         try:
             for _ in range(batches):
+                waited_for = [
+                    w for w in waited_for if w.wait_idle(timeout, MAX_BACKLOG)
+                ]
                 self.step()
                 if echo:
                     self.echo()

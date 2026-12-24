@@ -616,10 +616,7 @@ class PartyWorker(ProcessWorker):
         self.reply_q = None
 
     def target(self):
-        import multiprocessing as mp
-
-        self.reply_q = mp.get_context("spawn").Queue()
-        self.reply_q.cancel_join_thread()  # as with the batches (ProcessWorker.start)
+        self.reply_q = self._feed()
         return _party_main, (
             self.source,
             self.cls.__name__,
@@ -649,10 +646,10 @@ class PartyWorker(ProcessWorker):
             _, rid, op, instrument, args, kw = msg
             reply_q = self.reply_q  # the next process has another
             try:
-                value = self.hw_handler(op, instrument, args, kw)
-                reply_q.put((rid, True, value))
+                reply = (rid, True, self.hw_handler(op, instrument, args, kw))
             except Exception as exc:
-                reply_q.put((rid, False, f"{type(exc).__name__}: {exc}"))
+                reply = (rid, False, f"{type(exc).__name__}: {exc}")
+            self._put(reply_q, reply)
         elif kind == "prepared":
             self.prepared = msg[1:]
         elif kind == "net":
@@ -663,7 +660,7 @@ class PartyWorker(ProcessWorker):
     def send_prepare(self, block: int, n: int) -> None:
         if self.alive:
             self.asked = (block, n)
-            self.in_q.put(("prepare", block, n))
+            self._put(self.in_q, ("prepare", block, n))
 
 
 # ---- the experiment: parties + tasks driven block by block ---------------------------

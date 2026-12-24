@@ -926,9 +926,12 @@ if __name__ == "__main__":
     run.start()
     (party,) = run.party_workers
     assert party.alive
-    unread = party.{unread}
+    put, late = party.{unread}.put, ("late", np.zeros(1_000_000))
+    if "{unread}" == "reply_q":
+        put(late)
+    else:  # right behind the word to stop
+        party.in_q.put = lambda message: (put(message), put(late))
     run.stop()
-    unread.put(("late", np.zeros(1_000_000)))
     print("left")
 """)
     done = subprocess.run(
