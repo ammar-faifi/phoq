@@ -24,7 +24,11 @@ ERF_ONE = 6.0
 
 def _erf(u: np.ndarray) -> np.ndarray:
     """``erf(u)``, skipping the elements where it is ±1 to the last bit unless they are
-    few."""
+    few.
+
+    Not necessary: plain ``erf(u)`` gives the same numbers. It only makes pulsed lasers
+    faster to compute; the other modes never call it.
+    """
     live = np.abs(u) < ERF_ONE
     if 2 * np.count_nonzero(live) > u.size:
         return erf(u)
@@ -223,7 +227,12 @@ class Laser(FiberConnectors, Component):
 
     def _pulse_cum(self, x: np.ndarray) -> np.ndarray:
         """Number of Gaussian pulses (centered on k/f) emitted before time x, up to a
-        constant."""
+        constant.
+
+        Skipping the times far from every pulse is not necessary: ``_pulse_sum`` alone
+        gives the same numbers. It only makes pulsed lasers faster to compute; the other
+        modes never call it.
+        """
         if np.ndim(x) == 0:
             return self._pulse_cum(np.reshape(x, 1))[0]
         cycles = x * self.rep_rate
