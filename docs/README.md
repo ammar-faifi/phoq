@@ -26,7 +26,7 @@ and the examples, the QKD protocols among them, in [examples/README.md](../examp
 | --- | --- |
 | **Component** | A piece of equipment. Settings are `Param` class attributes, so `laser.wavelength = 1310e-9` is validated against the type, range and choices, and is observable. |
 | **Port** | `laser.out`, `pd.inp`, `pd.rf`, … Each is `optical` or `electrical`. |
-| **Setup** | Owns named components and port connections. `connect(a, b)`, or `a >> b`, joins two ports (see [Wiring](#wiring)). Two bulkhead optical ports automatically get a 1 m `Fiber` patch cord between them. `chain(...)` wires items one after another. |
+| **Setup** | Owns named components and port connections. `add(part)`, or `setup << part`, puts a part on it. `connect(a, b)`, or `a >> b`, joins two ports (see [Wiring](#wiring)). Two bulkhead optical ports automatically get a 1 m `Fiber` patch cord between them. `chain(...)` wires items one after another. |
 | **Runner** | `setup.run()` acquires every instrument. `Runner(setup).sweep(comp, "param", values, measure)` sweeps a parameter. |
 | **Instruments** | `Oscilloscope` (traces + measurements; selectable analog `bandwidth`, `sample_rate` and record memory `max_points`; `Runner.single(osc)` waits for the first trigger and holds that sweep), `PhotonCounter` (click record per pulse), `PowerMeter`. |
 
@@ -51,6 +51,7 @@ Run `phoq catalog` for every port and parameter.
 drawing of the path:
 
 ```python
+laser = setup << Laser("LD-1")              # puts a part on the setup, as setup.add() does
 laser >> im >> spool >> pd >> scope.ch1     # the light, then the photocurrent
 psu.ch1 >> im.bias
 im.rf << awg.ch1                            # the same as awg.ch1 >> im.rf
@@ -72,6 +73,11 @@ Both ways of wiring give the same bench. The rules of the arrows:
   `connect()` takes its two ports in either order, for an isolator mounted backward, say.
 - **One of the two parts has to be on the setup.** A new one joins it:
   `laser >> Attenuator() >> pd`.
+
+`setup <<` hands back what you give it. So a line can start with a new part or with one of its
+ports, `setup << DCPowerSupply().ch1 >> im.bias`, and a tuple adds several parts at once:
+`bs1, bs2 = setup << (Coupler("BS-1"), Coupler("BS-2"))`. Between two parts `<<` still connects, so
+`setup << a << b` puts `a` on the setup and plugs `b` into it.
 
 An arrow returns the part it arrives at, from which the line goes on; `connect()` returns the cord
 it puts in. Ports also go by name, `tagger["ch2"]` or `setup["BS-1.b1"]`, and `laser in setup` says

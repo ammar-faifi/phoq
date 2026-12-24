@@ -334,11 +334,50 @@ def test_new_parts_join_the_bench_of_the_other():
     s["CNT-1.ch2"] << SinglePhotonDetector() << 2 << Laser()
     assert "SPD-2.inp" in s and s["LD-2.out"].peer.component.length == 2
     with pytest.raises(
-        ConnectionError, match="Laser >> Photodiode: neither part is on"
+        ConnectionError, match="Laser >> Photodiode: neither .* setup <"
     ):
         Laser() >> Photodiode()
     with pytest.raises(ValueError, match="already belongs to setup"):
         s.add(Laser()) >> Setup("other").add(Photodiode())
+
+
+def test_the_setup_takes_parts_with_the_same_arrow():
+    """As add() does; it hands back what it was given."""
+    s, added = Setup(), Setup()
+    laser, spool = Laser(), FiberSpool("SPL-A")
+    assert (s << laser) is laser and laser in s and laser.name == "LD-1"
+    both = Coupler("BS-1"), Coupler("BS-2")
+    assert (s << both) is both and (s << [spool]) == [spool]
+    added.add(Laser(), Coupler("BS-1"), Coupler("BS-2"), FiberSpool("SPL-A"))
+    assert s.to_dict() == added.to_dict()
+    assert (s << laser) is laser and len(s) == 4  # there already
+    with pytest.raises(ValueError, match="duplicate component name 'BS-1'"):
+        s << Coupler("BS-1")
+    with pytest.raises(ValueError, match="LD-1 already belongs to setup"):
+        Setup("other") << laser
+
+
+def test_a_line_can_start_by_putting_its_first_part_on_the_setup():
+    s = Setup()
+    s << Laser() >> 2 >> IntensityModulator("IM-1") >> Photodiode()
+    assert [c.name for c in s] == ["LD-1", "IM-1", "FIB-1", "PD-1", "FIB-2"]
+    supply = s << DCPowerSupply("PSU-1").ch2  # a port puts its part there
+    assert supply is s["PSU-1.ch2"]
+    supply >> s["IM-1.bias"]
+    s << ArbitraryWaveformGenerator("AWG-1").ch1 >> s["IM-1.rf"]
+    assert s["IM-1.bias"].peer is supply and s["IM-1.rf"].peer is s["AWG-1.ch1"]
+    # between parts it still connects: the light goes from the second to the first
+    s << PowerMeter("OPM-1") << Attenuator("VOA-1") << Laser("LD-2")
+    assert far_end(s["OPM-1.inp"]) is s["VOA-1.p2"]
+    assert far_end(s["VOA-1.p1"]) is s["LD-2.out"]
+
+
+@pytest.mark.parametrize("other", [0.5, "LD-1", None, Laser, (Laser(), 0.5), Setup()])
+def test_a_setup_takes_nothing_but_parts(other):
+    s = Setup()
+    with pytest.raises(TypeError, match="unsupported operand type.* <<: 'Setup' and"):
+        s << other
+    assert not len(s)
 
 
 # ---- by name -------------------------------------------------------------------------

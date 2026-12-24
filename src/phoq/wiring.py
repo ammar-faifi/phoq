@@ -16,7 +16,8 @@ wiring give the same bench.
   from ``a`` to ``b``. The other way round, name the ports.
 * A number is the length [m] of the cord between two ports, and the cord's ends match
   them. Without a number it is 1 m.
-* One of the two parts has to be on a setup already. A new one joins it.
+* One of the two parts has to be on a setup already. A new one joins it, and
+  ``setup << laser >> pd`` puts the first one there (:meth:`phoq.Setup.add`).
 """
 
 from __future__ import annotations
@@ -132,7 +133,7 @@ def _draw(
     benches = [p.component.setup for p in ports if p.component.setup is not None]
     if not benches:
         raise ConnectionError(
-            f"{line}: neither part is on a setup yet, so setup.add() one of them first"
+            f"{line}: neither part is on a setup yet, so start the line with setup <<"
         )
     if cord is None:
         benches[0].connect(*ports)

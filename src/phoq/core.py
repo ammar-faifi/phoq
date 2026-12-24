@@ -613,7 +613,7 @@ class Setup:
     # ---- building --------------------------------------------------------------------
     def add(self, *components: Component):
         """Add components (auto-naming unnamed ones). Returns the component, or a
-        tuple."""
+        tuple. ``setup << part`` is short for it."""
         for c in components:
             if c.setup is self:
                 continue
@@ -641,6 +641,16 @@ class Setup:
                 self.room = c
             self._notify("add", c)
         return components[0] if len(components) == 1 else components
+
+    def __lshift__[P: Component | Port | tuple | list](self, parts: P) -> P:
+        """``laser = setup << Laser("LD-1")``: add a part and return it, or a tuple of
+        several. A line of arrows can start with it, also from a port of the new part:
+        ``setup << DCPowerSupply().ch1 >> im.bias``."""
+        several = parts if isinstance(parts, (tuple, list)) else (parts,)
+        if not all(isinstance(p, (Component, Port)) for p in several):
+            return NotImplemented
+        self.add(*(p.component if isinstance(p, Port) else p for p in several))
+        return parts
 
     def _auto_name(self, c: Component) -> str:
         i = 1
