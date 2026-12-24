@@ -1102,7 +1102,7 @@ def _paced_experiment(every: float, last: int | None = None, alive: bool = True)
     exp = object.__new__(Experiment)
     exp.setup = Setup("paced")
     exp.block, exp.party_workers, exp.task_workers = 0, [Party()], []
-    exp.start = exp.stop = exp.echo = lambda: None
+    exp.start = exp.stop = exp.echo = exp.waits_for = lambda: None
     exp.wait_quiet = lambda timeout: True
     due = [time.monotonic()]
 
@@ -1675,6 +1675,11 @@ def test_mpqkd_pairing_rate_matches_theory():
     l, rp_sim, rp_th, nz, ez, nx, ex = res.rows[0]
     assert rp_sim == pytest.approx(rp_th, rel=0.05)
     assert ez < 0.02
+    # Eq. (4) as the paper writes it, and its limit for a block without clicks
+    rate, p, l = mpqkd.pairing_rate_theory, 2e-3, np.array([1, 10, 1000])
+    q = 1 - (1 - p) ** l
+    assert rate(p, l) == pytest.approx(1 / (1 / (p * q) + 1 / p), rel=1e-12)
+    assert rate(0.0, 1000) == 0
 
 
 def test_mpqkd_calibrates_mean_photon_number():

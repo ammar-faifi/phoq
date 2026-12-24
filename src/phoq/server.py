@@ -260,10 +260,10 @@ class LabSession:
                 self.setup.clock_source = "wall clock"
             net = trace(self.setup)
             rep = report(self.setup, net)
-            if self.experiment and self.experiment.held_up:
-                rep["warnings"].insert(
-                    0, {"level": "warn", "text": self.experiment.held_up}
-                )
+            if self.experiment:
+                rep["warnings"][:0] = [
+                    {"level": "warn", "text": text} for text in self.experiment.notes()
+                ]
             msgs.append({"type": "report", "report": rep})
             for inst in self.setup.of_type(Oscilloscope):
                 frame = None
@@ -621,22 +621,22 @@ def create_app(
     def task_action(name: str, action: str):
         def run():
             w = session.worker(name)
-            if action == "restart":
-                w.restart()
-            elif action == "stop":
-                w.stop()
-            elif action == "start":
-                w.start()
-            elif action == "clear":
-                w.clear()
-            else:
+            if action not in ("restart", "stop", "start", "clear"):
                 raise ValueError(
                     f"unknown action {action!r} (restart, stop, start, clear)"
                 )
-            session.console_full = True
-            return w.status
+            return w
 
-        return {"status": guarded(run)}
+        w = guarded(run)
+        if action == "clear":
+            w.clear()
+        if action in ("restart", "stop"):
+            # beside the frames: a party may need its instruments to finish what it does
+            w.stop()
+        if action in ("restart", "start"):
+            guarded(w.start)
+        session.console_full = True
+        return {"status": w.status}
 
     @app.post("/api/save")
     def save():

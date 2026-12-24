@@ -348,7 +348,8 @@ would share the interpreter lock with the simulation and could not be stopped if
 hung, and `print` cannot be captured per thread; Python 3.14's sub-interpreters would give
 parallelism in one process, but NumPy's support for them is still immature. A process gives full
 isolation, its own interpreter lock, a plain pipe for stdout/stderr that feeds the console, and a
-clean kill. **Restart** re-imports the script, so edits take effect without restarting the lab.
+clean kill. **Restart** re-imports the script, so edits take effect without restarting the lab;
+the new process starts from nothing.
 A task that falls more than two batches behind has the next ones dropped, with a note in its
 console (the tagger's buffer overflowing). An exception is printed to the console and the worker
 goes on with the next batch.
@@ -398,15 +399,25 @@ phoq serve --protocol mpqkd
 `--protocol` takes a package exposing `PARTIES` and `build()`; `--party my_party.py` adds a file
 that defines a `Party` subclass (an eavesdropper on the switch, for instance). A run goes on for as
 many blocks as it was asked, however long that takes. It gives up only when no block has come for
-120 s (`Experiment.run(timeout=…)`), a party being stuck, and then prints how many blocks it ran
-and why it stopped. `--block-period SECONDS` gives the time from one block's start to the next, dead
-time included, for a room that drifts through the run (see
+120 s (`Experiment.run(timeout=…)`), a party being stuck, or no time tagger has recorded for 5 s,
+and then prints how many blocks it ran and why it stopped. `--block-period SECONDS` gives the time
+from one block's start to the next, dead time included, for a room that drifts through the run (see
 [Room temperature](#room-temperature)). In the virtual lab
 every party gets a table of its own for its station, with its name on the front, and a laptop on
 that table's shelf showing its console, read-outs and TCP port, wired with an Ethernet cable to a
 (purely visual) layer-3 switch whose port LEDs blink with the traffic; clicking a laptop opens its
 console. The table menu can put all the stations on one table instead. The lab goes on while a
 block is computed: an edit shows on the scopes at once and counts from the next block.
+
+**Errors, restarts and idle taggers.** An exception in a party's hook is printed on its laptop, and
+the run goes on. It also goes on without a party that is stopped, and with it again from the next
+block after Start or Restart. A message waits for a party that is starting; to one that is stopped
+it raises `ConnectionError`. A restarted party knows nothing of the run so far, while its
+instruments stay as it left them. The others hear of it before its first message, through their
+hook `restarted(peer)`, and can drop what they had begun with the old process: the two MP-QKD
+stations begin a new key, which would otherwise wait forever for bits that are gone. While no time
+tagger records, because it is stopped or has no cable in, the next block waits, and a warning on
+the page names the tagger.
 
 A station that re-encodes what it detects — a relay, a trusted node, an eavesdropper — sets
 `stage = 1`. The lab then records its counters first, hands it the batch, waits for its

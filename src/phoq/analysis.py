@@ -200,6 +200,10 @@ class ProcessWorker:
         self.result: dict | None = None
         self.proc = None
         self.lock = threading.Lock()
+        self._changing = threading.Lock()
+        """Held while the process is started or stopped: two clicks in the lab may ask
+        for it at once."""
+
         self._announced = None
 
     # ---- what runs -------------------------------------------------------------------
@@ -214,52 +218,67 @@ class ProcessWorker:
     def handle(self, msg: tuple) -> None:
         """A message kind the base class does not know."""
 
+    def reset(self) -> None:
+        """A new process starts: nothing has been sent to it or come back from it."""
+        self.sent = self.done = 0
+        self.result = None
+
     @property
     def alive(self) -> bool:
-        return self.proc is not None and self.proc.is_alive()
+        proc = self.proc  # another thread may be stopping it
+        return proc is not None and proc.is_alive()
 
     # ---- lifecycle -------------------------------------------------------------------
     def start(self) -> None:
-        if self.alive:
-            return
-        ctx = mp.get_context("spawn")
-        self.in_q, self.out_q = ctx.Queue(), ctx.Queue()
-        self.sent = self.done = 0
-        self.status = "starting"
-        fn, args = self.target()
-        self.proc = ctx.Process(
-            target=fn,
-            args=(*args, self.in_q, self.out_q),
-            name=f"phoq-{self.kind}-{self.name}",
-            daemon=True,
-        )
-        self.proc.start()
-        self._log(f"── started {self.name} (pid {self.proc.pid})")
-        threading.Thread(
-            target=self._drain, name=f"phoq-{self.kind}-{self.name}-reader", daemon=True
-        ).start()
+        with self._changing:
+            if self.alive:
+                return
+            ctx = mp.get_context("spawn")
+            self.in_q, self.out_q = ctx.Queue(), ctx.Queue()
+            # what the process hasn't read when it ends must not keep Python, which
+            # waits for its queues to empty, from ending too
+            self.in_q.cancel_join_thread()
+            self.reset()
+            self.status = "starting"
+            fn, args = self.target()
+            self.proc = ctx.Process(
+                target=fn,
+                args=(*args, self.in_q, self.out_q),
+                name=f"phoq-{self.kind}-{self.name}",
+                daemon=True,
+            )
+            self.proc.start()
+            self._log(f"── started {self.name} (pid {self.proc.pid})")
+            threading.Thread(
+                target=self._drain,
+                args=(self.proc, self.out_q),
+                name=f"phoq-{self.kind}-{self.name}-reader",
+                daemon=True,
+            ).start()
 
     def stop(self, timeout: float = 1.0) -> None:
-        proc = self.proc
-        if proc is None:
-            return
-        if proc.is_alive():
-            try:
-                self.in_q.put(None)
-            except Exception:
-                pass
-            proc.join(timeout)
+        """Let the process finish what it is doing and end; after ``timeout`` seconds it
+        is killed."""
+        with self._changing:
+            proc = self.proc
+            if proc is None:
+                return
             if proc.is_alive():
-                proc.terminate()
-                proc.join(1.0)
-                self._log("── killed (did not stop in time)")
-        self.status = "stopped"
-        self.proc = None
+                try:
+                    self.in_q.put(None)
+                except Exception:
+                    pass
+                proc.join(timeout)
+                if proc.is_alive():
+                    proc.terminate()
+                    proc.join(1.0)
+                    self._log("── killed (did not stop in time)")
+            self.status = "stopped"
+            self.proc = None
 
     def restart(self) -> None:
         """Stop and start again — this re-imports the script, so edits take effect."""
         self.stop()
-        self.result = None
         self.start()
 
     def clear(self) -> None:
@@ -293,21 +312,25 @@ class ProcessWorker:
             time.sleep(0.02)
         return False
 
-    def _drain(self) -> None:
-        proc, out_q = self.proc, self.out_q
+    def _drain(self, proc, out_q) -> None:
+        """Take in what one process sends, until it has ended. Once the next one has
+        started, only the old one's console lines still count: the new one has done
+        nothing of what the rest reports."""
         while True:
             try:
                 msg = out_q.get(timeout=0.25)
             except queue.Empty:
-                if proc is not self.proc or not proc.is_alive():
-                    if self.status not in ("stopped", "error"):
-                        self.status = "stopped"
-                        self._log("── worker exited")
-                    return
-                continue
+                if proc.is_alive():
+                    continue
+                if proc is self.proc and self.status not in ("stopped", "error"):
+                    self.status = "stopped"
+                    self._log("── worker exited")
+                return
             kind = msg[0]
             if kind == "line":
                 self._log(msg[1])
+            elif out_q is not self.out_q:
+                continue
             elif kind == "status":
                 self.status = msg[1]
             elif kind == "done":

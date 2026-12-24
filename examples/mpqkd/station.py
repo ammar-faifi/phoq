@@ -92,6 +92,21 @@ class Station(Party):
         # the post-processing's public seeds: a stream apart from the pulses' draws
         self.post_rng = self.rng.spawn(1)[0]
         self.blocks: dict[int, dict] = {}
+        self.laser = (
+            0.0,
+            0.0,
+        )  # my laser's linewidth and detuning, announced to the partner
+        self._new_key()
+        print(
+            f"station up · public parameters μ={p.mu} ν={p.nu} p_μ={p.p_mu}"
+            f" p_ν={p.p_nu} D={p.D} l={p.l} · chunks of {p.chunk_bits} bits, Cascade"
+            f" ×{p.cascade_passes}, {p.verify_bits}-bit tags, PA sized with the"
+            f" {p.estimator} estimator · partner {self.partner} ·"
+            f" {'leads' if self.leader else 'follows'} the post-processing"
+        )
+
+    def _new_key(self) -> None:
+        """Begin a key: no statistics, no sifted bits, no chunk in the works."""
         self.counts = Counts()
         # block → the tally up to that block, for sizing privacy amplification
         self.tallies: dict[int, Counts] = {}
@@ -116,17 +131,17 @@ class Station(Party):
             ec_errors=0,  # errors Cascade corrected in the verified chunks
             chunks=0,
         )
-        self.laser = (
-            0.0,
-            0.0,
-        )  # my laser's linewidth and detuning, announced to the partner
-        print(
-            f"station up · public parameters μ={p.mu} ν={p.nu} p_μ={p.p_mu}"
-            f" p_ν={p.p_nu} D={p.D} l={p.l} · chunks of {p.chunk_bits} bits, Cascade"
-            f" ×{p.cascade_passes}, {p.verify_bits}-bit tags, PA sized with the"
-            f" {p.estimator} estimator · partner {self.partner} ·"
-            f" {'leads' if self.leader else 'follows'} the post-processing"
-        )
+
+    def restarted(self, peer: str) -> None:
+        """The partner's new process has none of our common bits: neither those waiting
+        for error correction, which would wait forever, nor the statistics that size
+        the hash, nor the key so far. Begin another key together."""
+        if peer == self.partner:
+            print(
+                f"{peer} was restarted: a new key begins; the last one had"
+                f" {self.final_bits:,} final bits"
+            )
+            self._new_key()
 
     # ---- physical layer --------------------------------------------------------------
     def prepare(self, block: int, n: int) -> None:
@@ -160,6 +175,9 @@ class Station(Party):
             return
         if msg.sender != self.partner:
             return
+        chunks = msg.payload.get("chunks", [msg.payload.get("chunk")])
+        if msg.topic in Topic.OF_CHUNKS and not all(c in self.chunks for c in chunks):
+            return  # begun before one of us was restarted
         if msg.topic == Topic.EC_START:
             self._ec_start(msg)
         elif msg.topic == Topic.EC_QUERY:

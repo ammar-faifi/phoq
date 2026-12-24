@@ -108,7 +108,8 @@ hardware, the pairing/sifting math), `station.py` (what Alice and Bob share), `a
 Each station's console shows every block's pairs and sifted bits, each chunk's Cascade run
 (errors corrected, parities leaked, tag check) and every privacy-amplification step with the
 final key in hex — the same hex on both laptops. The read-outs give sifted, corrected and final
-key bits, the key rate per pulse, the leak, q₁₁, e₁₁, E_Z, E_X and the key's fingerprint.
+key bits, the key rate per pulse, the leak, q₁₁, e₁₁, E_Z, E_X and the key's fingerprint. When one
+station is restarted in the lab, both begin a new key: its new process has none of the old bits.
 
 **How the key is sized.** The paper's rate is `R = r_p r_s {q₁₁ [1 − h(e₁₁ˣ)] − f h(E_Z)}`. Pulses
 take one of three intensities (vacuum, decoy ν, signal μ); the key comes from Z pairs whose

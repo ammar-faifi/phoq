@@ -1,16 +1,24 @@
 """A protocol's blocks beside the lab's frames, and the copies of the bench they are
 computed on: the same clicks as on the bench itself, while frames, edits and restarts go
-on; and the averages over the parties' patterns, which every frame needs."""
+on; what the run gets over: parties that fail, leave and come back, taggers that are
+switched off; and the averages over the parties' patterns, which every frame needs."""
 
 import asyncio
 import gc
 import json
+import pickle
+import queue
+import socket
+import subprocess
+import sys
+import textwrap
 import threading
 import time
 import types
 import weakref
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from multiprocessing.connection import Client, Listener
 from pathlib import Path
 
 import numpy as np
@@ -32,12 +40,23 @@ from phoq import (
     RoomTemperatureController,
     Setup,
     SinglePhotonDetector,
+    parties,
     server,
 )
 from phoq.engine import report
 from phoq.loading import import_source
-from phoq.parties import Experiment, load_parties
-from phoq.server import LabSession
+from phoq.parties import (
+    HOST,
+    ClassicalChannel,
+    Experiment,
+    Message,
+    Party,
+    PartyWorker,
+    free_port,
+    load_parties,
+    load_protocol,
+)
+from phoq.server import LabSession, create_app
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 PROTOCOLS = ("mpqkd", "bb84", "cow", "cow_vacuum")
@@ -102,6 +121,46 @@ class Gate:
             return record(*args, **kw)
 
         monkeypatch.setattr(PhotonCounter, "acquire", acquire)
+
+
+KEY = b"sixteen bytes ok"
+"""What the parties of a test authenticate one another with."""
+
+
+def script_parties(tmp_path: Path, script: str) -> list[type[Party]]:
+    """The parties of a script, whose processes load it from a file."""
+    path = tmp_path / "script.py"
+    path.write_text(
+        "import time\nfrom pathlib import Path\nfrom phoq.parties import Party\n"
+        + textwrap.dedent(script)
+    )
+    return load_parties(path)
+
+
+@contextmanager
+def playing(tmp_path: Path, script: str):
+    """A lab on the click bench with the parties of ``script``: the lab, its run and
+    their workers."""
+    classes = script_parties(tmp_path, script)
+    lab = LabSession(click_bench(2_000), parties=classes, seed=1)
+    lab.experiment.start()
+    try:
+        yield lab, lab.experiment, lab.experiment.party_workers
+    finally:
+        lab.experiment.stop()
+
+
+def play(run: Experiment, blocks: int) -> None:
+    """Go on to block ``blocks``, at 20 s per block at most."""
+    while run.block < blocks:
+        until(run.poll, 20, f"stalled at block {run.block}")
+
+
+def until(true, seconds: float = 20, otherwise: str = "it never came") -> None:
+    end = time.monotonic() + seconds
+    while not true():
+        assert time.monotonic() < end, otherwise
+        time.sleep(0.01)
 
 
 # ---- the copy ------------------------------------------------------------------------
@@ -259,7 +318,7 @@ def test_a_tagger_taken_off_the_bench_finishes_its_block(monkeypatch):
         finally:
             gate.open.set()
         assert block.result(30)["CNT-1"].counts["ch1"] > 20
-    assert lab.experiment.poll() == {}  # the run goes on without it
+    assert lab.experiment.poll() is None  # the next one waits for a time tagger
 
 
 def test_a_tagger_taken_off_the_bench_just_before_its_block():
@@ -365,30 +424,17 @@ def test_the_page_hears_of_a_failed_block_and_the_run_goes_on(monkeypatch):
 def test_a_restarted_party_goes_on_with_the_run(tmp_path, monkeypatch):
     """Even in the middle of a block: the tagger's owner starts over, its count of
     batches too, and gets the next blocks."""
-    script = tmp_path / "counting.py"
-    script.write_text(
-        "from phoq.parties import Party\n"
-        "class Counting(Party):\n"
-        "    name = 'COUNTING'; instruments = ('CNT-1',)\n"
-        "    def measure(self, batch):\n"
-        "        self.report(last=batch.seq)\n"
-    )
-    lab = LabSession(click_bench(2_000), parties=load_parties(script), seed=1)
-    run, (party,) = lab.experiment, lab.experiment.party_workers
-
-    def play(blocks):
-        end = time.monotonic() + 30
-        while run.block < blocks and time.monotonic() < end:
-            if run.poll() is None:
-                time.sleep(0.01)
-        assert run.block == blocks, f"stalled at block {run.block}"
-
-    run.start()
-    try:
-        play(5)
+    script = """
+    class Counting(Party):
+        name = 'COUNTING'; instruments = ('CNT-1',)
+        def measure(self, batch):
+            self.report(last=batch.seq)
+    """
+    with playing(tmp_path, script) as (lab, run, (party,)):
+        play(run, 5)
         gate = Gate(monkeypatch)
         with ThreadPoolExecutor(1) as beside:
-            rest = beside.submit(play, 9)
+            rest = beside.submit(play, run, 9)
             try:
                 assert gate.reached.wait(30)
                 with edit(lab):
@@ -397,8 +443,410 @@ def test_a_restarted_party_goes_on_with_the_run(tmp_path, monkeypatch):
                 gate.open.set()
             rest.result(60)
         assert party.wait_idle(10) and party.result == {"last": 8}
+
+
+# ---- parties that fail, leave and come back ------------------------------------------
+def test_a_party_that_fails_shows_it_and_the_run_goes_on(tmp_path):
+    """Whatever fails, and in a relay (stage 1) too, whose every block waits for it."""
+    script = """
+    class Fails(Party):
+        name = 'FAILS'; instruments = ('CNT-1',); stage = STAGE
+        def prepare(self, block, n):
+            if block == 1:
+                raise RuntimeError('no pattern')
+        def measure(self, batch):
+            if batch.seq < 5:
+                raise RuntimeError(f'no luck with {batch.seq}')
+            self.report(last=batch.seq)
+    """
+    for stage in "01":
+        with playing(tmp_path, script.replace("STAGE", stage)) as (_, run, (party,)):
+            play(run, 7)
+            assert party.wait_idle(10) and party.result == {"last": 6}
+            told = [line for line in party.lines if line.startswith("RuntimeError")]
+        assert told[1] == "RuntimeError: no pattern" and len(told) == 6
+
+
+def test_a_message_that_fails_doesnt_take_the_next_ones_with_it(tmp_path):
+    """Those waiting behind it, that is: here while the first keeps B busy."""
+    script = """
+    class A(Party):
+        name = 'A'; instruments = ('CNT-1',)
+        def measure(self, batch):
+            for topic in ('wait', 'bad', 'one', 'two'):
+                self.net.send('B', topic)
+    class B(Party):
+        name = 'B'
+        def receive(self, msg):
+            if msg.topic == 'wait':
+                time.sleep(0.4)
+            elif msg.topic == 'bad':
+                raise RuntimeError('what?')
+            else:
+                self.report(last=msg.topic)
+    """
+    with playing(tmp_path, script) as (_, run, (_, b)):
+        play(run, 1)
+        until(lambda: b.result == {"last": "two"})
+        assert "RuntimeError: what?" in b.lines
+
+
+def test_a_party_restarted_while_it_prepares_is_asked_again(tmp_path):
+    script = """
+    class Stuck(Party):
+        name = 'STUCK'; instruments = ('CNT-1',)
+        def prepare(self, block, n):
+            mark = Path(__file__).with_suffix('.mark')
+            if block == 2 and not mark.exists():
+                mark.touch()
+                time.sleep(60)
+            self.report(block=block, pulses=n)
+    """
+    with playing(tmp_path, script) as (_, run, (party,)):
+        play(run, 2)
+        until(lambda: run.poll() or (tmp_path / "script.mark").exists())
+        party.restart()
+        play(run, 4)
+        assert party.result == {"block": 3, "pulses": 2_000}
+
+
+def test_the_others_go_on_without_a_party_and_with_it_again(tmp_path):
+    """They hear that it comes from a new process before they get its first message."""
+    script = """
+    class Ping(Party):
+        name = 'PING'; instruments = ('CNT-1',)
+        def setup(self):
+            self.heard = []
+        def measure(self, batch):
+            self.net.send('PONG', 'ball', block=batch.seq)
+        def restarted(self, peer):
+            self.heard.append(f'{peer} anew')
+        def receive(self, msg):
+            self.heard.append(msg.block)
+            self.report(heard=str(self.heard))
+    class Pong(Party):
+        name = 'PONG'
+        def receive(self, msg):
+            self.net.send('PING', 'back', block=msg.block)
+    """
+    with playing(tmp_path, script) as (_, run, (ping, pong)):
+        play(run, 2)
+        until(lambda: ping.result == {"heard": "[0, 1]"})
+        pong.stop()
+        play(run, 5)
+        until(lambda: ping.done == 5)
+        told = [line for line in ping.lines if line.startswith("ConnectionError")]
+        assert len(told) == 3 and "PONG is not listening" in told[0]
+        pong.start()
+        play(run, 7)
+        until(lambda: ping.result == {"heard": "[0, 1, 'PONG anew', 5, 6]"})
+
+
+def test_late_messages_of_the_old_process_dont_count_for_the_new_one():
+    class Nobody(Party):
+        abstract = True
+        name = "NOBODY"
+
+    class Ended:
+        is_alive = staticmethod(lambda: False)
+
+    asked = []
+    worker = PartyWorker(Nobody, {"NOBODY": (HOST, 0)}, KEY, lambda *a: asked.append(a))
+    worker.out_q, worker.reply_q, worker.status = queue.Queue(), queue.Queue(), "idle"
+    late = queue.Queue()
+    for q in (late, worker.out_q):
+        q.put(("line", "last words"))
+        q.put(("hw", 1, "set", "VOA-1", (), {"attenuation_db": 3.0}))
+        q.put(("prepared", 7, 100))
+        q.put(("result", {"key": 5}))
+        q.put(("done", 6, None, "error"))
+    worker._drain(Ended, late)
+    assert list(worker.lines) == ["last words"] and not asked
+    assert (worker.prepared, worker.result, worker.done) == (None, None, 0)
+    assert worker.status == "idle" and worker.reply_q.empty()
+    worker._drain(Ended, worker.out_q)  # the new one's do
+    assert len(asked) == 1 and worker.reply_q.get_nowait()[:2] == (1, True)
+    assert (worker.prepared, worker.result, worker.done) == ((7, 100), {"key": 5}, 1)
+
+
+def test_a_restart_lets_the_party_finish_and_the_lab_go_on(tmp_path):
+    """The party needs its instruments to finish, so nobody may hold the bench while
+    the page waits for the party's end."""
+    from fastapi.testclient import TestClient
+
+    script = """
+    class Busy(Party):
+        name = 'BUSY'; instruments = ('CNT-1',)
+        def prepare(self, block, n):
+            Path(__file__).with_suffix('.mark').touch()
+            end = time.monotonic() + 0.3
+            while time.monotonic() < end:
+                self.hw.get('CNT-1', 'slots')
+    """
+    classes = script_parties(tmp_path, script)
+    with TestClient(create_app(click_bench(2_000), parties=classes)) as client:
+        lab = client.app.state.session
+        with client.websocket_connect("/ws"):
+            until((tmp_path / "script.mark").exists)
+            with ThreadPoolExecutor(1) as beside:
+                answer = beside.submit(client.post, "/api/tasks/BUSY/restart")
+                while not answer.done():
+                    assert lab.lock.acquire(timeout=0.5), "the lab waits for the party"
+                    lab.lock.release()
+                    time.sleep(0.02)
+        assert answer.result().json() == {"status": "starting"}
+        lines = list(lab.worker("BUSY").lines)
+        assert sum("started" in line for line in lines) == 2
+        assert not any("killed" in line for line in lines)
+        with ThreadPoolExecutor(2) as beside:  # a double click
+            restart = client.post, "/api/tasks/BUSY/restart"
+            answers = [beside.submit(*restart) for _ in range(2)]
+            while not all(a.done() for a in answers):
+                assert lab.lock.acquire(timeout=0.5), "the lab waits for the party"
+                lab.lock.release()
+                time.sleep(0.02)
+        assert lab.worker("BUSY").alive
+
+
+@pytest.mark.parametrize("party", ["ALICE", "BOB"])
+def test_mpqkd_makes_a_key_with_a_restarted_station(party):
+    """Its bits waiting for error correction are gone, so the two begin a new key
+    instead of waiting for them, and both get the same one."""
+    mpqkd = load_protocol(EXAMPLES / "mpqkd")
+    # a short link: every block fills a chunk
+    setup = mpqkd.build(mpqkd.MPQKDParams(distance=10e3), rounds=100_000)
+    lab = LabSession(setup, parties=mpqkd.PARTIES, seed=8)
+    run, by_name = lab.experiment, {w.name: w for w in lab.experiment.party_workers}
+    alice, bob = by_name["ALICE"], by_name["BOB"]
+    run.start()
+    try:
+        play(run, 4)
+        by_name[party].restart()
+        play(run, 12)
+        until(lambda: run.wait_quiet(0.5, 1.0))
+        assert alice.result["final key bits"] > 200
+        for shown in ("final key bits", "final key sha256", "corrected bits", "blocks"):
+            assert alice.result[shown] == bob.result[shown], shown
+        other = bob if party == "ALICE" else alice
+        assert any(f"{party} was restarted: a new key" in line for line in other.lines)
     finally:
         run.stop()
+
+
+def test_mpqkd_ignores_chunks_begun_before_a_restart():
+    mpqkd = load_protocol(EXAMPLES / "mpqkd")
+    net = types.SimpleNamespace(send=None)  # nothing may be answered
+    for cls, partner in ((mpqkd.Alice, "BOB"), (mpqkd.Bob, "ALICE")):
+        station = cls(None, net, np.random.default_rng(1), print)
+        station.setup()
+        for topic in ("ec-query", "ec-parity", "ec-done", "verified"):
+            station.receive(Message(partner, topic, {"chunk": 3, "blocks": []}))
+        station.receive(Message(partner, "pa", {"chunks": [3], "seed": 1, "length": 9}))
+
+
+# ---- time taggers that don't record --------------------------------------------------
+def test_the_run_waits_for_a_tagger_and_says_so(tmp_path):
+    """Nobody is asked for a block of no pulses, and a new record length for the block
+    already prepared has it prepared again."""
+    script = """
+    class Asked(Party):
+        name = 'ASKED'; instruments = ('CNT-1',)
+        def setup(self):
+            self.sizes = []
+        def prepare(self, block, n):
+            self.sizes.append((block, n))
+            self.report(sizes=str(self.sizes))
+    """
+    with playing(tmp_path, script) as (lab, run, (party,)):
+        play(run, 1)
+        assert run.poll() is None  # which asks for block 1
+        tagger = lab.setup["CNT-1"]
+        tagger.running = False
+        for _ in range(20):
+            assert run.poll() is None
+            time.sleep(0.01)
+        (sent,) = [m["report"] for m in lab.tick(False) if m["type"] == "report"]
+        assert sent["warnings"][0]["text"] == (
+            "The run waits for a time tagger to record: CNT-1 is stopped."
+        )
+        tagger.set(slots=3_000, running=True)
+        play(run, 3)
+        assert not run.notes()
+        until(lambda: party.done == 3)
+        assert party.result["sizes"] == str(
+            [(0, 2_000), (1, 2_000), (1, 3_000), (2, 3_000)]
+        )
+
+
+def test_why_no_tagger_records():
+    setup = click_bench()
+    run = Experiment(setup, parties=[])
+    assert run.waits_for() is None and run.poll()["CNT-1"].seq == 0
+    setup.add(PhotonCounter("CNT-2", running=False))
+    for channel in ("ch1", "ch2"):
+        setup.disconnect(f"CNT-1.{channel}")
+    assert run.waits_for() == "CNT-2 is stopped, CNT-1 has no cable in"
+    setup["CNT-1"].running = False
+    assert run.waits_for() == "CNT-1 and CNT-2 are stopped"
+    setup.remove("CNT-1")
+    setup.remove("CNT-2")
+    assert run.waits_for() == "there is none on the bench" and run.poll() is None
+    # a bench that never had one has nothing to wait for: its parties may only talk
+    talk = Experiment(Setup("talk"), parties=[])
+    assert [talk.poll(), talk.poll()] == [{}, {}] and talk.block == 2
+
+
+def test_a_script_doesnt_wait_long_for_a_tagger(tmp_path, monkeypatch):
+    monkeypatch.setattr(parties, "TAGGER_WAIT", 0.2)
+    setup = click_bench(2_000)
+    setup["CNT-1"].running = False
+    idle = "class Idle(Party):\n    name = 'IDLE'\n"
+    run = Experiment(setup, script_parties(tmp_path, idle))
+    note = r"after 0 of 3 blocks: no time tagger records \(CNT-1 is stopped\)"
+    with pytest.warns(RuntimeWarning, match=note):
+        run.run(blocks=3, echo=False)
+
+
+# ---- the classical channel -----------------------------------------------------------
+def heard(channel: ClassicalChannel, count: int = 1) -> list[tuple]:
+    """The next messages: who sent each, its topic, and whether it is the first of a
+    new process."""
+    got = []
+    until(lambda: got.extend(channel.poll()) or len(got) >= count)
+    return [(m.sender, m.topic, m._restarted) for m in got]
+
+
+def addresses(*names: str) -> dict:
+    return {name: (HOST, free_port(0)) for name in names}
+
+
+def test_a_restarted_party_gets_every_message():
+    """The first one too: a socket takes it without a word although nobody is left to
+    read it."""
+    peers = addresses("ALICE", "BOB")
+    old = Listener(peers["ALICE"], authkey=KEY)
+    bob = ClassicalChannel("BOB", peers, KEY)
+    with ThreadPoolExecutor(1) as beside:
+        came = beside.submit(old.accept)
+        bob.send("ALICE", "one")
+        conn = came.result(10)
+    assert pickle.loads(conn.recv_bytes()).topic == "one"
+    conn.close()
+    old.close()
+    alice = ClassicalChannel("ALICE", peers, KEY)
+    bob.send("ALICE", "two")
+    bob.send("ALICE", "three")
+    assert heard(alice, 2) == [("BOB", "two", False), ("BOB", "three", False)]
+
+
+def test_a_message_gets_through_to_a_party_that_leaves_right_then():
+    """As it accepts the connection, and between the look at it and the message."""
+    peers = addresses("ALICE", "BOB")
+    bob = ClassicalChannel("BOB", peers, KEY)
+    leaving = socket.create_server(peers["ALICE"])
+    with ThreadPoolExecutor(1) as beside:
+        sent = beside.submit(bob.send, "ALICE", "one")
+        leaving.accept()[0].close()
+        leaving.close()
+        alice = ClassicalChannel("ALICE", peers, KEY)
+        sent.result(10)
+    assert heard(alice) == [("BOB", "one", False)]
+    bob.conns["ALICE"].send_bytes = broken
+    bob.send("ALICE", "two")
+    assert [m[:2] for m in heard(alice)] == [("BOB", "two")]
+
+
+def broken(*args):
+    raise BrokenPipeError
+
+
+def test_a_message_waits_for_a_party_that_starts_not_for_a_stopped_one():
+    """The lab says which it is. A restart looks like a stop for a moment, between its
+    two processes, so one "no" isn't enough."""
+    peers, answers = addresses("ALICE", "BOB"), [False, False]
+    bob = ClassicalChannel("BOB", peers, KEY, lambda peer: not answers or answers.pop())
+    with pytest.raises(ConnectionError, match="ALICE is not listening"):
+        bob.send("ALICE", "hello?")
+    assert not answers
+    answers += [True, False, True]
+    with ThreadPoolExecutor(1) as beside:
+        sent = beside.submit(bob.send, "ALICE", "hello")
+        until(lambda: not answers)
+        alice = ClassicalChannel("ALICE", peers, KEY)
+        sent.result(10)
+    assert heard(alice) == [("BOB", "hello", False)]
+
+
+def test_a_broadcast_reaches_whoever_is_there(monkeypatch):
+    monkeypatch.setattr(parties, "START_WAIT", 0.1)
+    peers = addresses("EVE", "ALICE", "BOB")
+    alice, bob = (ClassicalChannel(name, peers, KEY) for name in ("ALICE", "BOB"))
+    with pytest.raises(ConnectionError, match="EVE is not listening"):
+        bob.broadcast("clicks")
+    assert heard(alice) == [("BOB", "clicks", False)]
+
+
+def test_a_party_listens_on_whatever_touches_its_port():
+    """A browser on the port the lab shows, a program with another key, a party that is
+    stopped as it connects."""
+    peers = addresses("ALICE", "BOB")
+    alice = ClassicalChannel("ALICE", peers, KEY)
+    with socket.create_connection(peers["ALICE"]) as browser:
+        browser.sendall(b"GET / HTTP/1.1\r\n\r\n")
+    socket.create_connection(peers["ALICE"]).close()
+    with pytest.raises(Exception):
+        Client(peers["ALICE"], authkey=b"another").close()
+    bob = ClassicalChannel("BOB", peers, KEY)
+    threading.Thread(target=bob.send, args=("ALICE", "hello"), daemon=True).start()
+    assert heard(alice) == [("BOB", "hello", False)]
+
+
+def test_only_a_new_process_counts_as_restarted(capsys):
+    peers = addresses("ALICE", "BOB")
+    alice, bob = (ClassicalChannel(name, peers, KEY) for name in ("ALICE", "BOB"))
+    bob.send("ALICE", "one")
+    bob._conn("ALICE").send_bytes(b"no message")  # complained about, and that is all
+    bob.send("ALICE", "two")
+    assert heard(alice, 2) == [("BOB", "one", False), ("BOB", "two", False)]
+    assert "UnpicklingError" in capsys.readouterr().err
+    bob.close()
+    bob = ClassicalChannel("BOB", peers, KEY)
+    bob.send("ALICE", "three")
+    bob.send("ALICE", "four")
+    assert heard(alice, 2) == [("BOB", "three", True), ("BOB", "four", False)]
+
+
+# ---- leaving -------------------------------------------------------------------------
+@pytest.mark.parametrize("unread", ["in_q", "reply_q"])
+def test_what_a_party_never_read_doesnt_keep_the_lab_from_ending(tmp_path, unread):
+    """A batch that reaches it as it stops, or an answer from an instrument: Python
+    waits at its end until its queues are empty, and nobody reads these any more."""
+    (tmp_path / "silent.py").write_text(
+        "from phoq.parties import Party\n\n\nclass Silent(Party):\n    name = 'SILENT'\n"
+    )
+    (tmp_path / "leave.py").write_text(f"""
+import numpy as np
+from phoq import Setup
+from phoq.parties import Experiment, load_parties
+
+if __name__ == "__main__":
+    run = Experiment(Setup("left"), load_parties("silent.py"))
+    run.start()
+    (party,) = run.party_workers
+    assert party.alive
+    unread = party.{unread}
+    run.stop()
+    unread.put(("late", np.zeros(1_000_000)))
+    print("left")
+""")
+    done = subprocess.run(
+        [sys.executable, "leave.py"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert (done.returncode, done.stdout, done.stderr) == (0, "left\n", "")
 
 
 # ---- the averages over a pattern -----------------------------------------------------

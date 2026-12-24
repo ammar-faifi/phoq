@@ -106,7 +106,8 @@ feed many acquisitions. Three callers drive the pipeline:
   relay station each stage has its own copy, so there an edit counts from the next stage. Of what
   the block leaves on the copy's parts, the time tagger gets back where its stream stopped and the
   dead time its detectors carry over (`PhotonCounter.resume()`). A bench with a part that can't be
-  copied waits for its blocks, and a warning in the lab names the part.
+  copied waits for its blocks, and a warning in the lab names the part. No block is prepared or
+  recorded while every time tagger on the bench is stopped or without a cable.
 
 ## 3. `trace()`: from components to paths
 

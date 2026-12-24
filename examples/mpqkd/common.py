@@ -73,6 +73,9 @@ class Topic:
     PA = "pa"
     """#6 leader → partner: Toeplitz seed and output length for the verified chunks."""
 
+    OF_CHUNKS = (EC_QUERY, EC_PARITY, EC_DONE, VERIFIED, PA)
+    """Those about a chunk that both have begun."""
+
 
 @dataclass
 class MPQKDParams:
@@ -228,8 +231,10 @@ def simple_pairing(click_idx: np.ndarray, l: int) -> tuple[np.ndarray, np.ndarra
 
 
 def pairing_rate_theory(p: float, l):
-    """Eq. (4)."""
-    return 1.0 / (1.0 / (p * (1 - (1 - p) ** l)) + 1.0 / p)
+    """Eq. (4), 1/(1/(p·q) + 1/p) with q = 1 − (1 − p)^l, multiplied out so that a block
+    without clicks, p = 0, gives 0."""
+    q = 1 - (1 - p) ** l
+    return p * q / (1 + q)
 
 
 def draw_levels(rng: np.random.Generator, n: int, p: MPQKDParams) -> np.ndarray:

@@ -39,6 +39,7 @@ import threading
 import time
 import traceback
 import warnings
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from multiprocessing.connection import Client, Listener
 from pathlib import Path
@@ -56,6 +57,13 @@ from .units import fmt_si
 PARTY_REGISTRY: list[type[Party]] = []
 BASE_PORT = 5550
 HOST = "127.0.0.1"
+
+START_WAIT = 20.0
+"""How long a message waits at most for a party whose process is starting [s]."""
+
+TAGGER_WAIT = 5.0
+"""How long ``Experiment.run`` goes on while no time tagger records [s]: a party may have
+stopped its own for a moment."""
 
 
 def free_port(preferred: int) -> int:
@@ -119,6 +127,9 @@ class Message:
     topic: str
     payload: dict = field(default_factory=dict)
     seq: int = 0
+    _restarted: ClassVar[bool] = False
+    """True for the first message of a sender that was restarted; set where it arrives,
+    never sent."""
 
     @property
     def block(self):
@@ -141,14 +152,31 @@ class ClassicalChannel:
     ``send(to, topic, **payload)`` / ``broadcast(topic, **payload)``; incoming messages
     are queued and handed to the party's ``receive``. Everything is sent in clear and
     counted in ``stats``.
+
+    A message waits for a party that is starting, or starting again. To one that is
+    stopped it raises ``ConnectionError``, until that party is back.
     """
 
-    def __init__(self, me: str, peers: dict[str, tuple[str, int]], authkey: bytes):
+    def __init__(
+        self,
+        me: str,
+        peers: dict[str, tuple[str, int]],
+        authkey: bytes,
+        running: Callable[[str], bool] = lambda peer: True,
+    ):
         self.me = me
         self.peers = peers
         self.authkey = authkey
+        self.running = running
+        """Whether a party has a process: asked when it doesn't listen."""
+
         self.inbox: queue.Queue = queue.Queue()
         self.conns: dict[str, Any] = {}
+        self.heard: set[str] = set()
+        """Parties that have connected before. A party connects once in its life, so the
+        next connection comes from a new process."""
+
+        self.closed = False
         self.seq = 0
         self.stats = {
             "sent": 0,
@@ -168,21 +196,32 @@ class ClassicalChannel:
         return self.peers[self.me]
 
     def _accept_loop(self) -> None:
-        while True:
+        while not self.closed:
             try:
                 conn = self.listener.accept()
-            except OSError, EOFError:
-                return
+            except Exception:
+                # no party, or one that was stopped as it connected: go on for the others
+                time.sleep(0.01)
+                continue
             threading.Thread(target=self._reader, args=(conn,), daemon=True).start()
 
     def _reader(self, conn) -> None:
+        sender = None
         while True:
             try:
                 raw = conn.recv_bytes()
             except EOFError, OSError:
                 return
-            msg = pickle.loads(raw)
+            try:
+                msg = pickle.loads(raw)
+            except Exception:  # say so on the laptop, and go on with the next one
+                traceback.print_exc()
+                continue
             with self.lock:
+                if sender is None:
+                    sender = msg.sender
+                    msg._restarted = sender in self.heard
+                    self.heard.add(sender)
                 self.stats["recv"] += 1
                 self.stats["bytes_in"] += len(raw)
                 if msg.sender in self.stats["peers"]:
@@ -191,20 +230,27 @@ class ClassicalChannel:
 
     def _conn(self, peer: str):
         conn = self.conns.get(peer)
+        # Nothing is ever sent back on it, so something to read means that the other end
+        # has closed; the next message would be lost without an error.
+        if conn is not None and conn.poll():
+            self._drop(peer)
+            conn = None
         if conn is None:
             if peer not in self.peers:
                 raise KeyError(
                     f"{self.me}: unknown party {peer!r} (known: {sorted(self.peers)})"
                 )
-            deadline = time.monotonic() + 20.0
+            deadline, stopped = time.monotonic() + START_WAIT, 0
             while True:
                 try:
                     conn = Client(
                         self.peers[peer], family="AF_INET", authkey=self.authkey
                     )
                     break
-                except ConnectionRefusedError, OSError:
-                    if time.monotonic() > deadline:
+                except OSError, EOFError:
+                    # a restart is between two processes for a moment, so ask twice
+                    stopped = 0 if self.running(peer) else stopped + 1
+                    if stopped > 1 or time.monotonic() > deadline:
                         raise ConnectionError(
                             f"{self.me}: {peer} is not listening on {self.peers[peer]}"
                         ) from None
@@ -212,13 +258,20 @@ class ClassicalChannel:
             self.conns[peer] = conn
         return conn
 
+    def _drop(self, peer: str) -> None:
+        self.conns.pop(peer).close()
+
     def send(self, to: str, topic: str, **payload) -> int:
         """Send one message; returns its size in bytes."""
         self.seq += 1
         raw = pickle.dumps(
             Message(self.me, topic, payload, self.seq), protocol=pickle.HIGHEST_PROTOCOL
         )
-        self._conn(to).send_bytes(raw)
+        try:
+            self._conn(to).send_bytes(raw)
+        except BrokenPipeError, ConnectionResetError:  # gone this very moment
+            self._drop(to)
+            self._conn(to).send_bytes(raw)
         with self.lock:
             self.stats["sent"] += 1
             self.stats["bytes_out"] += len(raw)
@@ -226,7 +279,18 @@ class ClassicalChannel:
         return len(raw)
 
     def broadcast(self, topic: str, **payload) -> int:
-        return sum(self.send(p, topic, **payload) for p in self.peers if p != self.me)
+        """Send one message to every other party; returns the size of all of them in
+        bytes. One that isn't there raises only after the others have theirs."""
+        size, missing = 0, None
+        for peer in self.peers:
+            if peer != self.me:
+                try:
+                    size += self.send(peer, topic, **payload)
+                except ConnectionError as exc:
+                    missing = missing or exc
+        if missing:
+            raise missing
+        return size
 
     def poll(self) -> list[Message]:
         out = []
@@ -237,6 +301,7 @@ class ClassicalChannel:
                 return out
 
     def close(self) -> None:
+        self.closed = True
         for c in self.conns.values():
             try:
                 c.close()
@@ -251,7 +316,7 @@ class ClassicalChannel:
 # ---- the hardware link ---------------------------------------------------------------
 class Hardware:
     """Proxy to this station's instruments in the lab (request/reply over the worker's
-    pipe)."""
+    pipe). The lab also answers on it which parties are running."""
 
     def __init__(self, out_q, reply_q, allowed: tuple[str, ...]):
         self.out_q, self.reply_q, self.allowed = out_q, reply_q, tuple(allowed)
@@ -263,6 +328,9 @@ class Hardware:
                 f"{instrument} is not part of this station (owns:"
                 f" {', '.join(self.allowed) or 'nothing'})"
             )
+        return self._ask(op, instrument, *args, **kw)
+
+    def _ask(self, op: str, instrument: str, *args, **kw):
         self._rid += 1
         self.out_q.put(("hw", self._rid, op, instrument, args, kw))
         while True:
@@ -285,11 +353,16 @@ class Hardware:
         rate)``."""
         return self._request("call", instrument, method, *args, **kw)
 
+    def running(self, party: str) -> bool:
+        """Whether a party's process is running or starting."""
+        return self._ask("running", party)
+
 
 # ---- the party -----------------------------------------------------------------------
 class Party:
     """Base class for a participant. Subclass it in a file of its own and override the
-    hooks."""
+    hooks. One that raises an exception prints it on the party's laptop; the run goes
+    on."""
 
     name: ClassVar[str] = "PARTY"
     port: ClassVar[int] = 0
@@ -339,6 +412,11 @@ class Party:
 
     def receive(self, msg: Message) -> None:
         """Classical channel: a message from another party."""
+
+    def restarted(self, peer: str) -> None:
+        """Classical channel: another party has been started again, and this is called
+        before its first message. Its new process knows nothing of the run so far: drop
+        what the two of you had begun together, or you wait for it forever."""
 
     def idle(self) -> None:
         """Called regularly when nothing else is pending."""
@@ -406,7 +484,7 @@ def _party_main(
         pool = PARTY_REGISTRY[before:] or PARTY_REGISTRY
         cls = next(c for c in pool if c.__name__ == clsname or c.name == clsname)
         hw = Hardware(out_q, reply_q, cls.instruments)
-        net = ClassicalChannel(cls.name, peers, authkey)
+        net = ClassicalChannel(cls.name, peers, authkey, hw.running)
         rng = np.random.default_rng(seed)
         party = cls(hw, net, rng, lambda readouts: out_q.put(("result", readouts)))
         party.setup()
@@ -440,6 +518,17 @@ def _party_main(
                     )
                 )
 
+    def attempt(hook, *args) -> str:
+        """Call one of the party's hooks and return the status it ends with. A failure
+        shows on the laptop, and the lab still gets the answer it waits for."""
+        try:
+            hook(*args)
+        except Exception:
+            traceback.print_exc()
+            out_q.put(("status", "error"))
+            return "error"
+        return "idle"
+
     while True:
         try:
             msg = in_q.get(timeout=0.02)
@@ -447,29 +536,25 @@ def _party_main(
             msg = ()
         if msg is None:
             break
-        try:
-            if msg:
-                kind = msg[0]
-                if kind == "prepare":
-                    _, block, n = msg
-                    out_q.put(("status", "running"))
-                    party.prepare(block, n)
-                    out_q.put(("prepared", block))
-                    out_q.put(("status", "idle"))
-                elif kind == "batch":
-                    batch = msg[1]
-                    out_q.put(("status", "running"))
-                    party.measure(batch)
-                    out_q.put(("done", batch.seq, None, "idle"))
-            for m in net.poll():
-                party.receive(m)
-            now = time.monotonic()
-            if now - last_idle > 0.5:
-                last_idle = now
-                party.idle()
-        except Exception:
-            traceback.print_exc()
-            out_q.put(("status", "error"))
+        if msg:
+            out_q.put(("status", "running"))
+            if msg[0] == "prepare":
+                _, block, n = msg
+                status = attempt(party.prepare, block, n)
+                out_q.put(("prepared", block, n))
+                out_q.put(("status", status))
+            elif msg[0] == "batch":
+                batch = msg[1]
+                status = attempt(party.measure, batch)
+                out_q.put(("done", batch.seq, None, status))
+        for m in net.poll():
+            if m._restarted:
+                attempt(party.restarted, m.sender)
+            attempt(party.receive, m)
+        now = time.monotonic()
+        if now - last_idle > 0.5:
+            last_idle = now
+            attempt(party.idle)
         sys.stdout.flush()
         push_stats()
     net.close()
@@ -499,8 +584,11 @@ class PartyWorker(ProcessWorker):
         self.source = source or getattr(cls, "source", None) or cls.__module__
         self.seed = seed
         self.port = peers[cls.name][1]
-        self.prepared = 0
-        """Blocks prepared so far."""
+        self.asked: tuple[int, int] | None = None
+        """The block its process was last asked to prepare, and of how many pulses."""
+
+        self.prepared: tuple[int, int] | None = None
+        """The last of these it is done with."""
 
         self.net = None
         self.reply_q = None
@@ -509,6 +597,7 @@ class PartyWorker(ProcessWorker):
         import multiprocessing as mp
 
         self.reply_q = mp.get_context("spawn").Queue()
+        self.reply_q.cancel_join_thread()  # as with the batches (ProcessWorker.start)
         return _party_main, (
             self.source,
             self.cls.__name__,
@@ -524,21 +613,26 @@ class PartyWorker(ProcessWorker):
             "host": HOST,
             "instruments": list(self.cls.instruments),
             "net": self.net,
-            "prepared": self.prepared,
+            "prepared": self.prepared[0] + 1 if self.prepared else 0,
             "file": self.source,
         }
+
+    def reset(self) -> None:
+        super().reset()
+        self.asked = self.prepared = None
 
     def handle(self, msg: tuple) -> None:
         kind = msg[0]
         if kind == "hw":
             _, rid, op, instrument, args, kw = msg
+            reply_q = self.reply_q  # the next process has another
             try:
                 value = self.hw_handler(op, instrument, args, kw)
-                self.reply_q.put((rid, True, value))
+                reply_q.put((rid, True, value))
             except Exception as exc:
-                self.reply_q.put((rid, False, f"{type(exc).__name__}: {exc}"))
+                reply_q.put((rid, False, f"{type(exc).__name__}: {exc}"))
         elif kind == "prepared":
-            self.prepared = msg[1] + 1
+            self.prepared = msg[1:]
         elif kind == "net":
             self.net = msg[1]
         elif kind == "ready":
@@ -546,6 +640,7 @@ class PartyWorker(ProcessWorker):
 
     def send_prepare(self, block: int, n: int) -> None:
         if self.alive:
+            self.asked = (block, n)
             self.in_q.put(("prepare", block, n))
 
 
@@ -557,6 +652,10 @@ class Experiment:
     party owning each counter and to the tasks. ``poll()`` advances at most one block
     and is safe to call repeatedly (the lab server does so beside its frames);
     ``run(blocks)`` drives it headless.
+
+    The run goes on whatever happens to its parties: one that is stopped is left out, one
+    that is started again joins at the next block, and one that fails counts as done. It
+    waits while no time tagger records (``waits_for``).
     """
 
     def __init__(
@@ -614,7 +713,9 @@ class Experiment:
         self.task_workers = [TaskWorker(t) for t in tasks]
         self.block = 0
         self.phase = "prepare"
-        self._asked = False
+        self._had_tagger = False
+        """A time tagger has been on the bench, which waits for one from then on."""
+
         self._stage = 1
         """The relay stage being recorded (see Party.stage)."""
 
@@ -651,6 +752,8 @@ class Experiment:
 
     # ---- hardware requests from the parties (run in the readers' threads) ------------
     def _hw(self, op: str, instrument: str, args, kw):
+        if op == "running":
+            return any(w.name == instrument and w.alive for w in self.party_workers)
         with self.lock:
             comp = self.setup[instrument]
             if op == "get":
@@ -696,6 +799,33 @@ class Experiment:
     def block_size(self) -> int:
         return max([c.slots for c in self.counters()] + [0])
 
+    def waits_for(self) -> str | None:
+        """Why no time tagger records, such as "TAGGER is stopped": the next block then
+        waits. None while one does, and on a bench that never had one, where a block is
+        0 pulses long."""
+        with self.lock:
+            taggers = self.setup.of_type(PhotonCounter)
+            self._had_tagger = self._had_tagger or bool(taggers)
+            if self.counters() or not self._had_tagger:
+                return None
+            stopped = [c.name for c in taggers if not c.running]
+            unplugged = [c.name for c in taggers if c.running]
+        why = [
+            f"{_joined(names)} {one if len(names) == 1 else many}"
+            for names, one, many in (
+                (stopped, "is stopped", "are stopped"),
+                (unplugged, "has no cable in", "have no cable in"),
+            )
+            if names
+        ]
+        return ", ".join(why) or "there is none on the bench"
+
+    def notes(self) -> list[str]:
+        """What the lab's page has to say about the run."""
+        why = self.waits_for()
+        waits = f"The run waits for a time tagger to record: {why}." if why else None
+        return [text for text in (waits, self.held_up) if text]
+
     # ---- stepping --------------------------------------------------------------------
     def poll(self) -> dict[str, CounterResult] | None:
         """Advance by at most one block; returns the block's batches when one was
@@ -712,21 +842,23 @@ class Experiment:
                 continue
             results, self._results = self._results, {}
             self.block += 1
-            self.phase, self._asked = "prepare", False
+            self.phase = "prepare"
             return results
         return None
 
     def _due(self) -> list[PhotonCounter] | None:
         """The counters to record next: a relay stage's or, once the phase is "acquire",
-        all that are left. None while a party isn't ready."""
-        with self.lock:  # so that no edit or restart of a party comes in between
+        all that are left. None while a party isn't ready or no time tagger records."""
+        with self.lock:  # so that no edit or start of a party comes in between
+            if self.waits_for():
+                return None
             senders = [w for w in self.party_workers if w.alive]
             if self.phase == "prepare":
-                if not self._asked:
-                    for w in senders:
-                        w.send_prepare(self.block, self.block_size())
-                    self._asked = True
-                if any(w.prepared <= self.block for w in senders):
+                due = (self.block, self.block_size())
+                for w in senders:
+                    if w.asked != due:  # or started, or the block resized, since then
+                        w.send_prepare(*due)
+                if any(w.prepared != due for w in senders):
                     return None
                 self.phase, self._stage, self._recorded, self._results = (
                     "relay",
@@ -896,7 +1028,8 @@ class Experiment:
 
         ``timeout`` is how long a block may take: a run goes on for as long as its
         blocks keep coming, and gives up only when none has come for ``timeout``
-        seconds, a party being stuck. A run that ends before its last block says why,
+        seconds, a party being stuck, or no time tagger has recorded for
+        ``TAGGER_WAIT`` seconds. A run that ends before its last block says why,
         printed with ``echo`` or as a warning, and keeps it in ``stopped``. With
         ``echo`` and a room that an AWG drives, it ends with the lab clock at the last
         block and where it comes from.
@@ -904,20 +1037,26 @@ class Experiment:
         self.start()
         self.stopped = None
         try:
-            last = time.monotonic()
+            last = recording = time.monotonic()
             while self.block < blocks:
-                if self.poll() is None:
-                    time.sleep(0.01)
-                else:
-                    last = time.monotonic()
+                came = self.poll() is not None
+                why, now = self.waits_for(), time.monotonic()
+                if came:
+                    last = now
+                if not why:
+                    recording = now
                 if echo:
                     self.echo()
                 if not any(w.alive for w in self.party_workers):
                     self.stopped = "every party has stopped"
-                    break
-                if time.monotonic() - last > timeout:
+                elif now - recording > TAGGER_WAIT:
+                    self.stopped = f"no time tagger records ({why})"
+                elif now - last > timeout:
                     self.stopped = f"no block came for {timeout:g} s"
+                if self.stopped:
                     break
+                if not came:
+                    time.sleep(0.01)
             for w in self.workers:
                 w.wait_idle(timeout)
             # the parties' last classical messages
