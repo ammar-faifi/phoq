@@ -9,8 +9,9 @@ instance attributes::
     laser.wavelength = 1310e-9  # validated; observers (the visualizer) are notified
 
 Components expose *ports* (``laser.out``, ``pd.inp``, ``pd.rf``). A :class:`Setup` owns
-the components and the connections between ports. Optical ports are always joined
-through a fiber patch cord; connecting two bulkhead ports directly inserts a 1 m
+the components and the connections between ports, made with :meth:`Setup.connect` or drawn
+with arrows, ``laser >> pd >> scope.ch1`` (:mod:`phoq.wiring`). Optical ports are always
+joined through a fiber patch cord; connecting two bulkhead ports directly inserts a 1 m
 :class:`~phoq.Fiber`.
 """
 
@@ -27,6 +28,8 @@ from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
 from typing import Any, ClassVar, NamedTuple
+
+from .wiring import Arrows
 
 _MISSING = object()
 
@@ -169,7 +172,7 @@ class Param:
         }
 
 
-class Port:
+class Port(Arrows):
     """A connector on a component. ``kind`` is "optical" or "electrical"."""
 
     __slots__ = ("component", "name", "kind", "direction", "label", "peer")
@@ -233,7 +236,7 @@ class Transfer(NamedTuple):
     """A modulator applying a time-dependent factor, if any."""
 
 
-class Component:
+class Component(Arrows):
     """Base class for every piece of equipment."""
 
     category: ClassVar[str] = "component"
@@ -243,7 +246,8 @@ class Component:
     label: ClassVar[str] = "Component"
     description: ClassVar[str] = ""
     inputs: ClassVar[tuple[str, ...]] = ()
-    """Port order used by Setup.chain()."""
+    """Port order used by Setup.chain(). Of a part's two fiber ends, the one that an arrow
+    goes in by, and in ``outputs`` the one that it comes out by."""
 
     outputs: ClassVar[tuple[str, ...]] = ()
     is_cord: ClassVar[bool] = False
@@ -329,6 +333,18 @@ class Component:
         if ports is not None and item in ports:
             return ports[item]
         raise AttributeError(f"{type(self).__name__} has no attribute or port {item!r}")
+
+    def __getitem__(self, port: str) -> Port:
+        """A port by its name, such as one that a loop makes up: ``tagger[f"ch{k}"]``."""
+        if port not in self.ports:
+            raise KeyError(
+                f"{self.name or type(self).__name__} has no port {port!r} (ports:"
+                f" {', '.join(self.ports)})"
+            )
+        return self.ports[port]
+
+    __iter__ = None
+    """A part is no sequence of its ports, which ``[]`` alone would make of it."""
 
     def set(self, **params) -> Component:
         """Set several parameters at once: ``laser.set(power_dbm=0, mode="cw")``."""
@@ -650,12 +666,7 @@ class Setup:
         name, _, port = ref.rpartition(".")
         if name not in self.components:
             raise KeyError(f"no component named {name!r}")
-        if port not in self.components[name].ports:
-            raise KeyError(
-                f"{name} has no port {port!r} (ports:"
-                f" {', '.join(self.components[name].ports)})"
-            )
-        return self.components[name].ports[port]
+        return self.components[name][port]
 
     def connect(
         self,
@@ -666,7 +677,9 @@ class Setup:
         length: float = 1.0,
     ):
         """Connect two ports. Two bulkhead optical ports get a patch cord (returned) in
-        between; a plug (a terminator) mates straight onto the other port."""
+        between; a plug (a terminator) mates straight onto the other port. ``a >> b`` is
+        short for it, and ``a >> 0.5 >> b`` with a cord of 0.5 m (:mod:`phoq.wiring`).
+        """
         a, b = self.port(a), self.port(b)
         for p in (a, b):
             if p.component.setup is not self:
@@ -766,7 +779,9 @@ class Setup:
 
     def chain(self, *items: Component) -> Setup:
         """Wire components one after another, e.g.
-        ``chain(laser, Fiber(2), pd, scope)``."""
+        ``chain(laser, Fiber(length=2), pd, scope)``. Of several ports that fit it takes
+        the first free one, such as a scope's ``ch1``, where ``>>`` asks for its name.
+        """
         prev = None
         for item in items:
             if item.setup is not self:
@@ -794,10 +809,19 @@ class Setup:
 
     # ---- queries ---------------------------------------------------------------------
     def __getitem__(self, name: str) -> Component:
+        """The part of that name, or one of its ports: ``setup["BS-1.b1"]``."""
+        if isinstance(name, str) and "." in name:
+            return self.port(name)
         return self.components[name]
 
-    def __contains__(self, name: str) -> bool:
-        return name in self.components
+    def __contains__(self, item: Component | Port | str) -> bool:
+        """Whether a part or a port is on this bench, given itself or by name."""
+        if isinstance(item, str):
+            name, dot, port = item.partition(".")
+            part = self.components.get(name)
+            return part is not None and (not dot or port in part.ports)
+        part = item.component if isinstance(item, Port) else item
+        return isinstance(part, Component) and part.setup is self
 
     def __iter__(self) -> Iterator[Component]:
         return iter(list(self.components.values()))

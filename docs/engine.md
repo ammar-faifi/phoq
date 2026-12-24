@@ -10,6 +10,7 @@ the modulator, oscilloscope and spectrum-analyzer physics in more depth.
 | Module | Role |
 | --- | --- |
 | `core.py` | `Param`, `Port`, `Transfer`, `Component`, `Setup`: the object model |
+| `wiring.py` | `>>` and `<<` between ports and parts, which find the ports for `Setup.connect()` |
 | `engine.py` | `trace()` → `Network`, `synthesize()`, `report()`: the light |
 | `sources.py` | `Laser`: the bin-averaged envelope and the phase noise |
 | `passive.py`, `modulators.py` | `scatter()` of every optical part; modulators' time-dependent factors |

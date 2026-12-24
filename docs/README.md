@@ -26,7 +26,7 @@ and the examples, the QKD protocols among them, in [examples/README.md](../examp
 | --- | --- |
 | **Component** | A piece of equipment. Settings are `Param` class attributes, so `laser.wavelength = 1310e-9` is validated against the type, range and choices, and is observable. |
 | **Port** | `laser.out`, `pd.inp`, `pd.rf`, … Each is `optical` or `electrical`. |
-| **Setup** | Owns named components and port connections. `connect(a, b)` joins two ports. Two bulkhead optical ports automatically get a 1 m `Fiber` patch cord between them. `chain(...)` wires items one after another. |
+| **Setup** | Owns named components and port connections. `connect(a, b)`, or `a >> b`, joins two ports (see [Wiring](#wiring)). Two bulkhead optical ports automatically get a 1 m `Fiber` patch cord between them. `chain(...)` wires items one after another. |
 | **Runner** | `setup.run()` acquires every instrument. `Runner(setup).sweep(comp, "param", values, measure)` sweeps a parameter. |
 | **Instruments** | `Oscilloscope` (traces + measurements; selectable analog `bandwidth`, `sample_rate` and record memory `max_points`; `Runner.single(osc)` waits for the first trigger and holds that sweep), `PhotonCounter` (click record per pulse), `PowerMeter`. |
 
@@ -44,6 +44,40 @@ Units are SI throughout: meters, seconds, hertz and watts. Powers use `power_dbm
 | Instruments | `Oscilloscope` (with an optional ADC resolution, `adc_bits`), `SpectrumAnalyzer` (RF spectrum in dBm: RBW, averaging, detectors, trace average and max hold, Lorentzian and short-delay linewidth fits), `PhotonCounter` (time tagger: per-channel input delays, sub-bins for pulses shorter than a bin), `ArbitraryWaveformGenerator` (2 outputs: dc / sine / square / pulse / triangle / ramp / loaded pattern; `FunctionGenerator` is its deprecated old name), `DCPowerSupply` (2 outputs, ±30 V), `RoomTemperatureController` (the room's temperature, which every part sits at; one per setup, with a BNC modulation input an AWG drives) |
 
 Run `phoq catalog` for every port and parameter.
+
+### Wiring
+
+`setup.connect(a, b)` joins two ports. `a >> b` is short for it, and a line of arrows reads like a
+drawing of the path:
+
+```python
+laser >> im >> spool >> pd >> scope.ch1     # the light, then the photocurrent
+psu.ch1 >> im.bias
+im.rf << awg.ch1                            # the same as awg.ch1 >> im.rf
+
+bs_in.b1 >> 0.5 >> ps >> 0.5 >> bs_out.a1   # an interferometer: one line per arm,
+bs_in.b2 >> 1.0 >> odl >> 2.0 >> bs_out.a2  # with the lengths of its cords in meters
+```
+
+Both ways of wiring give the same bench. The rules of the arrows:
+
+- **Nothing is picked for you.** A part stands for its only port that fits. On a coupler, a switch
+  or an oscilloscope several do, so the arrow raises an error that lists them; write
+  `bs.b1 >> pd`. Light goes through a part with two fiber ends from `p1` to `p2`; the other way
+  round, name them: `laser >> spool.p2`, then `spool.p1 >> pd`.
+- **A number is a cord's length** in meters. The cord's ends match the two ports, as with
+  `connect(a, b, length=0.5)`, and without a number it is 1 m long. `>> Fiber(length=0.5) >>`
+  plugs in that very cord instead, with FC/UPC ends unless it says otherwise.
+- **An arrow points along the light or the signal**, so `scope.ch1 >> pd.rf` raises an error.
+  `connect()` takes its two ports in either order, for an isolator mounted backward, say.
+- **One of the two parts has to be on the setup.** A new one joins it:
+  `laser >> Attenuator() >> pd`.
+
+An arrow returns the part it arrives at, from which the line goes on; `connect()` returns the cord
+it puts in. Ports also go by name, `tagger["ch2"]` or `setup["BS-1.b1"]`, and `laser in setup` says
+whether a part is on the bench. An editor that checks with Pyright may mark a line of arrows as an
+unused expression; `reportUnusedExpression = false` under `[tool.pyright]` in `pyproject.toml`
+turns that off.
 
 ### Fiber connectors
 
