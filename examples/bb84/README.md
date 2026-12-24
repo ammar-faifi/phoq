@@ -45,8 +45,11 @@ cannot add hardware, so when an Eve party has been loaded `build()` cuts the fib
 receiver — a copy of Bob's — while her own transmitter's pulse, delayed to arrive in the same
 time slot, takes its place. She throws the switch for a random fraction of the pulses
 (`PHOQ_EVE_FRACTION`, default 1), measures them in a random basis and re-sends what she found,
-brighter than Alice to hide the loss of her own detection (`PHOQ_EVE_MU` overrides). She is a
-`stage = 1` party, so the lab records her tagger before Bob's and lets her program her
+brighter than Alice to hide the loss of her own detection (`PHOQ_EVE_MU` overrides). Her VOA sets
+how bright. The calibration makes its 51 dB mark mean one photon per pulse, by trimming her laser's
+power, and her program goes by that mark, never by where it finds the dial. So her light stays the
+same when she is restarted, or when a bench saved in the middle of an attack is opened again. She
+is a `stage = 1` party, so the lab records her tagger before Bob's and lets her program her
 transmitter from the clicks within the block. With everything intercepted the QBER rises to about
 25 %, e₁ reaches ½ and the key rate drops to zero; the decoy bounds also register her
 multi-photon re-sends. In the virtual lab her station appears in the fiber and her laptop next to

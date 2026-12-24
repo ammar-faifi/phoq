@@ -198,7 +198,6 @@ def eavesdrop(
     runner: Runner,
     p: COWParams,
     attack: np.ndarray,
-    att0: float,
     inconclusive: str = "empty",
     block: int = 0,
     t0: float = 0.0,
@@ -219,7 +218,7 @@ def eavesdrop(
     mu_e = resend_mu(
         clicks, int(attack.sum()), int(occ.sum()), setup["EVE-D"].efficiency, p
     )
-    setup["EVE-TX-VOA"].attenuation_db = resend_attenuation(att0, mu_e, p)
+    setup["EVE-TX-VOA"].attenuation_db = resend_attenuation(mu_e)
     awg.set_pattern("ch1", im.voltage_for(carving(occ)), 2 * p.rate)
     return dict(bits=attack.size, attacked=int(attack.sum()), clicks=clicks, mu_e=mu_e)
 
@@ -244,7 +243,6 @@ def run(
     runner = Runner(setup, seed=seed)
     im, awg, tagger = setup["ALICE-IM"], setup["ALICE-AWG"], setup["TAGGER"]
     tally, alice_key, bob_key = Tally(), [], []
-    att0 = setup["EVE-TX-VOA"].attenuation_db if eve is not None else None
     seen = dict(bits=0, attacked=0, clicks=0)
     # the run is the session: Alice's first pulse is where each tagger's clock stands
     t0 = {
@@ -258,7 +256,7 @@ def run(
         if eve is not None:
             attack = runner.rng.random(kind.size) < eve
             got = eavesdrop(
-                setup, runner, p, attack, att0, inconclusive, block, t0["EVE-TAGGER"]
+                setup, runner, p, attack, inconclusive, block, t0["EVE-TAGGER"]
             )
             seen = {k: seen[k] + got[k] for k in seen} | dict(mu_e=got["mu_e"])
         clicked = read_tagger(runner.acquire("TAGGER"), block, p, t0["TAGGER"])
@@ -276,7 +274,7 @@ def run(
         bob_key.append(bits[keep])
     expected = theory(setup, p)
     if eve is not None:
-        setup["EVE-TX-VOA"].attenuation_db = att0
+        setup["EVE-TX-VOA"].attenuation_db = resend_attenuation(p.mu)
         expected |= eve_theory(setup, p, eve)
         seen["q"] = (
             seen["clicks"] / (seen["attacked"] * (1 + p.decoy))

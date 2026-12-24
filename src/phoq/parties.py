@@ -400,7 +400,12 @@ class Party:
 
     # ---- hooks -----------------------------------------------------------------------
     def setup(self) -> None:
-        """Once, in the party's process, before the first block."""
+        """Once, in the party's process, before its first block.
+
+        After a restart, or on a bench that was saved during a run, its instruments
+        stand as the party left them. So don't read a calibration off a knob that the
+        party also turns: the Eves of BB84 and COW go by a fixed mark on their
+        attenuator."""
 
     def prepare(self, block: int, n: int) -> None:
         """Physical layer: program this station's transmitter for block ``block`` of

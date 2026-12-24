@@ -337,24 +337,51 @@ def calibrate(setup: Setup, p: BB84Params, eve: bool) -> None:
         calibrate_interferometer(setup, "ALICE-LD", "EVE-DET-0", "EVE-RX-PS", p.slot)
         match_delay(setup, "EVE-TX-LD", "ALICE-LD", "DET-0", "EVE-DELAY")
         # after the delay line: it has loss
-        calibrate_mu(setup, "EVE-TX", p.mu, "EVE-SW.a2")
+        calibrate_resend(setup, p.mu, "EVE-SW.a2")
         calibrate_interferometer(setup, "EVE-TX-LD", "DET-0", "EVE-TX-PS", p.slot)
         # … then bar: Alice's pulses pass until Eve throws the switch
         awg.ch2_offset = 0.0
     setup["BOB-PS"].phase += p.phase_error  # what the stabilization leaves behind
 
 
+def pulse_photons(setup: Setup, tag: str, port: str) -> float:
+    """Photons per pulse of a transmitter's laser entering ``port``."""
+    laser, power = setup[f"{tag}-LD"], trace(setup).port_power[port]
+    return power / laser.rep_rate / photon_energy(laser.wavelength)
+
+
 def calibrate_mu(setup: Setup, tag: str, mu: float, port: str) -> float:
     """Set a transmitter's VOA so that ``mu`` photons per pulse enter ``port``
     (a power-meter check)."""
-    laser, voa = setup[f"{tag}-LD"], setup[f"{tag}-VOA"]
+    voa = setup[f"{tag}-VOA"]
     for _ in range(2):
-        p_in = trace(setup).port_power[port]
-        mu_now = p_in / laser.rep_rate / photon_energy(laser.wavelength)
+        mu_now = pulse_photons(setup, tag, port)
         voa.attenuation_db = min(
             80.0, max(0.0, voa.attenuation_db + 10 * math.log10(mu_now / mu))
         )
     return voa.attenuation_db
+
+
+ONE_PHOTON_DB = 51.0
+"""Eve's VOA for one photon per re-sent pulse [dB], a fixed mark on its dial that
+``calibrate_resend`` makes true. Her program turns the dial in every block and goes by
+this mark: where it finds the dial says nothing, after a restart or on a bench saved in
+the middle of an attack."""
+
+
+def resend_attenuation(mu_e: float) -> float:
+    """Eve's VOA for ``mu_e`` photons per re-sent pulse at the switch."""
+    return float(np.clip(ONE_PHOTON_DB - 10 * np.log10(mu_e), 0.0, 80.0))
+
+
+def calibrate_resend(setup: Setup, mu: float, port: str) -> None:
+    """Eve's brightness: with her VOA at the ONE_PHOTON_DB mark, trim her laser's power,
+    which she never touches, until one photon per pulse enters ``port``. Then turn the
+    VOA to ``mu``."""
+    laser, voa = setup["EVE-TX-LD"], setup["EVE-TX-VOA"]
+    voa.attenuation_db = ONE_PHOTON_DB
+    laser.power_dbm -= 10 * math.log10(pulse_photons(setup, "EVE-TX", port))
+    voa.attenuation_db = resend_attenuation(mu)
 
 
 def _static_amplitude(path) -> complex:

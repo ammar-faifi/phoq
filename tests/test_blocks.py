@@ -644,6 +644,53 @@ def test_mpqkd_ignores_chunks_begun_before_a_restart():
         station.receive(Message(partner, "pa", {"chunks": [3], "seed": 1, "length": 9}))
 
 
+@pytest.mark.parametrize(
+    "name, size", [("bb84", {"pulses": 10_000}), ("cow", {"slots": 100_000})]
+)
+def test_eve_stays_as_bright_as_she_was(name, size, monkeypatch):
+    """After a restart, and on a bench saved in the middle of her attack: both leave her
+    attenuator where her old process had turned it."""
+    # keep her out of other tests
+    monkeypatch.setattr(parties, "PARTY_REGISTRY", list(parties.PARTY_REGISTRY))
+    protocol = load_protocol(EXAMPLES / name)
+    (eve,) = load_parties(EXAMPLES / name / "eve.py")
+
+    @contextmanager
+    def attack(bench: Setup):
+        run = Experiment(bench, [*protocol.PARTIES, eve], seed=8)
+        run.start()
+        try:
+            yield run
+        finally:
+            run.stop()
+
+    def bobs_clicks(run: Experiment) -> int:
+        """In the next three blocks: all her light, since she takes every pulse."""
+        counts = []
+
+        def three_blocks() -> bool:
+            if batches := run.poll():
+                counts.append(sum(batches["TAGGER"].counts.values()))
+            return len(counts) == 3
+
+        until(three_blocks, 60)
+        return sum(counts)
+
+    setup = protocol.build(eve=True, **size)
+    with attack(setup) as run:
+        before = bobs_clicks(run)
+        saved = Setup.from_dict(setup.to_dict())
+        run.party_workers[-1].restart()
+        restarted = bobs_clicks(run)
+    with attack(saved) as run:
+        reopened = bobs_clicks(run)
+    # five standard deviations of the counts: far from the factors of 7 (BB84) and 2.5
+    # (COW) she was off by when she took the attenuator's setting for her calibration
+    margin = 5 * (2 / before) ** 0.5
+    assert before > 500 and margin < 0.35
+    assert [restarted / before, reopened / before] == pytest.approx([1, 1], abs=margin)
+
+
 # ---- time taggers that don't record --------------------------------------------------
 def test_the_run_waits_for_a_tagger_and_says_so(tmp_path):
     """Nobody is asked for a block of no pulses, and a new record length for the block

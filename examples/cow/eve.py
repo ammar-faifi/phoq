@@ -80,8 +80,6 @@ class Eve(Party):
         )
         # her AWG's CH2 drives the switch; with that output off it rests in bar
         self.engaged = True
-        # calibrated: μ photons per pulse at her detector
-        self.att0 = self.hw.get("EVE-TX-VOA", "attenuation_db")
         self.efficiency = self.hw.get("EVE-D", "efficiency")
         self.dark = float(self.hw.call("EVE-TX-IM", "voltage_for", 0.0))
         print(
@@ -129,9 +127,7 @@ class Eve(Party):
         mu_e = self.resend_mu or common.resend_mu(
             clicks, attacked, int(occ.sum()), self.efficiency, p
         )
-        self.hw.set(
-            "EVE-TX-VOA", attenuation_db=common.resend_attenuation(self.att0, mu_e, p)
-        )
+        self.hw.set("EVE-TX-VOA", attenuation_db=common.resend_attenuation(mu_e))
         volts = self.hw.call("EVE-TX-IM", "voltage_for", common.carving(occ))
         self.hw.call("EVE-AWG", "set_pattern", "ch1", volts, 2 * p.rate)
         counts = np.bincount(sent[attack], minlength=4)

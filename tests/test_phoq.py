@@ -1428,6 +1428,11 @@ def test_bb84_hardware_is_calibrated():
         )
         assert abs(np.angle(a / b)) < 1e-9 and abs(a) == pytest.approx(abs(b), rel=0.1)
     awg.ch2_offset = 0.0
+    # what her program takes her VOA for is what it does, wherever it has been turned
+    for mu_e in (1.0, 25.0):
+        setup["EVE-TX-VOA"].attenuation_db = bb84.common.resend_attenuation(mu_e)
+        sent = bb84.common.pulse_photons(setup, "EVE-TX", "EVE-SW.a2")
+        assert sent == pytest.approx(mu_e, rel=1e-6)
     assert "EVE-SW" not in bb84.build(p, pulses=10_000, eve=False)
 
 

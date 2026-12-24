@@ -101,6 +101,10 @@ def test_eve_station_is_calibrated():
     assert c.pulse_photons(setup, p) == pytest.approx(p.mu, rel=1e-9)
     # her loopback, through the bar state
     assert c.eve_pulse_photons(setup, p) == pytest.approx(p.mu, rel=1e-9)
+    # what her program takes her VOA for is what it does, wherever it has been turned
+    for mu_e in (1.0, 1.2, 30.0):
+        setup["EVE-TX-VOA"].attenuation_db = c.resend_attenuation(mu_e)
+        assert c.eve_pulse_photons(setup, p) == pytest.approx(mu_e, rel=1e-9)
     net, awg = trace(setup), setup["EVE-AWG"]
     alice, eve = setup["ALICE-LD"], setup["EVE-TX-LD"]
     # symbol k of the switch pattern meets Alice's pulse k; Eve's pulse k reaches each

@@ -507,10 +507,11 @@ def eve_pulse_photons(setup: Setup, p: COWParams) -> float:
 def calibrate_eve(setup: Setup, p: COWParams) -> None:
     """Eve's station before she goes live.
 
-    * Her VOA, set through the switch's bar state so that a pulse at full modulator
-      transmission brings μ photons to her own detector: the μ she reads off her clicks
-      and the intensity she re-sends then refer to one point, and the switch's loss, the
-      same on both routes, cancels.
+    * Her brightness, set through the switch's bar state: with her VOA at the
+      ONE_PHOTON_DB mark, her laser's power, which she never touches, is trimmed until a
+      pulse at full modulator transmission brings one photon to her own detector. The μ
+      she reads off her clicks and the intensity she re-sends then refer to one point,
+      and the switch's loss, the same on both routes, cancels. The VOA is left at μ.
     * Her AWG's CH2 delay: the moment Alice's pulse 0 reaches the switch, so symbol k of
       the switch pattern takes Alice's pulse k (the clock she recovers from Alice's
       light, delayed).
@@ -518,14 +519,10 @@ def calibrate_eve(setup: Setup, p: COWParams) -> None:
       Alice's pulse k would have — through the switch at the same moment, hence in the
       same slot of every one of Bob's detectors.
     """
-    voa, awg = setup["EVE-TX-VOA"], setup["EVE-AWG"]
-    voa.attenuation_db = min(
-        80.0,
-        max(
-            0.0,
-            voa.attenuation_db + 10 * math.log10(eve_pulse_photons(setup, p) / p.mu),
-        ),
-    )
+    laser, voa, awg = setup["EVE-TX-LD"], setup["EVE-TX-VOA"], setup["EVE-AWG"]
+    voa.attenuation_db = ONE_PHOTON_DB
+    laser.power_dbm -= 10 * math.log10(eve_pulse_photons(setup, p))
+    voa.attenuation_db = resend_attenuation(p.mu)
     net, alice, eve = trace(setup), setup["ALICE-LD"], setup["EVE-TX-LD"]
     db = setup["DB"]
     awg.ch2_delay = passing(net, setup["EVE-D"], alice, setup["EVE-SW"])
@@ -618,6 +615,12 @@ def visibilities(monitor: np.ndarray, rows=INTERFERING) -> tuple[float, float]:
 INCONCLUSIVE = ("empty", "decoy")
 """What Eve re-sends for a pair of slots where her detector stayed dark."""
 
+ONE_PHOTON_DB = 52.5
+"""Eve's VOA for one photon per re-sent pulse at her detector [dB], a fixed mark on its
+dial that ``calibrate_eve`` makes true. Her program turns the dial in every block and
+goes by this mark: where it finds the dial says nothing, after a restart or on a bench
+saved in the middle of an attack."""
+
 
 def intercept(
     c0: np.ndarray, c1: np.ndarray, attack: np.ndarray, inconclusive: str = "empty"
@@ -656,9 +659,9 @@ def resend_mu(
     return -math.log1p(-q) / efficiency * pulses / resent
 
 
-def resend_attenuation(att0: float, mu_e: float, p: COWParams) -> float:
-    """Eve's VOA for ``mu_e`` photons per pulse, from ``att0``, its setting for μ."""
-    return float(np.clip(att0 - 10 * math.log10(mu_e / p.mu), 0.0, 80.0))
+def resend_attenuation(mu_e: float) -> float:
+    """Eve's VOA for ``mu_e`` photons per re-sent pulse at her detector."""
+    return float(np.clip(ONE_PHOTON_DB - 10 * math.log10(mu_e), 0.0, 80.0))
 
 
 # ---- what both stations count --------------------------------------------------------

@@ -107,10 +107,13 @@ the 25 km spool in the middle and splices her station in (`build(eve=True)` does
 The AWG's channel delays do the timing, not fiber. CH2 is delayed by the 61.24 µs that Alice's
 pulse 0 takes to reach the switch, so symbol k of the switch pattern takes Alice's pulse k. CH1 is
 delayed so that Eve's pulse k passes the switch with Alice's pulse k, and so reaches DB, DM1 and DM2
-in the same slot and sub-bins. Her VOA is calibrated by a loopback: in the bar state her
-transmitter feeds her own detector, and she sets a full pulse there to μ photons. The μ she reads
-off her click rate and the intensity she re-sends then refer to the same point, and the switch's
-loss cancels because both routes have it. Every cord is a standard 1 m one.
+in the same slot and sub-bins. Her brightness is calibrated by a loopback: in the bar state her
+transmitter feeds her own detector, and with her VOA at its 52.5 dB mark her laser's power is
+trimmed until a full pulse brings one photon there. The μ she reads off her click rate and the
+intensity she re-sends then refer to the same point, and the switch's loss cancels because both
+routes have it. Her program goes by the mark, never by where it finds the dial, so her light stays
+the same when she is restarted, or when a bench saved in the middle of an attack is opened again.
+Every cord is a standard 1 m one.
 
 **Her attack, per block.** She is a `stage = 1` party: the lab records her tagger first and waits
 for her to program her transmitter before it records Bob's. She picks the bits to intercept

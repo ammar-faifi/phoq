@@ -67,8 +67,6 @@ class Eve(Party):
     def setup(self) -> None:
         self.blocks: dict[int, dict] = {}
         self.totals = dict(blocks=0, pulses=0, intercepted=0, clicks=0, resent=0)
-        # calibrated: μ photons per pulse at the switch
-        self.att0 = self.hw.get("EVE-TX-VOA", "attenuation_db")
         print(
             f"eavesdropper up · intercept-resend on {self.fraction:.0%} of the pulses ·"
             " re-sends with μ_E ="
@@ -113,12 +111,7 @@ class Eve(Party):
             else min(self.params.mean_intensity / max(p_click, 1e-3), 50.0)
         )
         p = self.params
-        self.hw.set(
-            "EVE-TX-VOA",
-            attenuation_db=float(
-                np.clip(self.att0 - 10 * np.log10(mu_e / p.mu), 0.0, 80.0)
-            ),
-        )
+        self.hw.set("EVE-TX-VOA", attenuation_db=common.resend_attenuation(mu_e))
         v_int = self.hw.call("EVE-TX-IM", "voltage_for", transmission)
         v_ph = self.hw.call("EVE-TX-PM", "voltage_for", phase)
         self.hw.call("EVE-TX-AWG", "set_pattern", "ch1", v_int, p.rep_rate)
