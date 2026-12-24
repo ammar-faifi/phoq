@@ -94,9 +94,10 @@ feed many acquisitions. Three callers drive the pipeline:
   `numpy` generator per runner, seeded by `Setup(seed=…)` or `Runner(seed=…)`, makes runs
   repeatable.
 - **The lab server** (`phoq serve`): up to 15 times a second it traces, sends the `report`, and an
-  oscilloscope frame per running scope; the time this takes adds to the 1/15 s between two frames,
-  and the lab's top bar shows the rate reached. A spectrum analyzer sweeps at most every max(0.2 s,
-  3 × its last sweep time), and photon counters acquire once a second.
+  oscilloscope frame per running scope. The frames keep a steady beat of 1/15 s; one that takes
+  longer is followed by the next after 10 ms, in which edits get their turn. The lab's top bar shows
+  the rate reached. A spectrum analyzer sweeps at most every max(0.2 s, 3 × its last sweep time),
+  and photon counters acquire once a second.
 - **`Experiment`** (protocols): per block of pulses, every party programs its generators
   (`prepare`), the time tagger records the block with `acquire(start=block·slots)`, and the party
   owning it receives the batch (`measure`).
@@ -225,7 +226,9 @@ computed in closed form:
 Pulses are Gaussian, centered on $t = k/f$, with $\sigma = \min(\mathrm{FWHM}, 0.45/f)/2.355$. The
 energy is exact at any bin size: a 100 ps pulse train integrates to 1.000000 pulse energy per period
 with bins of 1 ps, 10 ps, 1 ns or 100 ns, while point-sampling it at 1 ns gives 9.4× the energy in
-the same test. Within a bin the field has no structure, so a detector sees the bin's energy.
+the same test. Within a bin the field has no structure, so a detector sees the bin's energy. Further
+than $6\sqrt2\,\sigma$ from a pulse its erf is ±1 to the last bit, so it is computed only nearer than
+that: with short pulses, for a small part of the bins.
 
 **Phase noise.** $\varphi$ is a Wiener process: a uniform random start, plus independent Gaussian
 increments with $`\mathrm{Var}[\varphi(t+\tau)-\varphi(t)] = 2\pi\Delta\nu\,\tau`$, where $\Delta\nu$ is

@@ -39,8 +39,11 @@ from .engine import report, trace
 from .instruments import Oscilloscope, PhotonCounter, SpectrumAnalyzer
 
 FRAME_HZ = 15
-"""Frames of the simulation per second at most: the pause after each one is 1/FRAME_HZ,
-and computing it takes time on top."""
+"""Frames of the simulation per second at most: one starts every 1/FRAME_HZ."""
+
+BREATH = 0.01
+"""The least time between two frames [s]. An edit has to wait while a frame is computed,
+and gets its turn here even where the frames take longer than the beat."""
 
 COUNTER_PERIOD = 1.0
 
@@ -342,8 +345,10 @@ class LabSession:
                 self.clients.discard(ws)
 
     async def stream(self) -> None:
+        due = time.monotonic()
         while True:
-            await asyncio.sleep(1 / FRAME_HZ)
+            due = next_frame(due, time.monotonic())
+            await asyncio.sleep(due - time.monotonic())
             if self.save_at and time.monotonic() >= self.save_at:
                 self.save_at = 0.0
                 await asyncio.to_thread(self.save)
@@ -358,6 +363,13 @@ class LabSession:
             except Exception as exc:  # keep streaming; show the problem in the UI
                 msgs = [{"type": "error", "message": f"{type(exc).__name__}: {exc}"}]
             await self.broadcast(msgs)
+
+
+def next_frame(due: float, now: float) -> float:
+    """When the next frame starts, after one that was due at ``due`` and is sent
+    ``now``: on the beat, or a BREATH from now where that one took too long. The beat
+    then goes on from there, without a burst of frames to catch up."""
+    return max(due + 1 / FRAME_HZ, now + BREATH)
 
 
 def default_web_dir() -> Path | None:

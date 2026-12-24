@@ -1685,3 +1685,27 @@ def test_mpqkd_calibrates_mean_photon_number():
             / photon_energy(laser.wavelength)
         )
         assert mu == pytest.approx(0.3, rel=1e-6)
+
+
+def test_the_pulses_before_a_time_are_their_sum_to_the_last_bit():
+    """The laser computes a pulse's erf only near it, and takes the exact 0 or 1 of the
+    sum's terms elsewhere: every sample must be the one the whole sum gives."""
+    from scipy.special import erf
+
+    rng = np.random.default_rng(1)
+    for _ in range(300):
+        laser = Laser(
+            rep_rate=10 ** rng.uniform(3, 10), pulse_width=10 ** rng.uniform(-11, -8)
+        )
+        f, s = laser.rep_rate, laser.sigma
+        evenly = np.arange(400) * 10 ** rng.uniform(-12, -5) + rng.uniform(-1e-6, 1e-3)
+        around = rng.integers(-5, 50, 400) / f + rng.normal(0, 5 * s, 400)
+        x = np.stack([evenly, around])
+        k0 = np.floor(x * f)
+        m = int(np.ceil(6 * s * f)) + 1
+        whole = k0 - m
+        for j in range(-m + 1, m + 1):
+            whole = whole + 0.5 * (1 + erf((x - (k0 + j) / f) / (s * math.sqrt(2))))
+        assert np.array_equal(laser._pulse_cum(x), whole)
+    # a single time works like an array of them
+    assert laser.envelope(x[1, 0], 1e-10) == laser.envelope(x, 1e-10)[1, 0]

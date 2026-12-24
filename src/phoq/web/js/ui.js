@@ -245,7 +245,8 @@ export class UI {
     this.showTime(now);
     this.rateEl.hidden = hz === null;
     if (hz === null) return;
-    this.rateEl.textContent = `${hz.toFixed(1)} Hz`;
+    // frames that waited for a busy page come in a bunch; no more than the limit were sent
+    this.rateEl.textContent = `${Math.min(hz, this.frameLimit).toFixed(1)} Hz`;
     this.rateEl.dataset.tip = `Frames the simulation computes and sends per second, ${this.frameLimit} at most. This page redraws the lab at ${Math.round(this.drawn.hz(now) ?? 0)} Hz.`;
     if (this.tooltips.shown === this.rateEl) this.tooltips.show(this.rateEl);   // open: with the new numbers
   }

@@ -76,6 +76,29 @@ def test_every_frame_carries_the_wall_clock_since_the_start(monkeypatch):
     assert frame()["elapsed"] == 75.5 == setup.clock  # no protocol: the lab clock too
 
 
+def test_frames_keep_a_steady_beat_and_leave_edits_their_turn():
+    beat = 1 / server.FRAME_HZ
+
+    def gaps(*takes):
+        """Times between the starts of frames that take so long to compute."""
+        due = now = 0.0
+        starts = []
+        for took in takes:
+            due = now = server.next_frame(due, now)
+            starts.append(now)
+            now += took
+        return [b - a for a, b in zip(starts, starts[1:])]
+
+    # up to the beat the time a frame takes doesn't matter
+    assert gaps(*[0.001, 0.03, 0.05] * 5) == pytest.approx([beat] * 14)
+    # slower frames follow each other after a breath
+    assert gaps(*[0.2] * 5) == pytest.approx([0.2 + server.BREATH] * 4)
+    # and after one of them the beat goes on, with no burst to catch up
+    assert gaps(0.01, 0.5, 0.01, 0.01, 0.01) == pytest.approx(
+        [beat, 0.5 + server.BREATH, beat, beat]
+    )
+
+
 def test_a_protocols_lab_clock_is_not_the_wall_clock():
     """The wall clock runs on while the lab clock waits for the next block."""
     from phoq.loading import import_source

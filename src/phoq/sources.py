@@ -18,6 +18,21 @@ _FWHM = 2.0 * np.sqrt(2.0 * np.log(2.0))
 """Gaussian FWHM / sigma."""
 
 
+ERF_ONE = 6.0
+"""From here on erf is 1 to the last bit, in double precision from 5.93."""
+
+
+def _erf(u: np.ndarray) -> np.ndarray:
+    """``erf(u)``, skipping the elements where it is ±1 to the last bit unless they are
+    few."""
+    live = np.abs(u) < ERF_ONE
+    if 2 * np.count_nonzero(live) > u.size:
+        return erf(u)
+    out = np.sign(u)
+    out[live] = erf(u[live])
+    return out
+
+
 class Laser(FiberConnectors, Component):
     """Fiber-coupled DFB laser module with an internal isolator.
 
@@ -209,12 +224,26 @@ class Laser(FiberConnectors, Component):
     def _pulse_cum(self, x: np.ndarray) -> np.ndarray:
         """Number of Gaussian pulses (centered on k/f) emitted before time x, up to a
         constant."""
+        if np.ndim(x) == 0:
+            return self._pulse_cum(np.reshape(x, 1))[0]
+        cycles = x * self.rep_rate
+        k0 = np.floor(cycles)
+        reach = ERF_ONE * math.sqrt(2) * self.sigma * self.rep_rate
+        if reach >= 0.5:
+            return self._pulse_sum(x, k0)
+        # Further than this from a pulse, in periods, the sum is k0 to the last bit. With
+        # short pulses that is nearly everywhere.
+        near = np.abs(cycles - np.rint(cycles)) < reach
+        k0[near] = self._pulse_sum(x[near], k0[near])
+        return k0
+
+    def _pulse_sum(self, x: np.ndarray, k0: np.ndarray) -> np.ndarray:
+        """``_pulse_cum`` at times in the periods ``k0``, from the pulses around each."""
         f, s = self.rep_rate, self.sigma
-        k0 = np.floor(x * f)
         m = int(np.ceil(6 * s * f)) + 1
         acc = k0 - m
         for j in range(-m + 1, m + 1):
-            acc = acc + 0.5 * (1 + erf((x - (k0 + j) / f) / (s * math.sqrt(2))))
+            acc = acc + 0.5 * (1 + _erf((x - (k0 + j) / f) / (s * math.sqrt(2))))
         return acc
 
     def intensity_factor(
