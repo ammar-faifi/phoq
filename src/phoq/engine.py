@@ -772,7 +772,9 @@ def _room(setup: Setup, warnings: list) -> dict | None:
         "setpoint": room.setpoint,
         "clock": setup.clock,
         "clock_source": setup.clock_source,
+        "time": room.time,
         "driven": rate > 0,
+        "readouts": room.readouts(),
     }
 
 

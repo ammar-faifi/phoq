@@ -34,7 +34,7 @@ pass your own script that defines `setup`. To use another server, open the page 
 | BW / Sample in the scope window | the `bandwidth` and `sample_rate` parameters; the screen's status line shows the effective rate, bandwidth and record length |
 | Laptops (top bar) | one tab per laptop — a party's (`--protocol` / `--party`) or the lab PC (`--analysis`) — with its processes' output, status, read-outs and network counters, Stop / Restart (re-imports the script) / Clear; "Load script" attaches another file. Drag the drawer's top edge to resize it (remembered in this browser). Laptops sit on the shelf's lower board and open their tab when clicked |
 | Switch and Ethernet cables | the parties' classical channel (TCP on localhost); the switch is visual only, its port LEDs blink when a laptop sends or receives |
-| Room temperature controller (shelf) | `RoomTemperatureController`: its screen shows the room's temperature from every report, amber while MOD IN drives it. The lab clock (`setup.clock`) runs with the wall clock, so an AWG on MOD IN drifts the room in real time (a protocol run steps it block by block, by the time taggers' stream or by `--block-period`), sped up by the controller's Time lapse. The inspector's Lab clock row says where the clock comes from. A setup has at most one, so the toolbox greys it out once one is in |
+| Room temperature controller (shelf) | `RoomTemperatureController`: its screen shows the room's temperature from every report, amber while MOD IN drives it. The lab clock (`setup.clock`) runs with the wall clock, so an AWG on MOD IN drifts the room in real time (a protocol run steps it block by block, by the time taggers' stream or by `--block-period`), sped up by the controller's Time lapse. The inspector's Room time row is that sped-up time. A setup has at most one, so the toolbox greys it out once one is in |
 | Export (top bar) | saves a file named after the setup: an image of it (below), its 2D schematic, `phoq.schematic(setup).to_svg()`, `setup.to_python()` or its bill of materials, `phoq.bill_of_materials(setup).to_markdown()`: the parts counted with their specifications, products and datasheets, the electrical connections and what it leaves out |
 
 Moving or rotating parts (`R`) only changes the layout. That is remembered in this browser per
@@ -44,13 +44,16 @@ The buttons in the top bar are icons. Rest the pointer on one, or `Tab` to it, f
 its name, its key and what it does; when a button is off, the tooltip says why. The Help window
 (`H`) lists the icons with their names, also for a touch screen, which has no pointer to rest.
 
-Under the setup's name the top bar shows the server's address, the effective frame rate and the wall
-clock. The frame rate is how many frames of the simulation really arrive per second, averaged over
-three seconds: 15 at most, fewer where a frame takes long to compute, and falling to 0 if they stop.
-Its tooltip adds how often this page redraws the lab. The wall clock counts from 00:00:00 when the
-server starts, whether or not a page is open, and runs on however slowly the frames come. In a
-protocol run it is not the lab clock, which steps block by block
-([docs/README.md](../../../docs/README.md), "The lab clock").
+Under the setup's name the top bar shows the server's address, the effective frame rate, the wall
+clock (the clock face) and the lab time (the flask), each named in its tooltip. The frame rate is
+how many frames of the simulation really arrive per second, averaged over three seconds: 15 at most,
+fewer where a frame takes long to compute, and falling to 0 if they stop. Its tooltip adds how often
+this page redraws the lab. The wall clock is real time: it counts from 00:00:00 when the server
+starts, whether or not a page is open, and runs on however slowly the frames come. The lab time is
+the setup's own, `setup.clock`, and its tooltip says where it comes from. Without a protocol it runs
+with the wall clock; a protocol run steps it block by block
+([docs/README.md](../../../docs/README.md), "The lab clock"). In a narrow window the buttons need
+the width, and the address, the frame rate, the wall clock and the lab time go in that order.
 
 The **Inspector** button in the top bar (or `I`) hides the inspector, and the 3D view takes its
 width. Unlike the toolbox it never opens or closes by itself: it stays as you set it, also after

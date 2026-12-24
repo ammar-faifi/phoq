@@ -572,9 +572,8 @@ class Setup:
         """The lab clock's reading [s]; see ``clock``."""
 
         self.clock_source = SCRIPT_CLOCK
-        """Where the lab clock comes from, shown next to it on the room temperature
-        controller: the script, the lab server's wall clock, or a protocol run's
-        blocks."""
+        """Where the lab clock comes from, named in the lab's top bar: the script, the
+        lab server's wall clock, or a protocol run's blocks."""
 
         self.clock_warning: str | None = None
         """Why the lab clock may mislead, when it may: a protocol run whose time taggers

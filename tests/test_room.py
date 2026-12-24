@@ -190,6 +190,22 @@ def test_time_lapse_runs_the_drive_faster_than_the_clock():
         setup.clock = t
         want = REFERENCE_TEMPERATURE + 0.5 * math.sin(2 * math.pi * 0.01 * 100 * t)
         assert room.temperature == pytest.approx(want, abs=1e-12)
+        assert room.time == 100 * t and setup.clock == t  # the lab clock stays
+
+
+def test_the_controller_shows_the_rooms_own_time():
+    """The inspector's Room time is the lab clock's reading times the time lapse, with
+    or without a drive, and the report carries it for the lab's page."""
+    setup = Setup("room time")
+    room = setup.add(RoomTemperatureController("RTC-1", time_lapse=1e6))
+    setup.clock = 2.56e-3
+    assert room.info()["Room time"] == "00:42:40 · 1,000,000 × lab time"
+    out = report(setup)["room"]
+    assert out["clock"] == 2.56e-3 and out["time"] == pytest.approx(2560)
+    assert out["readouts"].items() <= room.info().items()
+    assert set(out["readouts"]) == {"Room temperature", "Room time"}
+    # a controller on no bench yet
+    assert RoomTemperatureController().info()["Room time"] == "0 s · 1 × lab time"
 
 
 def unbalanced_mzi(lapse: float = 1e5):
@@ -288,7 +304,7 @@ def test_a_protocol_block_sets_the_clock_on_the_taggers_stream():
     record_block(setup, 3)
     assert setup.clock == pytest.approx(3 * 1000 * 10e-9)
     assert setup.clock_source == "3 blocks × 10 µs, CNT-1's stream"
-    assert setup["RTC-1"].info()["Lab clock"] == "30 µs · " + setup.clock_source
+    assert setup["RTC-1"].info()["Room time"] == "30 µs · 1 × lab time"
 
 
 def test_a_block_period_spaces_the_blocks_on_the_lab_clock():
@@ -344,7 +360,19 @@ def test_the_lab_clock_says_where_it_comes_from():
     assert report(setup)["room"]["clock_source"] == "set by the script"
     LabSession(setup).tick(with_counters=False)
     assert setup.clock_source == "wall clock"
-    assert setup["RTC-1"].info()["Lab clock"].endswith(" · wall clock")
+
+
+def test_a_run_ends_with_the_lab_time_and_the_room_time(capsys):
+    from phoq.parties import Experiment
+
+    setup = tagged(1000)
+    setup["RTC-1"].time_lapse = 1e3
+    exp = Experiment(setup, parties=[], block_period=0.25)
+    exp.block = 3
+    exp.run(blocks=4)
+    out = capsys.readouterr().out
+    assert "lab time at the last block: 750 ms · 3 blocks × 250 ms block period" in out
+    assert "RTC-1's room time: 00:12:30 · 1,000 × lab time" in out
 
 
 def test_taggers_recording_different_lengths_warn():

@@ -45,10 +45,15 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--line-2);
 .brand > div { min-width: 0; }
 .brand h1 { margin: 0; font-size: 15px; font-weight: 650; color: var(--text); letter-spacing: .2px; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .brand span { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
-.brand .server { display: inline-flex; align-items: center; gap: 6px; font: 11px var(--mono); }
+.brand .server { display: flex; align-items: center; gap: 6px; font: 11px/20px var(--mono); }
+.server > * { flex: none; }
+#server-label { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }   /* a long address gives way */
 #server-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--bad); box-shadow: 0 0 6px var(--bad); display: inline-block; }
 #server-dot.on { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
-.server .read::before { content: "·"; margin-right: 6px; color: var(--dim); }   /* the frame rate and the wall clock */
+.server .read { display: flex; align-items: center; gap: 4px; }   /* the frame rate and the two times */
+.server .read::before { content: "·"; margin-right: 2px; color: var(--dim); }
+.server .read b { font-weight: inherit; }
+.server .read .ic { width: 12px; height: 12px; stroke-width: 2.1; }
 .server .read[hidden] { display: none; }
 .actions { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; overflow-x: auto; min-width: 0; padding: 6px 4px; }  /* room for the badge and the focus ring: what overflows is cut off */
 .actions > button.icon { flex: none; display: flex; align-items: center; justify-content: center; gap: 3px; position: relative; width: 34px; height: 32px; padding: 0; color: #c3ccd9; }  /* the title truncates first; buttons keep their size */
@@ -423,6 +428,11 @@ button.run:not(.on) { color: var(--bad); border-color: rgba(248, 113, 113, .5); 
 @media (max-width: 1100px) {
   #app { grid-template-columns: 1fr 260px; }
 }
+/* the buttons need their width: under the setup's name the address goes first, the lab time last */
+@media (max-width: 900px) { #server-label { display: none; } }
+@media (max-width: 800px) { #frame-rate { display: none; } }
+@media (max-width: 730px) { #wall-clock { display: none; } }
+@media (max-width: 640px) { #lab-time { display: none; } }
 @media (max-width: 820px) {
   #app { grid-template-columns: minmax(0, 1fr); grid-template-rows: 54px minmax(0, 1fr) auto; grid-template-areas: "top" "view" "insp"; }
   #toolbox { width: min(300px, 82vw); }
@@ -434,7 +444,6 @@ button.run:not(.on) { color: var(--bad); border-color: rgba(248, 113, 113, .5); 
   .chrow { grid-template-columns: 56px minmax(0, 1fr) 92px auto; }
   #inspector { max-height: 34vh; border-left: 0; border-top: 1px solid var(--line); }
   .brand h1 { font-size: 13px; }
-  #server-label { display: none; }
   #hint { display: none; }
   #scope-panel { left: 8px; right: 8px; bottom: 8px; width: auto; }
   .con-body { grid-template-columns: 1fr; }
@@ -442,7 +451,4 @@ button.run:not(.on) { color: var(--bad); border-color: rgba(248, 113, 113, .5); 
   .con-load { display: none; }
   .popover { left: 12px; right: 12px; width: auto; }
   .preset-grid { grid-template-columns: 1fr; }
-}
-@media (max-width: 640px) {
-  .server .read { display: none; }
 }

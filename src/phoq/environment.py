@@ -7,7 +7,7 @@ from typing import ClassVar
 import numpy as np
 
 from .core import Component, Param
-from .units import REFERENCE_TEMPERATURE, fmt_si
+from .units import REFERENCE_TEMPERATURE, fmt_time
 
 FAST_DRIVE = 1.0
 """[Hz] A drive on MOD IN faster than this is no room drift, and the report says so;
@@ -25,10 +25,11 @@ class RoomTemperatureController(Component):
     The room is at ``setpoint`` plus ``gain`` times the voltage on ``mod``, a BNC input
     for an AWG channel: a slow sine, triangle or ramp there makes the room drift, and a
     loaded pattern steps through a profile, one temperature per symbol. The drive runs
-    on the lab's clock ``setup.clock`` [s], sped up by ``time_lapse``. In a protocol run
-    the clock follows the time taggers' stream, block by block; elsewhere the lab server
-    runs it with the wall clock, and a script sets it. Within a record every sample sees
-    the room at its own time, so how the stream is cut into blocks changes nothing::
+    on ``time``: the lab's clock ``setup.clock`` [s], sped up by ``time_lapse``, which
+    nothing else in the lab follows. In a protocol run the clock follows the time
+    taggers' stream, block by block; elsewhere the lab server runs it with the wall
+    clock, and a script sets it. Within a record every sample sees the room at its own
+    time, so how the stream is cut into blocks changes nothing::
 
         room = setup.add(RoomTemperatureController(gain=0.1))  # 0.1 K per volt
         awg = setup.add(ArbitraryWaveformGenerator(ch1_shape="sine", ch1_freq=0.01))
@@ -88,8 +89,8 @@ class RoomTemperatureController(Component):
         max=1e9,
         log=True,
         doc=(
-            "How many times faster than the lab's clock the room runs through its drive,"
-            " to show a slow drift in a short run. 1 = real time"
+            "How many times faster than the lab time the room runs through its drive,"
+            " to show a slow drift in a short run. Nothing else follows it"
         ),
     )
 
@@ -140,6 +141,12 @@ class RoomTemperatureController(Component):
             return self.setup.room_temperature()
         return self.temperature_at(0.0)
 
+    @property
+    def time(self) -> float:
+        """The room's time now [s], at which it reads the drive on MOD IN: the lab
+        clock's reading times ``time_lapse``."""
+        return self.time_lapse * (self.setup.clock if self.setup is not None else 0.0)
+
     def drive_rate(self) -> float:
         """Frequency of a time-varying drive on MOD IN [Hz], 0 for a steady one."""
         src = self.drive()
@@ -163,17 +170,21 @@ class RoomTemperatureController(Component):
         counts = {name: len(self.setup.of_type(cls)) for name, cls in kinds}
         return {name: n for name, n in counts.items() if n}
 
+    def readouts(self) -> dict[str, str]:
+        """The rows of ``info()`` that change as the lab clock runs."""
+        return {
+            "Room temperature": f"{self.temperature:.3f} °C",
+            "Room time": f"{fmt_time(self.time)} · {self.time_lapse:,.10g} × lab time",
+        }
+
     def info(self):
-        out = {"Room temperature": f"{self.temperature:.3f} °C"}
+        out = self.readouts()
         src = self.drive()
         if src is None:
             out["MOD IN"] = "none: the room stays at the setpoint"
         else:
             gen, ch = src
             out["MOD IN"] = f"{gen.name} {ch.upper()} · {gen.describe(ch)}"
-            if not gen.is_static(ch) and self.setup is not None:
-                clock = fmt_si(self.setup.clock, "s")
-                out["Lab clock"] = f"{clock} · {self.setup.clock_source}"
         acts = self.acts_on()
         out["Acts on"] = (
             ", ".join(f"{n} {name}{'' if n == 1 else 's'}" for name, n in acts.items())

@@ -1,7 +1,7 @@
 // The top bar's tooltips: a button's name (aria-label), its key (aria-keyshortcuts) and what it does
 // (data-tip), under the button the pointer rests on or the keyboard has moved to. A read-out has one
-// too, named by data-name. One element serves all of them. It is not in the bar, whose buttons
-// scroll in a narrow window and would cut it off.
+// too; data-name names the one without a symbol. One element serves all of them. It is not in the
+// bar, whose buttons scroll in a narrow window and would cut it off.
 import { esc } from './util.js';
 
 const DELAY = 350;   // ms the pointer rests before the first one

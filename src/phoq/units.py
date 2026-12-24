@@ -201,6 +201,15 @@ def fmt_si(value: float, unit: str = "", digits: int = 3) -> str:
     return f"{value / 1e-15:.{digits}g} f{unit}"
 
 
+def fmt_time(seconds: float) -> str:
+    """Format a time: fmt_time(2.56e-3) -> '2.56 ms', and from a minute on as
+    hours:minutes:seconds, fmt_time(2560) -> '00:42:40'."""
+    if not 60 <= seconds < math.inf:
+        return fmt_si(seconds, "s")
+    s = math.floor(seconds + 1e-6)  # 2560 s may come as 2559.9999999999995
+    return f"{s // 3600:02d}:{s // 60 % 60:02d}:{s % 60:02d}"
+
+
 def seq125(lo: float, hi: float) -> list[float]:
     """1-2-5 sequence between lo and hi inclusive (oscilloscope style)."""
     out = []

@@ -9,8 +9,8 @@ back:
   ``/docs``.
 * WebSocket ``/ws`` streams ``state`` (after any change), ``report``
   (powers, currents, warnings), ``frame`` (oscilloscope traces, ~15/s), ``counter``
-  (photon-counter results, ~1/s) and ``time`` (the wall clock since the session began,
-  with every frame of the simulation).
+  (photon-counter results, ~1/s) and ``time`` (the wall clock since the session began
+  and the lab clock, with every frame of the simulation).
 """
 
 from __future__ import annotations
@@ -258,6 +258,7 @@ class LabSession:
             if self.experiment is None:
                 self.setup.clock = elapsed
                 self.setup.clock_source = "wall clock"
+            lab = {"clock": self.setup.clock, "clock_source": self.setup.clock_source}
             net = trace(self.setup)
             rep = report(self.setup, net)
             if self.experiment:
@@ -312,7 +313,8 @@ class LabSession:
                 self.state_dirty = False
                 msgs.insert(0, {"type": "state", "state": self.state()})
         elapsed = time.monotonic() - self.started  # as it goes out
-        msgs.append({"type": "time", "time": {"elapsed": elapsed, "limit": FRAME_HZ}})
+        times = {"elapsed": elapsed, **lab, "limit": FRAME_HZ}
+        msgs.append({"type": "time", "time": times})
         return [_clean(m) for m in msgs]
 
     def save(self) -> Path | None:

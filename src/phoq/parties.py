@@ -52,7 +52,7 @@ from .core import Component, Setup
 from .engine import trace
 from .instruments import CounterResult, PhotonCounter
 from .loading import import_source, locate
-from .units import fmt_si
+from .units import fmt_si, fmt_time
 
 PARTY_REGISTRY: list[type[Party]] = []
 BASE_PORT = 5550
@@ -1032,7 +1032,7 @@ class Experiment:
         ``TAGGER_WAIT`` seconds. A run that ends before its last block says why,
         printed with ``echo`` or as a warning, and keeps it in ``stopped``. With
         ``echo`` and a room that an AWG drives, it ends with the lab clock at the last
-        block and where it comes from.
+        block, where it comes from, and the room's time.
         """
         self.start()
         self.stopped = None
@@ -1070,8 +1070,9 @@ class Experiment:
         room = self.setup.room if echo else None
         if room is not None and room.moving():
             print(
-                f"\n{room.name}'s lab clock at the last block:"
-                f" {fmt_si(self.setup.clock, 's')} · {self.setup.clock_source}"
+                f"\nlab time at the last block: {fmt_time(self.setup.clock)} ·"
+                f" {self.setup.clock_source}"
+                f"\n{room.name}'s room time: {room.readouts()['Room time']}"
             )
         if self.stopped:
             note = f"stopped after {self.block:,} of {blocks:,} blocks: {self.stopped}"

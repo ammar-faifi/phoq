@@ -30,7 +30,16 @@
         </svg>
         <div>
           <h1 id="setup-name">phoq virtual lab</h1>
-          <span class="server"><i id="server-dot"></i><span id="server-label">connecting…</span><span id="lab-rate" class="read" data-name="Effective frame rate" hidden></span><span id="lab-time" class="read" data-name="Wall clock" data-tip="Time since the simulation started, in hours:minutes:seconds" hidden></span></span>
+          <span class="server"><i id="server-dot"></i><span id="server-label">connecting…</span>
+            <!-- Read-outs, for ui.js to fill in: tooltip.js names them, as it does the buttons. -->
+            <span id="frame-rate" class="read" data-name="Effective frame rate" hidden><b></b></span>
+            <span id="wall-clock" class="read" role="timer" aria-label="Wall clock" data-tip="Real time since the simulation started, in hours:minutes:seconds" hidden>
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.3"/><path d="M12 6.5V12l3.8 2.6"/></svg><b></b>
+            </span>
+            <span id="lab-time" class="read" role="timer" aria-label="Lab time" hidden>
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 2.7h7M10 2.7v6.6L4.4 18.6a1.8 1.8 0 0 0 1.6 2.7h12a1.8 1.8 0 0 0 1.6-2.7L14 9.3V2.7M7.4 14.6h9.2"/></svg><b></b>
+            </span>
+          </span>
         </div>
       </div>
       <div class="actions">

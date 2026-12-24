@@ -115,9 +115,12 @@ export const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '
 
 /** Seconds since a start as hours:minutes:seconds, 00:03:25. The hours don't stop at 99. */
 export function fmtElapsed(s) {
-  const n = Math.floor(s), two = (v) => String(v).padStart(2, '0');
+  const n = Math.floor(s + 1e-6), two = (v) => String(v).padStart(2, '0');   // 87 s may come as 86.99999999999999
   return `${two(Math.floor(n / 3600))}:${two(Math.floor(n / 60) % 60)}:${two(n % 60)}`;
 }
+
+/** A time that may be short: 2.56 ms, and from a minute on 00:42:40. */
+export const fmtTime = (s) => (s >= 60 ? fmtElapsed(s) : fmtSI(s, 's'));
 
 /** How often something happens: mark(t) each time, hz(t) for the rate now, with t in ms. */
 export class Rate {

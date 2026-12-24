@@ -798,6 +798,7 @@ Its settings:
   part has its nominal values;
 - `gain`, how far the room moves per volt on its BNC input MOD IN (`mod`): 1 K/V;
 - `time_lapse`, how many times faster than the lab's clock the room runs through its drive: 1×.
+  Nothing else in the lab follows it.
 
 The room is then at
 
@@ -827,16 +828,22 @@ from:
 | `phoq serve` without a protocol | the wall clock since the session started, read with every frame, at most 15 times a second: a drift plays out in real time |
 | A script | whatever it sets `setup.clock` to; 0 until it does |
 
-The lab's top bar shows the wall clock since the session started in every run, a protocol's too.
-The controller's Lab clock row gives the time and where it comes from, for example
-`5 s · 100 blocks × 50 ms block period`, `30 µs · 3 blocks × 10 µs, CNT-1's stream`,
-`12 s · wall clock` or `0 s · set by the script`; `report()["room"]` has the second part as
-`clock_source`. Without a block period the clock follows the longest record. Time taggers that
-record different lengths per block part from one another block by block, so `report()` then warns
-with each one's length. A block period shorter than the longest record is refused up front, since
-the blocks would then overlap in time. A record that outgrows it during the run, an edit in the
-lab, sets the step instead, and `report()` warns. With `echo`, a run whose room an AWG drives ends
-by printing the lab clock at its last block and where it comes from.
+The lab's top bar shows two times. The clock face stands for the **wall clock**: real time, the
+computer's, since the session started. The flask stands for the **lab time**: what the lab clock
+reads, the same for every part. Its tooltip says where it comes from (`setup.clock_source`), for
+example `100 blocks × 50 ms block period`, `3 blocks × 10 µs, CNT-1's stream` or `wall clock`.
+Without a protocol the two agree. In a protocol run they part: a block of 320 µs takes the lab half
+a second or more, so the lab time falls far behind. The controller alone runs ahead of the lab
+clock, by its time lapse, and its inspector shows this **room time**: at 10⁶×, 2.56 ms of lab time
+are `00:42:40 · 1,000,000 × lab time`. The drive is read at the room time, `room.time` in Python.
+`report()["room"]` has all of them: `clock`, `clock_source` and `time`.
+
+Without a block period the clock follows the longest record. Time taggers that record different
+lengths per block part from one another block by block, so `report()` then warns with each one's
+length. A block period shorter than the longest record is refused up front, since the blocks would
+then overlap in time. A record that outgrows it during the run, an edit in the lab, sets the step
+instead, and `report()` warns. With `echo`, a run whose room an AWG drives ends by printing the lab
+time at its last block, where it comes from, and the room time.
 
 At 1× a short run shows a real room's drift as it is: barely any in 20 ms of stream. Two settings
 show more. A block period spaces the blocks as the bench does: for a bench that starts a block
@@ -1490,7 +1497,7 @@ to 0.1 dB, the variance of δ per bin, and that the noise is shared by every pat
 | POST | `/api/instruments/{name}/clear` | restart a spectrum analyzer's trace averaging or max hold |
 | POST | `/api/components/{name}/preset` | `{id}` applies a preset (`generic` for the class defaults) |
 | GET | `/api/state` | the setup: components, parameters, connections |
-| GET | `/api/report` | mean powers, currents, warnings, per laser the back-reflection and its strongest source, and the room temperature controller's reading (`room`: temperature, setpoint, lab clock and where it comes from) |
+| GET | `/api/report` | mean powers, currents, warnings, per laser the back-reflection and its strongest source, and the room temperature controller's reading (`room`: temperature, setpoint, lab clock and where it comes from, room time) |
 | POST | `/api/components` | `{type, name?, params?}` adds a part |
 | PATCH | `/api/components/{name}` | `{params}` sets attributes (422 on invalid values) |
 | DELETE | `/api/components/{name}` | removes it and its connections |
@@ -1504,7 +1511,7 @@ to 0.1 dB, the variance of δ per bin, and that the noise is shared by every pat
 | GET | `/api/export/schematic` | the setup as a 2D schematic, as SVG |
 | GET / POST | `/api/tasks` | analysis tasks; POST `{path}` loads a script's `@task` functions |
 | POST | `/api/tasks/{name}/{action}` | `restart`, `stop`, `start` or `clear` a task |
-| WS | `/ws` | streams `state`, `report`, `frame` (~15/s), `counter` (~1/s), `console` (task output) and, with every frame of the simulation, `time`: `elapsed`, the wall clock since the session started [s], and `limit`, the most frames per second |
+| WS | `/ws` | streams `state`, `report`, `frame` (~15/s), `counter` (~1/s), `console` (task output) and, with every frame of the simulation, `time`: `elapsed`, the wall clock since the session started [s], `clock`, the lab clock of that frame [s], `clock_source`, where it comes from, and `limit`, the most frames per second |
 
 ## Development and releases
 

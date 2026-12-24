@@ -10,6 +10,8 @@ from pathlib import Path
 import pytest
 
 from phoq import Laser, Photodiode, Setup, server
+from phoq.engine import trace
+from phoq.units import fmt_time
 
 TESTS = Path(__file__).resolve().parent
 WEB = TESTS.parent / "src" / "phoq" / "web"
@@ -61,7 +63,24 @@ def test_the_top_bars_buttons_are_icons_with_a_name_and_a_tooltip():
     )
 
 
-def test_every_frame_carries_the_wall_clock_since_the_start(monkeypatch):
+def test_the_top_bar_reads_out_the_frame_rate_and_both_times():
+    """A symbol stands for each time; the tooltip and a screen reader name it."""
+    page = (WEB / "index.html").read_text(encoding="utf-8")
+    script = (WEB / "js" / "ui.js").read_text(encoding="utf-8")
+    spans = re.findall(r'<span id="([\w-]+)" class="read"(.*?)</span>', page, re.S)
+    names = [
+        re.search(r'(aria-label|data-name)="([^"]+)"', s).groups() for _, s in spans
+    ]
+    assert names == [
+        ("data-name", "Effective frame rate"),
+        ("aria-label", "Wall clock"),
+        ("aria-label", "Lab time"),
+    ]
+    assert [s.count("<svg") for _, s in spans] == [0, 1, 1]
+    assert all("<b></b>" in s and f"$('{id_}')" in script for id_, s in spans)
+
+
+def test_every_frame_carries_the_wall_clock_and_the_lab_clock(monkeypatch):
     now = [1000.0]
     monkeypatch.setattr(server.time, "monotonic", lambda: now[0])
     setup = Setup.from_chain(Laser(), Photodiode())
@@ -71,9 +90,11 @@ def test_every_frame_carries_the_wall_clock_since_the_start(monkeypatch):
         (time,) = [m["time"] for m in session.tick(False) if m["type"] == "time"]
         return time
 
-    assert frame() == {"elapsed": 0.0, "limit": server.FRAME_HZ}
+    first = {"elapsed": 0.0, "clock": 0.0, "clock_source": "wall clock"}
+    assert frame() == first | {"limit": server.FRAME_HZ}
     now[0] += 75.5
-    assert frame()["elapsed"] == 75.5 == setup.clock  # no protocol: the lab clock too
+    time = frame()  # without a protocol both read the same
+    assert time["elapsed"] == time["clock"] == 75.5 == setup.clock
 
 
 def test_frames_keep_a_steady_beat_and_leave_edits_their_turn():
@@ -106,8 +127,22 @@ def test_a_protocols_lab_clock_is_not_the_wall_clock():
     bb84 = import_source(TESTS.parent / "examples" / "bb84")
     session = server.LabSession(bb84.build(eve=False), parties=bb84.PARTIES)
     session.started -= 60.0
+    session.experiment.block = 3
+    session.experiment._set_clock(trace(session.setup))
     (time,) = [m["time"] for m in session.tick(False) if m["type"] == "time"]
-    assert time["elapsed"] >= 60.0 and session.setup.clock < 1.0
+    assert time["elapsed"] >= 60.0 and 0.0 < time["clock"] < 1.0
+    assert time["clock"] == session.setup.clock
+    assert time["clock_source"].startswith("3 blocks × ")
+
+
+def test_times_read_the_same_in_python_and_on_the_page():
+    """fmt_time() and the page's fmtTime(), which tests/js/util.test.mjs checks with
+    the same times."""
+    times = [0, 320e-6, 2.56e-3, 5.25, 59.9, 60, 86.99999999999999, 2560, 90_000]
+    assert [fmt_time(s) for s in times] == [
+        *("0 s", "320 µs", "2.56 ms", "5.25 s", "59.9 s"),
+        *("00:01:00", "00:01:27", "00:42:40", "25:00:00"),
+    ]
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
