@@ -56,9 +56,11 @@ def capture() -> dict:
     pad = 64
     dts = 1.0 / (fs * I.DECIMATE)
     settle = d.settle_time
-    warm = min(50_000, math.ceil(settle / dts))
-    t0 = rng.uniform(0, 1e-3)
-    t = t0 + np.arange(-warm, (total + 2 * pad) * I.DECIMATE) * dts
+    ahead = I._warm_up(settle, dts, fine=50_000)
+    warm, t0 = ahead.size, rng.uniform(0, 1e-3)
+    grid = (total + 2 * pad) * I.DECIMATE, dts, np.array([dts]), ahead
+    t, width, _ = I._time_grid(t0, *grid)
+    assert width == dts, "the page says one width for all"
     fields = synthesize(net, {d}, t, dts, rng)
     popt = sum(np.abs(E) ** 2 for (p, _), E in fields[d].items() if p == "inp_plus")
     r = esa.input_impedance

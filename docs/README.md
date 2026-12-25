@@ -1163,22 +1163,24 @@ f_s = \min\!\left(f_\mathrm{set},\; N_\max / W\right), \qquad N = f_s W, \qquad 
 so a 5 GS/s scope with 20 000 points runs at 5 GS/s up to 400 ns/div and drops to 2 MS/s at
 1 ms/div, as a real instrument does. Internally the analog signal is computed on a
 [time grid](engine.md#5-synthesize-paths-on-a-time-grid) of $\Delta t/k$ with
-$k = \lceil 6 f_\mathrm{BW}\Delta t\rceil$ (capped) so the front end is resolved,
-then *point-sampled* at the sample instants with no anti-alias filter. A component at frequency
-$f$ therefore appears at the folded frequency
+$k = \lceil 6 f_\mathrm{BW}\Delta t\rceil$ so the front end is resolved (on slow time bases only
+just before each sample, which reads the same), then *point-sampled* at the sample instants with no
+anti-alias filter. A component at frequency $f$ therefore appears at the folded frequency
 
 ```math
 f_\mathrm{alias} = \left|f - f_s\,\mathrm{round}(f/f_s)\right|
 ```
 
 A 9 MHz sine sampled at 10 MS/s reads 1 MHz; a 10 MHz sine sampled at 10 MS/s collapses to a flat
-line. Keep $f_s \gt 2 f_\mathrm{BW}$ for faithful traces.
+line. Keep $f_s \gt 2 f_\mathrm{BW}$ for faithful traces. A pulse shorter than the sample interval
+shows only when a sample falls on it: at 1 ms/div the samples are 0.5 µs apart, so one in a hundred
+of a single-photon detector's 5 ns click pulses shows, at its full 1 V.
 
 **Noise.** The photodiode's shot noise (density $2qI$) and thermal noise ($4k_BT/R$) pass through
 its bandwidth like the signal, so their RMS is $\sqrt{2qIB}$ and $\sqrt{4k_BTB/R}$ with $B$ its
 noise bandwidth; the scope's front end then narrows it, so the displayed noise RMS falls
 roughly as $\sqrt{f_\mathrm{BW}}$ when the bandwidth is reduced — the usual reason to switch a
-20 MHz limit in.
+20 MHz limit in. It is the same on every time base, since each sample is an instantaneous value.
 
 **Triggering.** The trigger instant, $t = 0$, sits mid-screen: five divisions of pre-trigger show.
 *sync* places it on a laser pulse, *edge* on the first rising crossing of the level on the source

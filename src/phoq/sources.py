@@ -37,6 +37,18 @@ def _erf(u: np.ndarray) -> np.ndarray:
     return out
 
 
+def _walk(t: np.ndarray, rate: float, rng: np.random.Generator) -> np.ndarray:
+    """One random walk whose variance grows by ``rate`` per second, read at any times
+    ``t``, in any order and possibly repeated."""
+    flat = np.ravel(t)
+    order = np.argsort(flat, kind="stable")
+    ts = flat[order]
+    steps = np.sqrt(rate * np.diff(ts, prepend=ts[0])) * rng.standard_normal(ts.size)
+    walk = np.empty_like(ts)
+    walk[order] = np.cumsum(steps)
+    return walk.reshape(np.shape(t))
+
+
 class Laser(FiberConnectors, Component):
     """Fiber-coupled DFB laser module with an internal isolator.
 
@@ -204,14 +216,8 @@ class Laser(FiberConnectors, Component):
         if mode == "cw":
             avg = np.full_like(t, P, dtype=float)
         elif mode == "sine":
-            w = 2 * np.pi * f
-            if w * dt < 1e-6:
-                avg = P * (1 + self.mod_depth * np.sin(w * t))
-            else:
-                avg = P * (
-                    1
-                    + self.mod_depth * (np.cos(w * t) - np.cos(w * (t + dt))) / (w * dt)
-                )
+            mid = 2 * np.pi * f * (t + dt / 2)
+            avg = P * (1 + self.mod_depth * np.sin(mid) * np.sinc(f * dt))
         elif mode == "ook":
             d = self.duty
 
@@ -256,7 +262,7 @@ class Laser(FiberConnectors, Component):
         return acc
 
     def intensity_factor(
-        self, t: np.ndarray, dt: float, rng: np.random.Generator
+        self, t: np.ndarray, dt: float | np.ndarray, rng: np.random.Generator
     ) -> np.ndarray | None:
         """√(1 + δ) at emission times ``t`` (bin starts, any shape), or None without
         intensity noise.
@@ -264,9 +270,13 @@ class Laser(FiberConnectors, Component):
         δ is white with one-sided PSD S = 10^(rin_db_hz/10): its average over a bin of
         ``dt`` has variance S/(2·dt). The bins sit on one absolute grid of ``dt``, so
         every path of this laser that leaves in the same bin carries the same δ, as the
-        phase walk is shared."""
+        phase walk is shared. Bins of different widths (an array ``dt``) share no such
+        grid: each reads the running integral of one noise at both its ends."""
         if self.rin_db_hz <= RIN_OFF:
             return None
+        if np.ndim(dt):
+            ends = _walk(np.stack((t, t + dt)), 10 ** (self.rin_db_hz / 10) / 2, rng)
+            return np.sqrt(np.clip(1.0 + (ends[1] - ends[0]) / dt, 0.0, None))
         k = np.floor(np.asarray(t, dtype=float) / dt).astype(np.int64)
         if k.size == 0:
             return np.ones(k.shape)
@@ -282,14 +292,7 @@ class Laser(FiberConnectors, Component):
         flat = np.asarray(t, dtype=float).ravel()
         phi = np.full(flat.shape, rng.uniform(0, 2 * np.pi))
         if self.linewidth > 0 and flat.size:
-            order = np.argsort(flat, kind="stable")
-            ts = flat[order]
-            steps = np.sqrt(
-                2 * np.pi * self.linewidth * np.diff(ts, prepend=ts[0])
-            ) * rng.standard_normal(ts.size)
-            walk = np.empty_like(ts)
-            walk[order] = np.cumsum(steps)
-            phi += walk
+            phi += _walk(flat, 2 * np.pi * self.linewidth, rng)
         if self.detuning:
             phi += 2 * np.pi * self.detuning * flat
         if self.phase_randomized and self.mode == "pulsed":

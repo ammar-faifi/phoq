@@ -88,7 +88,7 @@ ANCHORS = {
         "return self.temperature",
         0,
     ),
-    "noise": ("detect", "density = (", "[alpha], [1.0, alpha - 1.0], out", 1),
+    "noise": ("detect", "density = (", "out = one_pole(out, self.bandwidth", 0),
     "acquire": ("run", "inst.acquire(net, self.rng)", "inst.acquire(net, self.rng)", 0),
 }
 """The lines each step lights up: (function, the first line holds …, the last line
@@ -259,15 +259,18 @@ def capture() -> dict:
     # setup.run() seeds its Runner with the setup's seed
     rng = np.random.default_rng(setup.seed)
     fs, n, dt = osc.record()
-    k = max(1, min(math.ceil(6 * osc.bandwidth * dt), max(1, 200_000 // n)))
-    dts = dt / k
+    inputs = {ch: src for ch, src in osc._inputs().items() if src is not None}
+    bins = osc._bins(inputs, n, dt)
+    k, dts = bins.size, bins[0]
+    assert np.all(bins == dts), "the page says equal bins"
     # sync, but CW light has no clock: a random start, untriggered
     assert osc.trigger == "sync" and ld.period is None
     t_trig = rng.uniform(0, 1e-3)
     t0 = t_trig + osc.h_position - I.PRE_DIV * osc.timebase
     settle = [pd.settle_time, 6 / (2 * math.pi * osc.bandwidth)]
-    warm = min(4000, math.ceil(max(settle) / dts))
-    t = t0 + np.arange(-warm, n * k) * dts
+    ahead = I._warm_up(max(settle), dts)
+    warm = ahead.size
+    t, _, at_samples = I._time_grid(t0, n, dt, bins, ahead)
 
     # synthesize(net, {PD-1}, t, dts, rng)
     before = rng.bit_generator.state
@@ -336,10 +339,10 @@ def capture() -> dict:
     # load_temperature: the photodiode's own temperature plus the room's offset
     assert pd.load_temperature == pd.temperature + pd.thermal_offset
 
-    # the rest of OSC-1.acquire(): each input through the front end, every k-th bin;
+    # the rest of OSC-1.acquire(): each input through the front end, one bin per sample;
     # CH2 reads FG-1's CH2 at the scope's own time
-    ch1 = osc._front_end(out, dts)[warm::k][:n]
-    ch2 = osc._front_end(fg.voltage("ch2", t), dts)[warm::k][:n]
+    ch1 = osc._front_end(out, dts)[at_samples]
+    ch2 = osc._front_end(fg.voltage("ch2", t), dts)[at_samples]
     # a fresh copy's setup.run(): the first run the script's main block prints
     res = bench().run()["OSC-1"]
     assert not res.triggered
@@ -353,7 +356,7 @@ def capture() -> dict:
     clean, _ = lfilter(
         [alpha], [1.0, alpha - 1.0], current, zi=[(1 - alpha) * current[0]]
     )
-    a1, p1, m1 = _sine(t_s, osc._front_end(clean, dts)[warm::k][:n], f_rf)
+    a1, p1, m1 = _sine(t_s, osc._front_end(clean, dts)[at_samples], f_rf)
     a2, p2, _ = _sine(t_s, ch2, f_rf)
     # CH1 is inverted: its phase is CH2's plus π, less the lag
     lag = ((p2 - (p1 + math.pi)) / (2 * math.pi * f_rf)) % (1 / f_rf)

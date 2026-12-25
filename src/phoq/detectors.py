@@ -6,6 +6,7 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
+from scipy.linalg.blas import dtbsv
 from scipy.signal import lfilter
 
 from .core import Component, FiberConnectors, Param
@@ -29,6 +30,12 @@ class _Detector(FiberConnectors, Component):
     category = "detector"
     inputs = ("inp",)
     signal_unit = ""
+
+    def detail(self, port: str, age: float) -> float:
+        """How finely the output ``port`` still shows the light that came in ``age``
+        seconds ago: an oscilloscope may average it over bins as wide [s]. Infinite once
+        nothing of it shows any more."""
+        return math.inf
 
 
 class _Responsive:
@@ -102,6 +109,13 @@ class _Responsive:
         return out
 
 
+def _pole_detail(bandwidth: float, age: float) -> float:
+    """``detail`` of an output behind one pole: what it shows fades with e^(−age/τ), and
+    is gone after four time constants."""
+    tau = 1 / (2 * math.pi * bandwidth)
+    return max(tau / 8, age / 3) if age < 4 * tau else math.inf
+
+
 class Photodiode(_Responsive, _Detector):
     """Fiber-coupled PIN photodiode; its ``rf`` output carries the photocurrent [A].
 
@@ -167,6 +181,9 @@ class Photodiode(_Responsive, _Detector):
     def settle_time(self) -> float:
         return 6.0 / (2 * math.pi * self.bandwidth)
 
+    def detail(self, port: str, age: float) -> float:
+        return _pole_detail(self.bandwidth, age)
+
     @property
     def load_temperature(self) -> float:
         """Temperature of the load resistor [K]: ``temperature`` with the room at the
@@ -203,20 +220,28 @@ class Photodiode(_Responsive, _Detector):
             # |H(f)|²,
         ):
             # a variance of (2qI + 4kT/R)·(π/2)·f₃dB, the noise bandwidth of one pole
-            alpha = -math.expm1(-dt * 2 * math.pi * self.bandwidth)
-            out, _ = lfilter(
-                [alpha], [1.0, alpha - 1.0], out, zi=[(1 - alpha) * current[0]]
-            )
+            out = one_pole(out, self.bandwidth, dt, current[0])
         pos = out > 0
         out[pos] = out[pos] / (1 + (out[pos] / self.saturation) ** 4) ** 0.25
         return out
 
 
-def _one_pole(x: np.ndarray, bandwidth: float, dt: float, start: float) -> np.ndarray:
-    """First-order low-pass, exact for samples of width ``dt``, settled at ``start``."""
-    alpha = -math.expm1(-dt * 2 * math.pi * bandwidth)
-    y, _ = lfilter([alpha], [1.0, alpha - 1.0], x, zi=[(1 - alpha) * start])
-    return y
+def one_pole(x: np.ndarray, bandwidth: float, dt, start: float) -> np.ndarray:
+    """First-order low-pass, exact for samples of width ``dt``, settled at ``start``.
+
+    ``dt`` may give every sample a width of its own. The recursion's decay then changes
+    from sample to sample, which ``lfilter`` cannot do: it is solved as the bidiagonal
+    system it is, to the same numbers, about five times slower."""
+    if np.ndim(dt) == 0:
+        alpha = -math.expm1(-dt * 2 * math.pi * bandwidth)
+        y, _ = lfilter([alpha], [1.0, alpha - 1.0], x, zi=[(1 - alpha) * start])
+        return y
+    decay = np.exp(-2 * math.pi * bandwidth * dt)
+    y = (1 - decay) * x
+    y[0] += decay[0] * start
+    band = np.ones((2, y.size), order="F")
+    band[1, :-1] = -decay[1:]
+    return dtbsv(1, band, y, lower=1, diag=1, overwrite_x=1)
 
 
 def _soft_clip(v: np.ndarray, swing: float) -> np.ndarray:
@@ -367,6 +392,11 @@ class BalancedPhotodetector(_Responsive, _Detector):
     def settle_time(self) -> float:
         return 6.0 / (2 * math.pi * min(self.bandwidth, self.monitor_bandwidth))
 
+    def detail(self, port: str, age: float) -> float:
+        return _pole_detail(
+            self.bandwidth if port == "rf" else self.monitor_bandwidth, age
+        )
+
     def output_impedance(self, port: str) -> float:
         return self.rf_impedance if port == "rf" else self.monitor_impedance
 
@@ -415,10 +445,10 @@ class BalancedPhotodetector(_Responsive, _Detector):
         }  # each diode's shot noise, white (density 2qi) up to 1/(2Δt)
         bw, nep, swing = self.setting()
         amp = (
-            nep * self.peak_responsivity() / math.sqrt(2 * dt) * rng.standard_normal(n)
+            nep * self.peak_responsivity() / np.sqrt(2 * dt) * rng.standard_normal(n)
         )  # TIA input noise
         diff = i["inp_plus"][0] - i["inp_minus"][0]
-        rf = self.gain * _one_pole(
+        rf = self.gain * one_pole(
             noisy["inp_plus"] - noisy["inp_minus"] + amp, bw, dt, diff
         )
         out = {"rf": _soft_clip(rf, swing)}
@@ -428,8 +458,8 @@ class BalancedPhotodetector(_Responsive, _Detector):
             extra = (
                 self.monitor_noise / self.monitor_gain if self.monitor_gain else 0.0
             ) / math.sqrt(b_mon)
-            x = noisy[port] + extra / math.sqrt(2 * dt) * rng.standard_normal(n)
-            v = self.monitor_gain * _one_pole(x, self.monitor_bandwidth, dt, i[port][0])
+            x = noisy[port] + extra / np.sqrt(2 * dt) * rng.standard_normal(n)
+            v = self.monitor_gain * one_pole(x, self.monitor_bandwidth, dt, i[port][0])
             out[mon] = (
                 _soft_clip(v, self.monitor_swing) if self.monitor_swing > 0 else v
             )
@@ -609,7 +639,7 @@ class SinglePhotonDetector(_Detector):
         return nbar
 
     def click_probability(self, nbar: np.ndarray, dt: float) -> np.ndarray:
-        p_dark = -math.expm1(-self.dark_count_rate * dt)
+        p_dark = -np.expm1(-self.dark_count_rate * dt)
         return 1 - (1 - p_dark) * np.exp(-self.efficiency * nbar)
 
     def detect(
@@ -724,12 +754,69 @@ class SinglePhotonDetector(_Detector):
 
     def signal(self, fields, dt: float, rng, n: int) -> np.ndarray:
         """The click output's voltage on ``n`` bins of ``dt``: the clicks of
-        :meth:`detect` as pulses, each at its own jittered time."""
+        :meth:`detect` as pulses, each at its own jittered time. Bins of different widths
+        (an array ``dt``) hold the clicks of :meth:`click_times` instead."""
+        if np.ndim(dt):
+            return self.voltage(self.click_times(fields, dt, rng), dt)
         clicks = self.detect(fields, dt, rng, n)
         if self.timing_jitter > 0:
             off = self.click_offsets(fields, clicks, dt, side_stream(rng))
             return self.waveform(clicks, dt, offsets=off)
         return self.waveform(clicks, dt)
+
+    def detail(self, port: str, age: float) -> float:
+        """A click shows for as long as its pulse lasts. The dead time after it lasts
+        longer, but needs no bins of its own (:meth:`click_times`)."""
+        return self.pulse_width / 4 if age < self.pulse_width else math.inf
+
+    def click_times(self, fields, dt: np.ndarray, rng) -> np.ndarray:
+        """The clicks on bins of the widths ``dt``, as times from the first bin's start
+        [s], each moved by the timing jitter.
+
+        A bin clicks at its first detection with the detector live, and at most once. In
+        one longer than the dead time and the output pulse, only the last click matters
+        to what follows: it is drawn as the light would leave it after many clicks."""
+        n, dead = dt.size, self.dead_time
+        seen = self.efficiency * self.photons(fields, dt, n, weighted=True)
+        seen = seen + self.dark_count_rate * dt  # mean detections in each bin
+        end = np.cumsum(dt)
+        start = end - dt
+        with np.errstate(divide="ignore"):
+            wait = dt * rng.standard_exponential(n) / seen  # until its first one
+        long = np.flatnonzero(dt > max(dead, self.pulse_width))
+        if dead > 0 and long.size:
+            busy = seen[long] * dead / dt[long]
+            hit = rng.random(long.size) < busy / (1 + busy)
+            start[long] = end[long] - dead * rng.random(long.size)
+            wait[long] = np.where(hit, 0.0, np.inf)
+        keep, live = [], 0.0
+        for i in np.flatnonzero(wait < dt).tolist():
+            t = max(start[i], live) + wait[i]
+            if t < end[i]:
+                keep.append(t)
+                live = t + dead
+        jitter = self.timing_jitter / GAUSS_FWHM
+        return np.sort(np.array(keep) + jitter * rng.standard_normal(len(keep)))
+
+    def voltage(self, at: np.ndarray, dt: np.ndarray) -> np.ndarray:
+        """The click output averaged over bins of the widths ``dt``, for clicks at the
+        times ``at`` (:meth:`click_times`): 1 V for ``pulse_width`` from each, with the
+        output's rise time on both edges."""
+        if not at.size:
+            return np.zeros(dt.size)
+        off = np.minimum(at + self.pulse_width, np.append(at[1:], np.inf))
+        # how long the output has been high at each edge of the pulses: its rise over a
+        # bin is the bin's average
+        edges = np.column_stack((at, off)).ravel()
+        high = np.repeat(np.append(0.0, np.cumsum(off - at)), 2)[1:-1]
+        t = np.append(0.0, np.cumsum(dt))
+        # the rise time spreads every edge by a Gaussian: averaged over 9 points of it
+        x, w = np.polynomial.hermite.hermgauss(9 if self.rise_time > 0 else 1)
+        shifts = x * math.sqrt(2) * self.rise_time / GAUSS_RISE
+        v = sum(
+            b * np.interp(t - a, edges, high) for a, b in zip(shifts, w, strict=True)
+        )
+        return np.diff(v) / (math.sqrt(math.pi) * dt)
 
 
 class PowerMeter(_Detector):

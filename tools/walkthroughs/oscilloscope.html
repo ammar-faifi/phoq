@@ -16,6 +16,10 @@
   --hl: rgba(250, 204, 21, 0.13);
   --m-acquire: #fbbf24;
   --m-record: #2dd4bf;
+  --m-bins: #f87171;
+  --m-warm: #a3e635;
+  --m-grid: #22d3ee;
+  --m-pole: #a78bfa;
   --m-simulate: #fb923c;
   --m-front: #60a5fa;
   --m-digitize: #e879f9;
@@ -68,7 +72,11 @@ h1 { font-family: var(--font-display); font-weight: 600; font-size: clamp(26px, 
 .method h2 b { color: var(--fg); font-weight: 500; }
 [data-m="acquire"] { --mc: var(--m-acquire); }
 [data-m="record"] { --mc: var(--m-record); }
+[data-m="_bins"] { --mc: var(--m-bins); }
+[data-m="_warm_up"] { --mc: var(--m-warm); }
 [data-m="_simulate"] { --mc: var(--m-simulate); }
+[data-m="_time_grid"] { --mc: var(--m-grid); }
+[data-m="one_pole"] { --mc: var(--m-pole); }
 [data-m="_front_end"] { --mc: var(--m-front); }
 [data-m="_digitize"] { --mc: var(--m-digitize); }
 [data-m="measure"] { --mc: var(--m-measure); }
@@ -117,7 +125,7 @@ footer code { font-family: var(--font-mono); font-size: .92em; }
   <header class="top">
     <div class="eyebrow">phoq · src/phoq/instruments.py · Oscilloscope</div>
     <h1>Scope Sweep, Line by Line</h1>
-    <p class="lede">How phoq's oscilloscope turns light on a photodiode into a triggered, digitized trace with measurements. The walk follows one sweep through <code>acquire()</code> and the helpers it calls, <code>record()</code>, <code>_simulate()</code>, <code>_front_end()</code>, <code>_digitize()</code> and <code>measure()</code>, in the order they run. Every curve on the screen is the array that line produced on the bench below: the lines were replayed with the same random seed and checked against <code>acquire()</code> itself, sample for sample.</p>
+    <p class="lede">How phoq's oscilloscope turns light on a photodiode into a triggered, digitized trace with measurements. The walk follows one sweep through <code>acquire()</code> and the helpers it calls, <code>record()</code>, <code>_bins()</code>, <code>_warm_up()</code>, <code>_simulate()</code>, <code>_time_grid()</code>, <code>_front_end()</code>, <code>one_pole()</code>, <code>_digitize()</code> and <code>measure()</code>, in the order they run. Every curve on the screen is the array that line produced on the bench below: the lines were replayed with the same random seed and checked against <code>acquire()</code> itself, sample for sample.</p>
     <pre class="bench">laser −10 dBm, gain-switched pulses 1 ns FWHM at 50 MHz, RIN −130 dBc/Hz → PD-1 (0.95 A/W, 1 GHz, 50 Ω load) → CH1
 OSC-1: 10 ns/div, 5 GS/s, 1 GHz front end, 20 000-point memory, 8-bit ADC, CH1 500 µA/div at −3 div, edge trigger ↑ CH1 at 0.704 mA</pre>
   </header>
@@ -140,8 +148,12 @@ OSC-1: 10 ns/div, 5 GS/s, 1 GHz front end, 20 000-point memory, 8-bit ADC, CH1 5
       <div class="legend">
         <span data-m="acquire"><i></i>acquire()</span>
         <span data-m="record"><i></i>record()</span>
+        <span data-m="_bins"><i></i>_bins()</span>
+        <span data-m="_warm_up"><i></i>_warm_up()</span>
         <span data-m="_simulate"><i></i>_simulate()</span>
+        <span data-m="_time_grid"><i></i>_time_grid()</span>
         <span data-m="_front_end"><i></i>_front_end()</span>
+        <span data-m="one_pole"><i></i>one_pole()</span>
         <span data-m="_digitize"><i></i>_digitize()</span>
         <span data-m="measure"><i></i>measure()</span>
       </div>
@@ -161,7 +173,8 @@ OSC-1: 10 ns/div, 5 GS/s, 1 GHz front end, 20 000-point memory, 8-bit ADC, CH1 5
 "use strict";
 const D = JSON.parse(document.getElementById("data").textContent);
 const N = D.nums;
-const ORDER = ["acquire", "record", "_simulate", "_front_end", "_digitize", "measure"];
+const ORDER = ["acquire", "record", "_bins", "_warm_up", "_simulate", "_time_grid", "_front_end", "one_pole", "_digitize", "measure"];
+const FUNCTIONS = new Set(["_warm_up", "_time_grid", "one_pole", "measure"]);   // not methods: not indented
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /* ---------- source listing with a small Python highlighter ---------- */
@@ -198,7 +211,7 @@ function hl(line, st) {
   out += esc(line.slice(last));
   return [out, st];
 }
-const LABELS = { acquire: "Oscilloscope.acquire(self, net, rng)", record: "Oscilloscope.record(self)", _simulate: "Oscilloscope._simulate(self, net, inputs, dets, t0, total, k, dts, warm, rng, restart=True)", _front_end: "Oscilloscope._front_end(self, sig, dt)", _digitize: "Oscilloscope._digitize(self, v, scale, offset)", measure: "measure(data, dt)" };
+const LABELS = { acquire: "Oscilloscope.acquire(self, net, rng)", record: "Oscilloscope.record(self)", _bins: "Oscilloscope._bins(self, inputs, n, dt)", _warm_up: "_warm_up(settle, dts, fine=WARM_UP)", _simulate: "Oscilloscope._simulate(self, net, inputs, dets, t0, total, dt, bins, warm, rng, restart=True)", _time_grid: "_time_grid(t0, total, dt, bins, warm)", _front_end: "Oscilloscope._front_end(self, sig, dt)", one_pole: "one_pole(x, bandwidth, dt, start)", _digitize: "Oscilloscope._digitize(self, v, scale, offset)", measure: "measure(data, dt)" };
 const codeScroll = document.getElementById("codeScroll");
 const LINES = {};
 for (const m of ORDER) {
@@ -208,7 +221,7 @@ for (const m of ORDER) {
   const pre = document.createElement("pre");
   let st = { doc: false };
   const raw = D.src[m].replace(/\n+$/, "").split("\n");
-  const indent = m === "measure" ? "" : "    ";
+  const indent = FUNCTIONS.has(m) ? "" : "    ";
   LINES[m] = [];
   raw.forEach((ln, i) => {
     const [html, s2] = hl(indent && ln.startsWith(indent) ? ln.slice(indent.length) : ln, st); st = s2;
@@ -243,49 +256,61 @@ const S = [
   { m: "record", a: 6, b: 6, sc: "table", t: "Rate and interval back to acquire()",
     p: `record() returns the rate the n points actually give, n / window, and the sample interval dt = window / n = 200 ps.`,
     rows: [["fs", "5 GS/s", "n / window"], ["n", "500", ""], ["dt", "200 ps", "window / n", 1]] },
-  { m: "acquire", a: 11, b: 14, sc: "grid", t: "Simulate finer than you sample",
-    p: `To resolve the 1 GHz front end, the analog signal is simulated with at least 6 points per 1/bandwidth: k = ceil(6 × 1 GHz × 200 ps) = 2 simulated points per sample, dts = 100 ps. The 200 000 // n cap keeps long records affordable.`,
-    c: [["k", "2"], ["dts", "100 ps"], ["sim rate", "10 GS/s"]] },
-  { m: "acquire", a: 15, b: 19, sc: "table", t: "Where the record sits",
+  { m: "acquire", a: 12, b: 13, sc: "grid", t: "Simulate finer than you sample",
+    p: `The front end averages over a stretch of signal before each sample, so the analog signal is simulated in bins shorter than the sample interval. _bins() says how wide each one is, from one sample to the next; k is how many there are.`,
+    c: [["k", "2"], ["bins", "100 ps"], ["sim rate", "10 GS/s"]] },
+  { m: "_bins", a: 11, b: 11, sc: "grid", t: "Six bins or more per 1/bandwidth",
+    p: `To resolve the 1 GHz front end: k = ceil(6 × 1 GHz × 200 ps) = 2 equal bins of 100 ps from each sample to the next. most is how many there may be before the whole record takes more than FULL_GRID = ${grp(N.full_grid)} bins: ${N.full_grid / N.n} for these ${N.n} samples.`,
+    c: [["k", "2"], ["most", String(N.full_grid / N.n)]] },
+  { m: "_bins", a: 12, b: 13, sc: "table", t: "Affordable, so resolve it all",
+    p: `2 is far below ${N.full_grid / N.n}, so all of the signal is resolved, in equal bins of dt / k = 100 ps, and _bins() returns here.`,
+    rows: [["k", "2", "bins per sample"], ["most", String(N.full_grid / N.n), "FULL_GRID // n"], ["dt / k", "100 ps", "each bin", 1]] },
+  { m: "_bins", a: 14, b: 31, sc: "slowbins", t: "On a slow time base, only what a sample shows",
+    p: `At 1 ms/div the 20 000 samples are 500 ns apart, and k would be ${grp(N.k_slow)}: 60 million bins for one sweep. A sample depends only on what the filters still remember, though. So the bins are as fine as before over the last 1 ns, which the front end averages over. Further back they widen, as each detector's detail() allows: PD-1 has forgotten after four of its 0.16 ns time constants. One bin holds all that is older. That makes ${D.slow_bins_ns.length} bins from one sample to the next, and noise and fast pulses read as at 10 ns/div.`,
+    c: [["bins", `${D.slow_bins_ns.length}, not ${grp(N.k_slow)}`], ["finest", `${(D.slow_bins_ns[0] * 1e3).toFixed(0)} ps`], ["widest", `${Math.max(...D.slow_bins_ns).toFixed(0)} ns`]] },
+  { m: "acquire", a: 14, b: 18, sc: "table", t: "Where the record sits",
     p: `An edge-triggered record starts lead samples from its trigger sample, the first one at or above the level: half the screen before it, pre = n · PRE_DIV // 10 = 250 samples, moved by H-pos. H-pos is 0 here, so lead = −250 and the trigger will sit mid-screen. H-pos = 1 µs would give lead = 4750, a screen from 0.95 to 1.05 µs after the edge; −1 µs, a screen from −1.05 to −0.95 µs.`,
     rows: [["pre", "250", "n · PRE_DIV // 10: five divisions"], ["h_position", "0", "H-pos"], ["lead", String(N.lead).replace("-", "−"), "round(h_position / dt) − pre", 1]] },
-  { m: "acquire", a: 20, b: 29, sc: "buffer", t: "One stretch holds the edge and the record",
+  { m: "acquire", a: 19, b: 28, sc: "buffer", t: "One stretch holds the edge and the record",
     p: `An edge trigger first has to find its edge, and every stretch of signal it searches also holds the record, wherever lead puts it: before samples ahead of the span searched, after behind it. So the record and the edge that triggered are one piece of signal, and what followed the edge, or led to it, shows as it happened: a detector's dead time after the click that triggered, a beat note's phase. H-pos 0 adds no extra signal, so before = 250, span = n = 500 and after = 250: total = 2n = 1000 samples, two records' worth. A stretch may grow by up to EDGE_SEARCH = ${grp(N.edge_search)} simulated points to hold the record, ${(N.reach * 1e6).toFixed(1)} µs here; further out, near is False and the record gets a stretch of its own, further down. With sync or free run, one record is enough.`,
     c: [["extra", "0"], ["before", "250"], ["span", "500"], ["after", "250"], ["total", "1000"]] },
-  { m: "acquire", a: 30, b: 38, sc: "table", t: "Where the sweep starts",
+  { m: "acquire", a: 29, b: 37, sc: "table", t: "Where the sweep starts",
     p: `This is an edge trigger, so the start time is random within the first millisecond, 0.129 ms here, and nothing is triggered yet. A sync trigger would instead start a whole number of laser periods in, so every sweep shows the pulses at the same place.`,
     rows: [["trigger", "edge", "not sync"], ["t0", `${(N.t0 * 1e3).toFixed(4)} ms`, "rng.uniform(0, 1 ms) + h_position", 1], ["triggered", "False", "until an edge is found", 1]] },
-  { m: "acquire", a: 39, b: 44, sc: "warm", t: "Warm-up for the filters",
-    p: `Every filter in the chain needs time to settle: six time constants of the photodiode's 1 GHz pole and of the scope's front end, 0.95 ns each. So warm = ceil(0.95 ns / 100 ps) = 10 simulated points come before the sweep and are dropped later.`,
-    c: [["settle", "0.955 ns"], ["warm", "10 points"]] },
-  { m: "acquire", a: 45, b: 45, sc: "buffer", t: "Simulate a stretch of signal",
+  { m: "acquire", a: 38, b: 43, sc: "warm", t: "Warm-up for the filters",
+    p: `Every filter in the chain needs time to settle: six time constants of the photodiode's 1 GHz pole and of the scope's front end, 0.95 ns each. _warm_up() turns the longest into bins that come before the sweep and are dropped later.`,
+    c: [["settle", "0.955 ns"], ["warm", "10 bins"]] },
+  { m: "_warm_up", a: 4, b: 6, sc: "warm", t: "As fine as the record",
+    p: `ceil(0.95 ns / 100 ps) = 10 bins, as wide as the record's own. A slow detector needs far more: a 10 kHz photodiode settles for 95 µs, which would take nearly a million such bins. It gets 4000 of them, and before those, on the lines below, up to 4000 wider ones for the rest of what it remembers.`,
+    c: [["n", "10"], ["fine", "4000 at most"]] },
+  { m: "acquire", a: 44, b: 44, sc: "buffer", t: "Simulate a stretch of signal",
     p: `acquire() hands the simulation to _simulate(): each wired channel's samples for one stretch of signal, total = 1000 of them from t0 on. An edge trigger that finds no edge in this stretch calls it again for the next one, further down.`,
     c: [["total", "1000 samples"], ["from", "t0"]] },
-  { m: "_simulate", a: 8, b: 9, sc: "optical", t: "Light at the photodiode",
-    p: `The simulation grid holds warm + total·k = 10 + 2000 = 2010 points at 100 ps. synthesize() traces the light to PD-1: Gaussian pulses of 1 ns FWHM every 20 ns, 1.69 mW peak, 0.087 mW average after the patch cord.`,
-    c: [["t_sim", "2010 points"], ["peak", "1.69 mW"], ["period", "20 ns"]] },
-  { m: "_simulate", a: 10, b: 15, sc: "table", t: "One channel at a time",
+  { m: "_time_grid", a: 7, b: 9, sc: "grid", t: "When each bin starts",
+    p: `_simulate() first asks _time_grid() for the time grid. The warm-up's bins and the record's are all 100 ps wide, so one number gives their width, and they start every 100 ps from 10 bins before t0. at picks the samples' own bins: every 2nd one after the warm-up. On a slow time base the lines below return a width for each bin instead.`,
+    c: [["t_sim", "2010 bins"], ["width", "100 ps"], ["at", "slice(10, None, 2)"]] },
+  { m: "_simulate", a: 9, b: 10, sc: "optical", t: "Light at the photodiode",
+    p: `The grid holds 10 bins of warm-up and total·k = 2000 more. synthesize() traces the light to PD-1: Gaussian pulses of 1 ns FWHM every 20 ns, 1.69 mW peak, 0.087 mW average after the patch cord.`,
+    c: [["t_sim", "2010 bins"], ["peak", "1.69 mW"], ["period", "20 ns"]] },
+  { m: "_simulate", a: 11, b: 16, sc: "table", t: "One channel at a time",
     p: `started holds the generators synthesize() has already started, those that drive a modulator on these paths. No AWG does here, so it is empty. The loop visits each wired channel; for CH1 the source is a Photodiode. A generator wired straight to a channel would start in the loop once, however many of its outputs are wired, so that they keep one clock. restart is True for every stretch searched for the edge; only a record simulated on its own passes False, so that its generators keep the clock they started with.`,
     rows: [["started", "{}", "no modulators on these paths"], ["CH1", "PD-1", "Photodiode", 1]] },
-  { m: "_simulate", a: 21, b: 22, sc: "raw", t: "Photocurrent",
+  { m: "_simulate", a: 22, b: 23, sc: "raw", t: "Photocurrent",
     p: `PD-1 turns light into current: ℜ = 0.95 A/W, plus shot noise (2qi) and the 50 Ω load's thermal noise, through its own 1 GHz pole. The pole widens each pulse and lowers its peak from 1.60 mA (ℜ × peak power) to 1.48 mA. The scope's input is high-impedance, so it sees this current directly.`,
     c: [["ℜ", "0.95 A/W"], ["peak", "1.48 mA"], ["pole", "1 GHz"]] },
-  { m: "_front_end", a: 2, b: 3, sc: "response", t: "Is there a bandwidth to apply?",
-    p: `The front end only matters if the simulation can resolve it: 1 GHz is well below 0.45 / dts = 4.5 GHz, so the filter runs. Otherwise the signal would pass unchanged.`,
-    c: [["bandwidth", "1 GHz"], ["0.45 / dts", "4.5 GHz"]] },
-  { m: "_front_end", a: 4, b: 4, sc: "response", t: "Two poles, −3 dB at 1 GHz",
-    p: `Two identical first-order poles at 1.554 × 1 GHz give the pair a −3 dB point at exactly 1 GHz: (1 + 1/1.554²)² = 2. alpha = 1 − exp(−2π · 1.554 GHz · 100 ps) = 0.623 is each pole's discrete-time coefficient. Dashed: one pole alone.`,
-    c: [["pole", "1.554 GHz"], ["alpha", N.alpha.toFixed(3)]], alpha: true },
-  { m: "_front_end", a: 5, b: 9, sc: "poles", t: "Filter twice",
-    p: `lfilter runs the pole over the signal twice, each pass started at the first sample's value so there is no turn-on step. The pulse rounds off: 1.485 → 1.455 → 1.417 mA at the peak.`,
+  { m: "_front_end", a: 2, b: 4, sc: "response", t: "Two poles, −3 dB at 1 GHz",
+    p: `Two identical first-order poles at 1.554 × 1 GHz give the pair a −3 dB point at 1 GHz: (1 + 1/1.554²)² = 2. The loop runs one_pole() over the signal twice, each pass started at the first bin's value so there is no turn-on step. Dashed: one pole alone.`,
+    c: [["pole", "1.554 GHz"], ["passes", "2"]] },
+  { m: "one_pole", a: 6, b: 9, sc: "poles", t: "Filter twice",
+    p: `With bins of one width the pole is a recursion with one coefficient, alpha = 1 − exp(−2π · 1.554 GHz · 100 ps) = ${N.alpha.toFixed(3)}, and lfilter runs it. The pulse rounds off: 1.485 → 1.455 → 1.417 mA at the peak. Bins of different widths, on a slow time base, each decay by their own amount; the lines below solve that recursion.`,
     c: [["raw", "1.485 mA"], ["1 pole", "1.455 mA"], ["2 poles", "1.417 mA"]] },
-  { m: "_simulate", a: 30, b: 31, sc: "pick", t: "Sample: every k-th point",
-    p: `[warm::k] drops the 10 warm-up points and keeps every 2nd one after them: the scope point-samples at 5 GS/s with no averaging. A signal above fs/2 = 2.5 GHz would alias, as on a real scope; the 1 GHz front end keeps that small here. [:total] keeps 1000 samples, and _simulate() returns them, one array per channel.`,
+  { m: "_simulate", a: 31, b: 32, sc: "pick", t: "Sample: one bin in k",
+    p: `[at] drops the 10 warm-up bins and keeps every 2nd one after them: the scope point-samples at 5 GS/s with no averaging. A signal above fs/2 = 2.5 GHz would alias, as on a real scope; the 1 GHz front end keeps that small here. That leaves the total = 1000 samples, and _simulate() returns them, one array per channel.`,
     c: [["kept", "1 in 2"], ["samples", "1000"], ["dt", "200 ps"]] },
-  { m: "acquire", a: 46, b: 47, sc: "buffer", t: "Sample times",
+  { m: "acquire", a: 45, b: 46, sc: "buffer", t: "Sample times",
     p: `t_s gives each of the 1000 samples its absolute time, t0 + i·dt. start = 0 means the displayed record would begin at the buffer's first sample unless the trigger moves it.`,
     c: [["t_s", "t0 + i·200 ps"], ["start", "0"]], ts: true },
-  { m: "acquire", a: 48, b: 54, sc: "search", t: "Look for the edge",
+  { m: "acquire", a: 47, b: 54, sc: "search", t: "Look for the edge",
     p: `While CH1, the trigger source, has a signal, the scope searches it: rising marks each step from a sample below the level, 0.704 mA (half the peak), to one at or above it. The search covers the span = 500 samples after the first before = 250, samples 250 to 749, and finds 5 rising edges, one every 20 ns. spent counts the points simulated so far, ${grp(N.spent)}: the warm-up, and k for each sample searched and for each sample of one record. The extra signal H-pos adds is left out, so the scope waits about as long for an edge whatever H-pos is.`,
     c: [["level", "0.704 mA"], ["span", "500"], ["hits", "5"], ["spent", grp(N.spent)]] },
   { m: "acquire", a: 55, b: 58, sc: "lock", t: "Lock onto the first edge",
@@ -470,6 +495,25 @@ const scenes = {
     label("simulated: dts = 100 ps (10 GS/s)", f.X(0) + 8, f.Y(2.5), C.c2);
     label("sampled: dt = 200 ps (5 GS/s)", f.X(0) + 8, f.Y(1.5), C.tr);
   },
+  slowbins(t) {
+    // the bins between two samples at 1 ms/div, by their age when the later one is taken
+    const [own, ...rest] = D.slow_bins_ns, young = [own, ...rest.reverse()], e = ease(t);
+    const at = (ns) => -Math.log10(Math.max(ns, 0.05));
+    const f = frame({ x: [at(700), at(0.05)], y: [0, 3], nx: 1, ny: 3, xt: ticks([500, 100, 10, 1, 0.1], (v) => `${v}`).map(([v, lab]) => [at(v), lab]), title: "TIME BEFORE THE SAMPLE [ns]", right: "1 ms/div: samples 500 ns apart" });
+    clipTo(f);
+    let edge = 0;
+    young.forEach((w, i) => {
+      const a = edge, b = (edge += w);
+      if (i / young.length > e) return;
+      ctx.fillStyle = rgba(i === young.length - 1 ? C.c4 : i % 2 ? C.c2 : C.tr, 0.75);
+      ctx.fillRect(f.X(at(b)) + 1, f.Y(2), f.X(at(a)) - f.X(at(b)) - 2, f.Y(1.2) - f.Y(2));
+    });
+    ctx.restore();
+    label("the sample", f.X(at(0.05)) - 6, f.Y(2.3), C.strong, "right");
+    if (e > 0.9) label("one bin for all that is older", f.X(at(26)), f.Y(1.6), "#05080a", "center", sz(), 600);
+    label(`${(own * 1e3).toFixed(0)} ps bins over the last 1 ns`, f.X(at(0.05)) - 6, f.Y(0.9), C.tr, "right");
+    if (e > 0.9) label(`${young.length} bins instead of ${grp(N.k_slow)}`, f.X(at(30)), f.Y(2.6), C.strong, "center");
+  },
   buffer(t, s) {
     const f = frame({ x: [0, 1000], y: [0, 3], nx: 10, ny: 3, xt: ticks([0, 200, 400, 600, 800, 1000], (v) => `${v}`), title: "SAMPLES IN THE BUFFER", right: s.ts ? "t_s = t0 + i · 200 ps" : "total = before + span + after" });
     const e = ease(t);
@@ -486,7 +530,7 @@ const scenes = {
   warm(t) {
     const nShow = 45, xs = tFine.slice(0, nShow), ys = D.raw_mA.slice(0, nShow);
     const lo = Math.min(...ys), hi = Math.max(...ys), pad = Math.max(1e-4, (hi - lo) * 0.25);
-    const f = frame({ x: [xs[0], xs[nShow - 1]], y: [lo - pad, hi + pad], xt: ticks([-1, 0, 1, 2, 3], (v) => `${v}`), yt: ticks([lo, hi], (v) => `${(v * 1e3).toFixed(1)} µA`), title: "PHOTOCURRENT BEFORE THE SWEEP [ns]", right: "warm = 10 points" });
+    const f = frame({ x: [xs[0], xs[nShow - 1]], y: [lo - pad, hi + pad], xt: ticks([-1, 0, 1, 2, 3], (v) => `${v}`), yt: ticks([lo, hi], (v) => `${(v * 1e3).toFixed(1)} µA`), title: "PHOTOCURRENT BEFORE THE SWEEP [ns]", right: "warm = 10 bins" });
     band(f, xs[0], 0, rgba(C.c4, 0.22));
     line(f, xs, ys, C.tr, 1.4, ease(t));
     dots(f, xs, ys, C.tr, 2, ease(t));
@@ -494,7 +538,7 @@ const scenes = {
     label("warm-up, dropped", f.X(xs[0]) + 8, f.Y(hi + pad * 0.5), C.c4);
   },
   optical(t) {
-    const f = frame({ x: [-1, 200], y: [0, 2], nx: 10, ny: 8, xt: ticks([0, 40, 80, 120, 160, 200], (v) => `${v}`), yt: ticks([0, 0.5, 1, 1.5, 2], (v) => v.toFixed(1)), title: "OPTICAL POWER AT PD-1 [mW] vs TIME [ns]", right: "2010 points, 100 ps apart" });
+    const f = frame({ x: [-1, 200], y: [0, 2], nx: 10, ny: 8, xt: ticks([0, 40, 80, 120, 160, 200], (v) => `${v}`), yt: ticks([0, 0.5, 1, 1.5, 2], (v) => v.toFixed(1)), title: "OPTICAL POWER AT PD-1 [mW] vs TIME [ns]", right: "2010 bins, 100 ps each" });
     line(f, tFine, D.popt_mW, C.c2, 1.4, ease(t));
   },
   raw(t) {
@@ -505,17 +549,17 @@ const scenes = {
     label("grey: ℜ × optical power", f.X(30), f.Y(1.85), C.c4);
     label("yellow: PD-1 current", f.X(30), f.Y(1.7), C.tr);
   },
-  response(t, s) {
+  response(t) {
     const fs = range(401, (i) => i * 10e6);
     const two = fs.map((x) => 10 * Math.log10(1 / (1 + (x / (1.554 * N.bandwidth)) ** 2) ** 2));
     const one = fs.map((x) => 10 * Math.log10(1 / (1 + (x / (1.554 * N.bandwidth)) ** 2)));
-    const f = frame({ x: [0, 4e9], y: [-15, 1], nx: 8, ny: 8, xt: ticks([0, 1e9, 2e9, 3e9, 4e9], (v) => `${v / 1e9}`), yt: ticks([0, -3, -6, -9, -12, -15], (v) => `${v}`), title: "FRONT-END RESPONSE [dB] vs FREQUENCY [GHz]", right: s.alpha ? `alpha = ${N.alpha.toFixed(3)}` : "0.45 / dts = 4.5 GHz" });
+    const f = frame({ x: [0, 4e9], y: [-15, 1], nx: 8, ny: 8, xt: ticks([0, 1e9, 2e9, 3e9, 4e9], (v) => `${v / 1e9}`), yt: ticks([0, -3, -6, -9, -12, -15], (v) => `${v}`), title: "FRONT-END RESPONSE [dB] vs FREQUENCY [GHz]" });
     const e = ease(t);
     hline(f, -3, rgba(C.c3, 0.8), [4, 4], "−3 dB", "left");
     vline(f, 1e9, rgba(C.c3, 0.8), [4, 4], "1 GHz");
-    if (s.alpha) { line(f, fs, one, C.c2, 1.3, e, 0.9); vline(f, 1.554e9, rgba(C.c2, 0.7), [2, 4], "each pole: 1.554 GHz", "bottom"); }
+    line(f, fs, one, C.c2, 1.3, e, 0.9);
+    vline(f, 1.554e9, rgba(C.c2, 0.7), [2, 4], "each pole: 1.554 GHz", "bottom");
     line(f, fs, two, C.tr, 2, e);
-    if (!s.alpha) label("the simulation resolves up to 4.5 GHz, so the 1 GHz filter applies", f.X(2e9), f.Y(-13), C.text, "center");
   },
   poles(t) {
     const c = peakFine, a = Math.max(0, c - 30), b = Math.min(D.raw_mA.length, c + 31);
@@ -533,7 +577,7 @@ const scenes = {
     const xs = tFine.slice(a, b), ys = D.fe_mA.slice(a, b);
     const kept = [], ky = [];
     for (let i = a; i < b; i++) if ((i - N.warm) % N.k === 0) { kept.push(tFine[i]); ky.push(D.fe_mA[i]); }
-    const f = frame({ x: [xs[0], xs[xs.length - 1]], y: [0, 1.6], nx: 10, ny: 8, xt: ticks([xs[0], xs[xs.length - 1]], (v) => v.toFixed(1)), yt: ticks([0, 0.4, 0.8, 1.2, 1.6], (v) => v.toFixed(1)), title: "FILTERED SIGNAL [mA] vs TIME [ns]", right: "[warm::k]: every 2nd point" });
+    const f = frame({ x: [xs[0], xs[xs.length - 1]], y: [0, 1.6], nx: 10, ny: 8, xt: ticks([xs[0], xs[xs.length - 1]], (v) => v.toFixed(1)), yt: ticks([0, 0.4, 0.8, 1.2, 1.6], (v) => v.toFixed(1)), title: "FILTERED SIGNAL [mA] vs TIME [ns]", right: "[at]: every 2nd bin" });
     line(f, xs, ys, C.c4, 1.2, 1);
     dots(f, xs, ys, C.c4, 2, 1);
     dots(f, kept, ky, C.tr, 4.2, ease(t));
@@ -655,7 +699,7 @@ const capWhere = document.getElementById("capWhere"), capTitle = document.getEle
 const counter = document.getElementById("counter"), playBtn = document.getElementById("play"), state = document.getElementById("scrState");
 let cur = 0, start = 0, playing = !reduceMotion, raf = 0, t = 1;
 const DUR = 900, DWELL = 6200;
-const MC = { acquire: "--m-acquire", record: "--m-record", _simulate: "--m-simulate", _front_end: "--m-front", _digitize: "--m-digitize", measure: "--m-measure" };
+const MC = { acquire: "--m-acquire", record: "--m-record", _bins: "--m-bins", _warm_up: "--m-warm", _simulate: "--m-simulate", _time_grid: "--m-grid", _front_end: "--m-front", one_pole: "--m-pole", _digitize: "--m-digitize", measure: "--m-measure" };
 
 function render() { colors(); const s = S[cur]; scenes[s.sc](Math.min(1, t), s); }
 function setCode(s) {

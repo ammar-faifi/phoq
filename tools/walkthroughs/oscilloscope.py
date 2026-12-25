@@ -1,7 +1,7 @@
-"""Data for the oscilloscope walkthrough: Oscilloscope.acquire, with record, _simulate,
-_front_end, _digitize and measure, replayed line by line on a pulsed laser → photodiode
-bench with an edge trigger and an 8-bit ADC, every intermediate array kept. The replay
-is checked against acquire() itself."""
+"""Data for the oscilloscope walkthrough: Oscilloscope.acquire, with the helpers it
+calls, replayed line by line on a pulsed laser → photodiode bench with an edge trigger
+and an 8-bit ADC, every intermediate array kept. The replay is checked against acquire()
+itself."""
 
 import math
 
@@ -16,8 +16,12 @@ SEED = 11
 REFS = {
     "record": "phoq.instruments:Oscilloscope.record",
     "acquire": "phoq.instruments:Oscilloscope.acquire",
+    "_bins": "phoq.instruments:Oscilloscope._bins",
+    "_warm_up": "phoq.instruments:_warm_up",
     "_simulate": "phoq.instruments:Oscilloscope._simulate",
+    "_time_grid": "phoq.instruments:_time_grid",
     "_front_end": "phoq.instruments:Oscilloscope._front_end",
+    "one_pole": "phoq.detectors:one_pole",
     "_digitize": "phoq.instruments:Oscilloscope._digitize",
     "measure": "phoq.instruments:measure",
 }
@@ -76,8 +80,9 @@ def capture() -> dict:
     inputs = {ch: src for ch, src in osc._inputs().items() if src is not None}
     dets = osc._detectors(inputs)
     fs, n, dt = osc.record()
-    k = max(1, min(math.ceil(6 * osc.bandwidth * dt), max(1, 200_000 // n)))
-    dts = dt / k
+    bins = osc._bins(inputs, n, dt)
+    k, dts = bins.size, bins[0]
+    assert k == 2 and np.all(bins == dts), "the page says two equal bins"
     pre = n * I.PRE_DIV // 10
     lead = round(osc.h_position / dt) - pre
     extra = max(lead, -lead - n, 0)
@@ -88,14 +93,16 @@ def capture() -> dict:
     total = before + span + after  # edge trigger
     t0 = rng.uniform(0, 1e-3) + osc.h_position
     settle = [d.settle_time for d in dets] + [6 / (2 * math.pi * osc.bandwidth)]
-    warm = min(4000, math.ceil(max(settle) / dts))
-    t_sim = t0 + np.arange(-warm, total * k) * dts
+    ahead = I._warm_up(max(settle), dts)
+    warm = ahead.size
+    t_sim, width, at = I._time_grid(t0, total, dt, bins, ahead)
+    assert width == dts and at == slice(warm, None, k)
     fields = synthesize(net, set(dets), t_sim, dts, rng)
     started = driving_generators(net, dets)
     popt = sum(np.abs(E) ** 2 for E in fields[pd].values())
     raw = pd.detect(fields[pd], dts, rng, t_sim.size)
     fe = osc._front_end(raw, dts)
-    sig = fe[warm::k][:total]
+    sig = fe[at]
     t_s = t0 + np.arange(total) * dt
     lv = osc.trigger_level
     spent = warm + (span + n) * k
@@ -127,6 +134,13 @@ def capture() -> dict:
     alpha = -math.expm1(-dts * 2 * math.pi * 1.554 * osc.bandwidth)
     one_pole, _ = lfilter([alpha], [1.0, alpha - 1.0], raw, zi=[(1 - alpha) * raw[0]])
 
+    # the same bench at 1 ms/div, where the bins get unequal
+    osc.timebase = 1e-3
+    _, n_slow, dt_slow = osc.record()
+    slow = osc._bins(inputs, n_slow, dt_slow)
+    osc.timebase = 10e-9
+    assert slow.size < 20 and dt_slow == 500e-9
+
     s2 = bench(scale=scale, level=level)
     res = s2["OSC-1"].acquire(trace(s2), np.random.default_rng(SEED))
     assert res.triggered
@@ -148,7 +162,9 @@ def capture() -> dict:
             "n": n,
             "dt": dt,
             "k": k,
-            "dts": dts,
+            "dts": float(dts),
+            "full_grid": I.FULL_GRID,
+            "k_slow": math.ceil(6 * osc.bandwidth * dt_slow),
             "total": total,
             "bandwidth": osc.bandwidth,
             "settle": settle,
@@ -194,6 +210,7 @@ def capture() -> dict:
             "room": room,
             "triggered": bool(res.triggered),
         },
+        "slow_bins_ns": _r(slow * 1e9),
         "popt_mW": _r(popt * 1e3),
         "raw_mA": _r(raw * 1e3),
         "one_pole_mA": _r(one_pole * 1e3),

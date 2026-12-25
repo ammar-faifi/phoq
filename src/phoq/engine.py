@@ -382,7 +382,7 @@ def synthesize(
 ) -> dict:
     """Complex fields [√W] per wavelength at each detector, bin-averaged over [t, t+dt);
     for a detector with several optical inputs (a balanced detector) keyed by
-    (input port, wavelength).
+    (input port, wavelength). ``dt`` is the bins' width: one number, or one per bin.
 
     ``offsets`` shifts a detector's bins to [t + offset, t + offset + dt)
     (a time tagger's channel delay). All detectors still share one phase walk per laser,

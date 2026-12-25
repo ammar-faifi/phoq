@@ -278,10 +278,23 @@ the grid itself, or groups of its sub-bins. Each instrument chooses its grid fro
 
 | Instrument | Sample interval of its grid | Example |
 | --- | --- | --- |
-| Oscilloscope | its own sample interval $1/f_s$ divided by $`k = \lceil 6\,f_\mathrm{BW}/f_s\rceil`$ | the defaults (20 ns/div, 5 GS/s, 1 GHz): 0.2 ns samples on a 0.1 ns grid |
+| Oscilloscope | its own sample interval $1/f_s$ divided by $`k = \lceil 6\,f_\mathrm{BW}/f_s\rceil`$; on slow time bases that fine only just before each sample (below) | the defaults (20 ns/div, 5 GS/s, 1 GHz): 0.2 ns samples on a 0.1 ns grid |
 | RF spectrum analyzer | $`1/(4 f_s) = 1/(10.24\,f_\mathrm{stop})`$ | 78 ps for a stop frequency of 1.25 GHz, 0.98 ns for 100 MHz |
 | Photon counter | a bin, one period of `bin_rate` or of the laser feeding its detectors, or a sub-bin of it with `oversample` | COW vacuum's 0.5 ns bins of 2 sub-bins: 0.25 ns |
 | Power meter | none: it reads time-averaged powers (section 8) | |
+
+**Slow time bases.** At 1 ms/div the scope's samples are 500 ns apart. A grid fine enough for its
+1 GHz front end would take 3 000 bins from each sample to the next, 60 million for the record. But
+a sample depends only on the signal that the filters still remember. So where the full grid would
+take more than 200 000 bins (`FULL_GRID`), the scope uses bins of different widths
+(`Oscilloscope._bins`). Over the last $`1/f_\mathrm{BW}`$ before each sample they are
+$`1/6f_\mathrm{BW}`$ wide. Further back they widen to a third of their distance from the sample, but
+never beyond what 200 000 equal bins would be. One last bin holds everything older than any input
+remembers: four time constants of a detector's pole, or the width of a click pulse. That is 9 bins
+per sample for a 1 GHz photodiode, 11 for a single-photon detector and up to 30 for a balanced
+detector's fast and slow outputs together, on any time base. The noise of CW light, the swing of a
+fast signal and the height of a click pulse then read the same from 1 µs/div to 10 ms/div. Light
+that changes within the wide bins is the exception (section 10).
 
 Whatever the sample interval, energy is kept. A laser's envelope is the power averaged over each
 bin (section 4), so a pulse's energy is exact, and so are the mean photocurrent and photon number
@@ -296,12 +309,13 @@ decides the rest:
   at most once per bin. A single-photon detector's output pulse starts on a sample, its jitter
   rounded to whole samples, and the nulls of its spectrum are complete only when `pulse_width` is a
   whole number of samples (section 6).
-- The cost is samples × paths (section 10). The scope keeps its grid under 200 000 samples, the
-  analyzer a sweep under 4 million samples after decimation, and the photon counter synthesizes a
-  million bins at a time by default.
+- The cost is samples × paths (section 10). The scope's grid takes up to 200 000 bins at full
+  resolution, or some 10 to 30 per sample beyond that; the analyzer keeps a sweep under 4 million
+  samples after decimation, and the photon counter synthesizes a million bins at a time by default.
 
 `synthesize(net, detectors, t, dt, rng, offsets=None, restart=True)` returns, for each requested
-detector, a dict wavelength → complex field array on the grid `t` (bin starts), in √W; for a
+detector, a dict wavelength → complex field array on the grid `t` (bin starts, with `dt` their
+width: one number, or one per bin), in √W; for a
 detector with several optical inputs (the balanced detector) the keys are (input port,
 wavelength), so each photodiode gets its own fields. `offsets` moves one
 detector's grid to `t + offset` (the time tagger's channel delays) while it keeps sharing the
@@ -349,10 +363,13 @@ light: loss, including a quantum efficiency below 1, keeps them Poissonian, so $
 Signal and noise then pass together through the bandwidth as one exact discrete pole,
 $\alpha = 1 - e^{-2\pi B\Delta t}$, so the noise has the density $`(2qi + 4k_BT/R)\,|H(f)|^2`$ and
 the variance $`(2qi + 4k_BT/R)\,B_N`$ with the pole's noise bandwidth
-$B_N = \alpha/(2-\alpha)/2\Delta t \approx \tfrac{\pi}{2}B$. Finally a soft saturation
+$B_N = \alpha/(2-\alpha)/2\Delta t \approx \tfrac{\pi}{2}B$. Bins of different widths each get
+their own α and their own share of the noise (`one_pole`). Finally a soft saturation
 $x \to x/(1 + (x/I_\mathrm{sat})^4)^{1/4}$. $\mathcal R(\lambda)$ is the material's typical curve or
 a preset's datasheet curve, scaled to the responsivity at the reference wavelength. Instruments
-start the record early by `settle_time` = $6/2\pi B$ so the filter has settled.
+start the record early by `settle_time` = $6/2\pi B$ so the filter has settled, however slow it is:
+in bins as wide as the record's, up to 4 000 of them (50 000 on the spectrum analyzer), and as many
+as 4 000 wider ones before those for a detector that needs longer (`_warm_up`).
 
 **Balanced photodetector** (`detect` returns the open-circuit voltages of `rf`, `mon_plus` and
 `mon_minus`, from one noise realization). Each photodiode's current is computed as above from the
@@ -406,6 +423,13 @@ ten samples at 1 V and one at 0.24 V; on the oscilloscope it is the analog signa
 (see Oscilloscope below). Unless the width is a whole number of samples, the nulls of the pulse's
 spectrum, at multiples of 1/`pulse_width`, are deep but not complete.
 
+On the unequal bins of a slow time base (section 5), `click_times()` places each click at its bin's
+first detection with the detector live, and keeps the dead time in seconds instead of bins. Of a bin
+longer than the dead time and the pulse, only the last click matters to the next sample, and it is
+drawn from the detector's steady state. `voltage()` then averages the pulses over each bin. A sample
+that falls on a pulse reads its full 1 V, and the share of samples that do is the click rate times
+`pulse_width`, at any flux.
+
 **Power meter.** No time grid: it reads `Network.mean_powers` (section 8), weighted by its InGaAs
 head's responsivity relative to the calibration wavelength.
 
@@ -428,13 +452,15 @@ acquisitions are independent records, not consecutive pieces of one record.
   record memory, $f_s = \min(f_\mathrm{set}, N_\max/W)$, so $N = f_sW$ points (at least 100). At
   1 µs/div with 5 GS/s and 20 000 points: 2 GS/s, 20 000 points, 0.5 ns apart.
 - **Analog signal.** Simulated $`k = \lceil 6\,f_\mathrm{BW}\Delta t\rceil`$ times finer than the
-  sample interval (capped so the grid stays under 200 000 samples), starting early enough for the
-  photodiode and front end to settle. Inputs are photodiode currents, single-photon-detector pulse
-  trains, or generator voltages.
+  sample interval, or that finely just before each sample only, where the whole record would take
+  more than 200 000 bins (section 5). It starts early enough for the slowest detector and the front
+  end to settle. Inputs are photodiode currents, single-photon-detector pulse trains, or generator
+  voltages.
 - **Front end.** Two identical poles at $`1.554\,f_\mathrm{BW}`$, so the −3 dB point is the set
   bandwidth.
-- **Sampling.** Every $k$-th sample: point sampling with no anti-alias filter, so a signal above
-  half the sample rate aliases, as on a real scope.
+- **Sampling.** One bin per sample: point sampling with no anti-alias filter, so a signal above
+  half the sample rate aliases, at its full swing, as on a real scope. A click pulse shorter than
+  the sample interval is caught only when a sample falls on it.
 - **ADC.** With `adc_bits` > 0, each sample is rounded to one of $2^\mathrm{bits}$ levels across the
   8 divisions about the channel's offset; off the screen it reads the end code
   (`ScopeResult.codes`). At 0 the samples are exact.
@@ -656,7 +682,12 @@ with the time average of synthesized fields: 0.1085 mW against 0.1091 ± 0.0016 
   jitter or holdoff, equivalent-time sampling or probe loading. An edge-triggered record that
   `h_position` puts more than `EDGE_SEARCH` points from its edge is a stretch of its own: the
   laser's pulse times and the generators' clocks carry over, its noise, laser phase and detector
-  dead time do not.
+  dead time do not. On slow time bases (section 5), light that changes faster than an output can
+  follow is not averaged in full: a wide bin reads a beat's phase and a modulator's drive at its
+  center only. An output much slower than the light then shows too much ripple. With samples 500 ns
+  apart, a balanced detector's 1 MHz monitor shows a 20 MHz beat as 27 % of its level instead of
+  4 %, and a 1 GBd pattern as 26 % instead of 6 %. The power of a pulsed, sine or OOK laser is
+  averaged exactly, and a faster time base resolves everything.
 - Photon counter: one bin per pulse and no tagger dead time. Each bin averages the light, so two
   pulses inside one bin interfere as if they overlapped, unless `oversample` splits the bin into
   sub-bins shorter than the pulses (a quarter of the width: the overlap is right to 2 %). Channel
@@ -673,7 +704,9 @@ with the time average of synthesized fields: 0.1085 mW against 0.1091 ± 0.0016 
 - Each acquisition, and each photon-counter chunk, draws a new laser phase walk: consecutive
   records are statistically independent, not continuous in phase.
 - The time grid's cost is samples × paths. Long records with many paths, or a narrow RBW over a wide
-  span, are slow; the analyzer widens the VBW (fewer records) and then coarsens the RBW to stay
+  span, are slow. On a slow time base the scope takes about 40 ms per sweep for a photodiode at the
+  default 20 000 points, 0.3 s for all three outputs of a balanced detector, and ten times as long
+  at 200 000 points. The analyzer widens the VBW (fewer records) and then coarsens the RBW to stay
   under 4 million samples per sweep.
 - `report()` is a steady-state estimate: it replaces driven modulators by their average and is not
   meant to reproduce single-record fluctuations.

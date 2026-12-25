@@ -8,10 +8,16 @@ import math
 from dataclasses import dataclass, field
 
 import numpy as np
-from scipy.signal import lfilter, resample_poly
+from scipy.signal import resample_poly
 
 from .core import Component, Param
-from .detectors import BalancedPhotodetector, Photodiode, SinglePhotonDetector
+from .detectors import (
+    BalancedPhotodetector,
+    Photodiode,
+    SinglePhotonDetector,
+    _Detector,
+    one_pole,
+)
 from .engine import Network, driving_generators, synthesize
 from .generators import ArbitraryWaveformGenerator, DCPowerSupply
 from .sources import Laser
@@ -39,11 +45,46 @@ but about 5 µs at 8 GHz and 50 GS/s. Every stretch searched then holds that sig
 outside the wait's count, so a sweep may take up to about twice as long as an untriggered
 one at H-pos 0. Further out, the record is simulated on its own."""
 
+FULL_GRID = 200_000
+"""Most bins an oscilloscope record is simulated in when all are equally wide. Where that
+is too coarse, only what its samples depend on is resolved (``Oscilloscope._bins``)."""
+
+WARM_UP = 4000
+"""Most bins as fine as a record's own that are simulated ahead of it. A slower detector
+settles over as many wider ones before them (``_warm_up``)."""
+
 CH_COLORS = ("#facc15", "#22d3ee", "#f472b6", "#4ade80")
 
 
 def _ceil125(x: float, table=SCALES) -> float:
     return next((v for v in table if v >= x), table[-1])
+
+
+def _warm_up(settle: float, dts: float, fine: int = WARM_UP) -> np.ndarray:
+    """Widths of the bins ahead of a record in which every filter settles, oldest first:
+    ``fine`` of the record's own width ``dts`` at most, and up to WARM_UP wider ones
+    before them for what a slower detector still remembers."""
+    n = math.ceil(settle / dts)
+    if n <= fine:
+        return np.full(n, dts)
+    m = min(WARM_UP, n - fine)
+    return np.append(np.full(m, (settle - fine * dts) / m), np.full(fine, dts))
+
+
+def _time_grid(
+    t0: float, total: int, dt: float, bins: np.ndarray, warm: np.ndarray
+) -> tuple:
+    """The time grid for ``total`` samples ``dt`` apart from ``t0`` on: the starts of
+    its bins, their width (one number if they are all equal, else one each), and which
+    bins the samples are taken in. ``warm`` holds the widths ahead of the first sample,
+    ``bins`` those from each sample to the next, the sample's own first."""
+    dts, at = bins[0], slice(warm.size, None, bins.size)
+    if np.all(bins == dts) and np.all(warm == dts):
+        return t0 + np.arange(-warm.size, total * bins.size) * dts, dts, at
+    ahead = np.cumsum(warm[::-1])[::-1]
+    starts = np.arange(total)[:, None] * dt + np.cumsum(bins) - bins
+    width = np.append(warm, np.tile(bins, total))
+    return t0 + np.append(-ahead, starts), width, at
 
 
 def _sync_laser(net: Network, dets, name: str) -> Laser | None:
@@ -481,24 +522,53 @@ class Oscilloscope(Component):
 
     def _front_end(self, sig: np.ndarray, dt: float) -> np.ndarray:
         """Analog input bandwidth: two cascaded poles, −3 dB at ``bandwidth``."""
-        if self.bandwidth >= 0.45 / dt:
-            return sig
-        alpha = -math.expm1(-dt * 2 * math.pi * 1.554 * self.bandwidth)
         for _ in range(2):
-            sig, _ = lfilter(
-                [alpha], [1.0, alpha - 1.0], sig, zi=[(1 - alpha) * sig[0]]
-            )
+            sig = one_pole(sig, 1.554 * self.bandwidth, dt, sig[0])
         return sig
 
+    def _bins(self, inputs: dict, n: int, dt: float) -> np.ndarray:
+        """Widths of the simulation's bins from one sample to the next, the sample's own
+        first.
+
+        At full resolution they are equal, six or more per 1/``bandwidth``. Where a
+        record of ``n`` samples would take more than FULL_GRID of them, as on slow time
+        bases, the signal is resolved only where a sample depends on it: at full
+        resolution just before the sample, for as long as the front end averages over,
+        then more and more coarsely as the detectors forget what they received
+        (``detail``), but no more so than in FULL_GRID equal bins. One bin holds all that
+        no detector remembers."""
+        k, most = max(1, math.ceil(6 * self.bandwidth * dt)), max(1, FULL_GRID // n)
+        if k <= most:
+            return np.full(k, dt / k)
+        finest, widest = 1 / (6 * self.bandwidth), dt / most
+        back = [i * finest for i in range(7)]  # edges, back in time from the sample
+        while dt - back[-1] > 1e-6 * finest:
+            # what the front end shows of this age reached it some four bins later
+            age = back[-1] - 4 * finest
+            details = [
+                src.detail(port, age)
+                for src, port in inputs.values()
+                if isinstance(src, _Detector)
+            ]
+            width = min(details, default=math.inf)
+            if width < math.inf:
+                width = max(finest, min(width, widest))
+            back.append(back[-1] + width)
+        if k < len(back):
+            return np.full(k, dt / k)
+        widths = np.diff(np.minimum(back, dt))
+        return np.append(widths[:1], widths[:0:-1])
+
     def _simulate(
-        self, net, inputs, dets, t0, total, k, dts, warm, rng, restart=True
+        self, net, inputs, dets, t0, total, dt, bins, warm, rng, restart=True
     ) -> dict:
         """Each wired channel's ``total`` samples from ``t0`` on: the analog signal,
-        simulated k points per sample and from ``warm`` points earlier so that every
-        filter has settled, through the front end, then point-sampled. Each call is a
-        fresh stretch of signal: new noise, and the generators start again, unless
-        ``restart`` is False, which keeps their clocks from the last start."""
-        t_sim = t0 + np.arange(-warm, total * k) * dts
+        simulated in ``bins`` from sample to sample and in those of ``warm`` ahead of
+        the first so that every filter has settled, through the front end, then
+        point-sampled. Each call is a fresh stretch of signal: new noise, and the
+        generators start again, unless ``restart`` is False, which keeps their clocks
+        from the last start."""
+        t_sim, dts, at = _time_grid(t0, total, dt, bins, warm)
         fields = synthesize(net, set(dets), t_sim, dts, rng, restart=restart)
         # with restart, synthesize() has started the generators that drive a
         # modulator; one viewed only directly starts once below, so that its outputs
@@ -520,14 +590,14 @@ class Oscilloscope(Component):
                     d.start(rng)
                     started.add(d)
                 raw = d.voltage(port, t_sim)
-            signals[ch] = self._front_end(raw, dts)[warm::k][:total]
+            signals[ch] = self._front_end(raw, dts)[at]
         return signals
 
     def acquire(self, net: Network, rng: np.random.Generator) -> ScopeResult:
         """One sweep.
 
         The analog signal is simulated finer than the sample interval (enough to
-        resolve the front-end bandwidth), low-passed by the bandwidth, then
+        resolve the front-end bandwidth, ``_bins``), low-passed by the bandwidth, then
         point-sampled at the effective sample rate — so a rate below twice the signal
         bandwidth aliases, as on a real scope.
         """
@@ -535,9 +605,8 @@ class Oscilloscope(Component):
         dets = self._detectors(inputs)
         fs, n, dt = self.record()
         tb = self.timebase
-        # analog oversampling
-        k = max(1, min(math.ceil(6 * self.bandwidth * dt), max(1, 200_000 // n)))
-        dts = dt / k
+        bins = self._bins(inputs, n, dt)
+        k = bins.size  # simulated points per sample
         edge = self.trigger == "edge"
         # an edge-triggered record starts lead samples from its trigger sample: half the
         # screen before it, moved by H-pos
@@ -567,13 +636,14 @@ class Oscilloscope(Component):
             for d in dets
             if isinstance(d, (Photodiode, BalancedPhotodetector))
         ] + [6 / (2 * math.pi * self.bandwidth)]
-        warm = min(4000, math.ceil(max(settle) / dts))
-        signals = self._simulate(net, inputs, dets, t0, total, k, dts, warm, rng)
+        warm = _warm_up(max(settle), bins[0])
+        signals = self._simulate(net, inputs, dets, t0, total, dt, bins, warm, rng)
         t_s = t0 + np.arange(total) * dt
         start = 0
         if edge:
             src, lv = self.trigger_source or "ch1", self.trigger_level
-            spent = warm + (span + n) * k  # points simulated, H-pos's extra aside
+            # points simulated, H-pos's extra aside
+            spent = warm.size + (span + n) * k
             while src in signals:
                 sig = signals[src]
                 rising = (sig[1:] >= lv) & (sig[:-1] < lv)  # from sample i to i + 1
@@ -584,24 +654,24 @@ class Oscilloscope(Component):
                     break
                 # no edge yet: the scope waits on, through fresh signal from where
                 # this search stopped, twice as long each time, up to EDGE_SEARCH
-                room = (EDGE_SEARCH - spent - warm) // k - n
+                room = (EDGE_SEARCH - spent - warm.size) // k - n
                 if room < n:
                     break
                 t_trig = t0 = t0 + (span - 1) * dt
                 span = min(2 * span, room)
                 total = before + span + after
                 signals = self._simulate(
-                    net, inputs, dets, t0, total, k, dts, warm, rng
+                    net, inputs, dets, t0, total, dt, bins, warm, rng
                 )
                 t_s = t0 + np.arange(total) * dt
-                spent += warm + (span + n) * k
+                spent += warm.size + (span + n) * k
             if triggered and not near:
                 # a stretch of its own, from H-pos after the trigger: the generators
                 # keep their clocks, but noise and the laser's phase are new, and a
                 # detector is no longer dead from the click that triggered
                 t0, start = t_trig + lead * dt, 0
                 signals = self._simulate(
-                    net, inputs, dets, t0, n, k, dts, warm, rng, restart=False
+                    net, inputs, dets, t0, n, dt, bins, warm, rng, restart=False
                 )
                 t_s = t0 + np.arange(n) * dt
         tt = t_s[start : start + n] - t_trig  # time relative to the trigger
@@ -1853,8 +1923,9 @@ class SpectrumAnalyzer(Component):
         settle = (
             d.settle_time if isinstance(d, (Photodiode, BalancedPhotodetector)) else 0.0
         )
-        warm = min(50_000, math.ceil(settle / dts))
-        t = rng.uniform(0, 1e-3) + np.arange(-warm, (total + 2 * pad) * DECIMATE) * dts
+        warm = _warm_up(settle, dts, fine=50_000)
+        n = (total + 2 * pad) * DECIMATE
+        t, dts, at = _time_grid(rng.uniform(0, 1e-3), n, dts, np.array([dts]), warm)
         if isinstance(d, (Photodiode, BalancedPhotodetector, SinglePhotonDetector)):
             fields = synthesize(net, {d}, t, dts, rng)
             # a voltage source behind its output impedance
@@ -1873,7 +1944,7 @@ class SpectrumAnalyzer(Component):
         else:  # a generator or supply output straight into the analyzer
             d.start(rng)
             x = np.asarray(d.voltage(port, t), dtype=float)
-        x = resample_poly(x[warm:], 1, DECIMATE)  # anti-alias low-pass + decimation
+        x = resample_poly(x[at], 1, DECIMATE)  # anti-alias low-pass + decimation
         return x[pad : pad + total]
 
     def acquire(self, net: Network, rng: np.random.Generator) -> SpectrumResult:
