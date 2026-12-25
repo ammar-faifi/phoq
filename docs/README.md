@@ -1580,6 +1580,19 @@ as `` :class:`~phoq.Fiber` `` for a reference, `::` before an indented equation 
 docstring under each constant or attribute. `tests/test_docs.py` builds the reference and fails on
 a docstring that doesn't parse or a reference that leads nowhere.
 
+`tools/extremes.py` tests the physics at the ends of every instrument's settings: 10 ps to 1 ms
+pulses, 1 MHz to 50 GHz bandwidths, 1 ps to 10 s per division. It compares some 13 000 readings with
+theory of its own in about two minutes. Some are off today, from limits of the model and errors
+still open, so after a change compare with a run before it:
+
+```bash
+uv run python tools/extremes.py --save before.jsonl      # before the change
+uv run python tools/extremes.py --against before.jsonl   # after it: what came right, what went off
+```
+
+Name instruments or grids to run only those, such as `scope` or `tagger.rate`; `--list` shows them
+all. `--report` writes a Markdown report with the settings at which each grid is off.
+
 To release: set `version` in `pyproject.toml`, commit, tag it `vX.Y.Z` and push the tag. The
 publish workflow checks that the tag matches the version, runs the tests, builds the sdist and
 wheel with `uv build` and uploads them with PyPI *trusted publishing*, so no token is stored in

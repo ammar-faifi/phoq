@@ -493,6 +493,7 @@ docs/tutorial-spad-spectrum.md  a SPAD's clicks on the spectrum analyzer, read i
 docs/images/         the READMEs' pictures: screenshots of the virtual lab, schematics, plots
 tools/walkthroughs/  builds src/phoq/web/walkthroughs, the walkthroughs the lab's Help links
 tools/schematic/     draws the READMEs' schematics
+tools/extremes.py    tests every instrument at the ends of its settings against theory
 .github/workflows/   ci.yml (tests on push / PR), publish.yml (PyPI on a version tag)
 LICENSE              GNU Affero General Public License v3.0 or later
 ```
