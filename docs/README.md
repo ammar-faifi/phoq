@@ -510,7 +510,9 @@ detector dead time across records, and what long dead times do to the clicks.
 - **Modulators, oscilloscope and spectrum analyzer:** see
   [Theory](#theory-modulators-delay-lines-balanced-detection-and-the-instruments) below.
 - **Steady-state report:** `phoq.report(setup)` gives mean powers, currents, open-connector
-  emission and warnings. It uses the mutual coherence γ(Δτ) = exp(−πΔν|Δτ|) × envelope overlap.
+  emission and warnings. It uses the mutual coherence
+  γ(Δτ) = exp(−πΔν|Δτ| − 2πi·δf·Δτ) × envelope overlap, with Δν the linewidth and δf the laser's
+  frequency offset ([engine.md](engine.md#8-the-steady-state-report-and-mean_powers)).
 - **Not modeled:** polarization, dispersion, nonlinearity, afterpulsing.
 
 ## Theory: modulators, delay lines, balanced detection and the instruments
@@ -768,7 +770,9 @@ and is relocked after every move of the dial. A dial set beyond the travel stops
 **Coherence.** In a Mach–Zehnder whose arms differ by δ, a laser of Lorentzian linewidth Δν gives
 fringe visibility $`V = V_0\,e^{-\pi\Delta\nu|\delta|}`$. Here
 $V_0 = 2|a_1a_2|/(|a_1|^2+|a_2|^2)$ is the ceiling left by unequal arm losses. Scanning the delay
-line maps out the coherence time $1/(\pi\Delta\nu)$ of a broad source.
+line maps out the coherence time $1/(\pi\Delta\nu)$ of a broad source. Scanning the laser instead,
+with its `detuning`, moves the fringe: one full fringe passes a power meter per $1/|\delta|$, the
+interferometer's free spectral range.
 
 **Pulse overlap.** In a delay-line interferometer the arms differ by $T+\delta$, so an output slot
 holds pulse $k$ and pulse $k-1$ offset by δ. The interference term counted over the slot is the

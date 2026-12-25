@@ -231,6 +231,35 @@ class Laser(FiberConnectors, Component):
             avg = (P / f) * (self._pulse_cum(t + dt) - self._pulse_cum(t)) / dt
         return np.sqrt(np.clip(avg, 0.0, None))
 
+    def overlap(self, tau) -> np.ndarray:
+        """How much of its interference the light keeps when it meets itself ``tau``
+        later, by its envelope alone: the mean of √(P(t)·P(t − τ)) over the mean power, 1
+        without a delay. Pulses with random phases interfere with themselves only, so
+        nothing is left once the delay moves one off itself.
+
+        Short pulses have a formula of their own, which is necessary: the 512 points per
+        period of the general method would miss them."""
+        tau, T = np.abs(np.asarray(tau, dtype=float)), self.period
+        if T is None:
+            return np.ones_like(tau)
+        random = self.mode == "pulsed" and self.phase_randomized
+        if not random:
+            tau = tau % T
+        if self.mode == "ook":
+            d, x = self.duty, tau / T
+            return (np.maximum(d - x, 0.0) + np.maximum(d - 1 + x, 0.0)) / d
+        if self.mode == "pulsed" and self.sigma < T / 20:  # clear of their neighbors
+            r = tau if random else np.minimum(tau, T - tau)
+            return np.exp(-(r**2) / (8 * self.sigma**2))
+        # a sine, or pulses that run into one another: the autocorrelation of one period,
+        # by FFT; padded for random phases, so that it does not wrap into the next pulse
+        n = 512
+        a = self.envelope(((np.arange(n) + 0.5) / n - 0.5) * T, 1e-6 * T)
+        size = 2 * n if random else n
+        r = np.fft.irfft(np.abs(np.fft.rfft(a, size)) ** 2, size)
+        r = np.append(r[:n], 0.0 if random else r[0]) / (r[0] or 1.0)
+        return np.interp(tau, np.arange(n + 1) * T / n, r)
+
     def _pulse_cum(self, x: np.ndarray) -> np.ndarray:
         """Number of Gaussian pulses (centered on k/f) emitted before time x, up to a
         constant.

@@ -152,7 +152,8 @@ class Network:
         is replaced by its average power factor, and keeps two paths coherent only when
         both see the same modulators at Δτ = 0.
         """
-        by_source = defaultdict(list)
+        # (laser, the driven modulators passed) → the paths that may interfere
+        groups = defaultdict(list)
         for p in self.paths.get(detector, []):
             if port is not None and p.port != port:
                 continue
@@ -163,40 +164,32 @@ class Network:
                 else:
                     factor *= math.sqrt(mod.mean_factor())
                     dynamic.append(id(mod))
-            by_source[p.source].append(
-                (p.amp * factor, p.delay, tuple(sorted(dynamic)))
-            )
+            groups[p.source, tuple(sorted(dynamic))].append((p.amp * factor, p.delay))
         powers: dict[float, float] = defaultdict(float)
-        for src, items in by_source.items():
-            total = sum(abs(a) ** 2 for a, _, _ in items)
-            for i in range(len(items)):
-                for j in range(i + 1, len(items)):
-                    (ai, ti, di), (aj, tj, dj) = items[i], items[j]
-                    if di != dj or (di and abs(ti - tj) > 1e-15):
-                        continue
-                    total += 2 * (ai * aj.conjugate()).real * coherence(src, ti - tj)
-            powers[src.wavelength] += max(total, 0.0) * src.power
+        for (src, driven), paths in groups.items():
+            amp, delay = (np.array(x) for x in zip(*paths, strict=True))
+            i, j = np.triu_indices(amp.size, 1)  # every pair once
+            tau = delay[i] - delay[j]
+            meet = amp[i] * amp[j].conj() * coherence(src, tau)
+            if driven:
+                meet = meet[np.abs(tau) <= 1e-15]
+            total = np.sum(np.abs(amp) ** 2) + 2 * np.sum(meet.real)
+            powers[src.wavelength] += max(float(total), 0.0) * src.power
         return dict(powers)
 
 
-def coherence(src: Laser, tau: float) -> float:
-    """Degree of mutual coherence between a laser's light delayed by τ and itself.
+def coherence(src: Laser, tau) -> np.ndarray:
+    """Degree of mutual coherence between a laser's light delayed by τ and itself, a
+    complex number: 1 for no delay, and its size is the fringe visibility that two equal
+    paths keep.
 
-    Lorentzian line: ``exp(−π·Δν·|τ|)``, times the overlap of the delayed intensity
-    envelope.
-    """
-    g = math.exp(-math.pi * src.linewidth * abs(tau))
-    if src.mode in ("pulsed", "ook"):
-        T = 1.0 / src.rep_rate
-        k = round(tau / T)
-        if src.mode == "pulsed" and src.phase_randomized and k != 0:
-            return 0.0
-        r = tau - k * T
-        if src.mode == "pulsed":
-            g *= math.exp(-r * r / (8 * src.sigma**2))
-        else:
-            g *= max(0.0, src.duty - abs(r) / T) / src.duty
-    return g
+    The Lorentzian line gives ``exp(−π·Δν·|τ|)``, and the light's envelope the overlap
+    with itself (:meth:`~phoq.Laser.overlap`). An offset δf of the laser's frequency
+    (``detuning``) turns the phase between the two by ``−2π·δf·τ``, which moves the
+    fringe."""
+    line = -math.pi * src.linewidth * np.abs(tau)
+    turn = -2j * math.pi * src.detuning * np.asarray(tau)
+    return src.overlap(tau) * np.exp(line + turn)
 
 
 def trace(setup: Setup) -> Network:

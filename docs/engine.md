@@ -40,6 +40,7 @@ and implements whichever of these contracts apply:
 | --- | --- | --- |
 | `scatter(port, λ) → [Transfer]` | everything light passes through | `trace()` |
 | `envelope(t, dt)`, `phase(t, rng)` | `Laser` | `synthesize()` |
+| `overlap(tau)` | `Laser` | `mean_powers()` |
 | `factor(t_mod, t_emit)`, `is_static()`, `static_factor()`, `mean_factor()`, `drivers()` | modulators, switch routes | `synthesize()`, `mean_powers()` |
 | `voltage(ch, t_mod, t_emit)`, `start(rng)` | generators, DC supply | modulators, instruments |
 | `detect(fields, dt, rng, n)` | photodiode, balanced photodetector, single-photon detector | instruments |
@@ -567,24 +568,37 @@ second, without a time grid. `Network.mean_powers(detector)` computes the time-a
 wavelength directly from the paths:
 
 ```math
-\bar P = P_\mathrm{laser}\Big[\sum_j |a_j|^2 + 2\sum_{j \lt k}\mathrm{Re}\big(a_j a_k^{*}\big)\,\gamma(\tau_j - \tau_k)\Big]
+\bar P = P_\mathrm{laser}\Big[\sum_j |a_j|^2 + 2\sum_{j \lt k}\mathrm{Re}\big(a_j a_k^{*}\,\gamma(\tau_j - \tau_k)\big)\Big]
 ```
 
-summed over the paths of each laser (different lasers add in power), with the mutual coherence
+summed over the paths of each laser (different lasers add in power), with the mutual coherence, a
+complex number (`coherence()`)
 
 ```math
-\gamma(\tau) = e^{-\pi\Delta\nu|\tau|}\times(\text{overlap of the envelope with itself delayed by }\tau)
+\gamma(\tau) = e^{-\pi\Delta\nu|\tau|}\;e^{-2\pi i\,\delta f\,\tau}\;O(\tau), \qquad O(\tau) = \frac{\big\langle\sqrt{P(t)\,P(t-\tau)}\,\big\rangle}{P_\mathrm{laser}} .
 ```
 
-The overlap is $e^{-r^2/8\sigma^2}$ for Gaussian pulses, with $r$ the delay modulo the period, and the
-overlap of the on-windows for OOK. For phase-randomized pulses it is zero between different pulses.
+The linewidth $\Delta\nu$ fades the fringe. An offset $\delta f$ of the laser's frequency (`detuning`)
+moves it, by one full fringe per $1/\tau$. The overlap $O$ (`Laser.overlap`) is what the envelope keeps
+when it meets itself $\tau$ later, with the period $T = 1/f$:
+
+| Mode | $O(\tau)$ |
+| --- | --- |
+| `cw` | 1 |
+| `ook` | the share of an on-window that falls on on-windows, before and after: $`[\max(0, d - x) + \max(0, d - 1 + x)]/d`$, with $d$ the duty cycle and $x$ the delay in periods, less the whole ones |
+| `pulsed` | $e^{-r^2/8\sigma^2}$, with $r$ the delay from the nearest pulse. Pulses that reach their neighbors ($\sigma$ above $T/20$) take the autocorrelation of one period of $\sqrt P$, by FFT |
+| `pulsed`, phase-randomized | the same with $r = \tau$: a pulse interferes with itself only, so nothing is left a period away |
+| `sine` | the autocorrelation by FFT. Half a period out it is 0.81 at a modulation depth of 0.8, and $2/\pi = 0.64$ at 1 |
+
 Modulators enter with their exact complex factor when static, and with the square root of their
 mean power factor when driven. That mean runs over every symbol of a loaded pattern, so it is kept
 until anything in the setup changes (`kept()` in `core.py`). Two paths that pass driven modulators
 interfere only if they pass the same ones and have equal delays; otherwise they add in power. On an
 unbalanced Mach–Zehnder the steady state agrees
 with the time average of synthesized fields: 0.1085 mW against 0.1091 ± 0.0016 mW with a 300 m arm
-($\gamma = 0.63$ at 100 kHz), and 0.268 against 0.274 ± 0.003 mW with 3 km ($\gamma = 0.01$).
+($\gamma = 0.63$ at 100 kHz), and 0.268 against 0.274 ± 0.003 mW with 3 km ($\gamma = 0.01$). On 600
+random benches of two unbalanced interferometers in a row, with any mode and offsets up to 5 GHz, it
+agrees to $10^{-4}$ of the laser's power.
 
 `mean_powers(detector, port)` restricts the sum to the paths that arrive at one input.
 `report(setup, net)` builds on it:
