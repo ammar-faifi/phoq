@@ -30,6 +30,7 @@ export class Api {
 
   catalog() { return this.req('GET', '/api/catalog'); }
   add(type, params = {}) { return this.req('POST', '/api/components', { type, params }); }
+  patchSetup(params) { return this.req('PATCH', '/api/setup', { params }); }
   patch(name, params) { return this.req('PATCH', `/api/components/${encodeURIComponent(name)}`, { params }); }
   setPreset(name, id) { return this.req('POST', `/api/components/${encodeURIComponent(name)}/preset`, { id }); }
   remove(name) { return this.req('DELETE', `/api/components/${encodeURIComponent(name)}`); }

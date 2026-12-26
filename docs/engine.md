@@ -39,14 +39,17 @@ and implements whichever of these contracts apply:
 | Method | Who implements it | Called by |
 | --- | --- | --- |
 | `scatter(port, λ) → [Transfer]` | everything light passes through | `trace()` |
-| `envelope(t, dt)`, `phase(t, rng)` | `Laser` | `synthesize()` |
-| `overlap(tau)`, `pulses_apart`, `within_pulse(share, apart)` | `Laser` | `mean_powers()` |
+| `envelope(t, dt)`, `phase(t, rng)`, `intensity_factor(t, dt, rng)` | `Laser` | `synthesize()` |
+| `overlap(tau)` | `Laser` | `coherence()`, for undriven light |
 | `factor(t_mod, t_emit)`, `is_static()`, `static_factor()`, `drivers()` | modulators, switch routes | `synthesize()`, `mean_powers()` |
-| `mean_factor()`, `mean_is_exact(period)` | modulators, switch routes | `mean_powers()` |
-| `voltage(ch, t_mod, t_emit)`, `start(rng)` | generators, DC supply | modulators, instruments |
-| `period(ch)`, `pace(ch)`, `every_start(spread)` | generators | `mean_powers()` |
+| `voltage(ch, t_mod, t_emit)`, `start(rng)`, `is_static(ch)` | generators, DC supply | modulators, instruments |
 | `detect(fields, dt, rng, n)` | photodiode, balanced photodetector, single-photon detector | instruments |
 | `acquire(net, rng) → Result` | instruments | `Runner`, the lab server, `Experiment` |
+
+What is a function of time here is asked for any moments, in any order: by the scope in bins of
+different lengths, by the power meter for single moments (section 8). A part has to work its answer
+out from the time alone, never from the sample before; `tests/test_power_meter.py` asks phoq's own
+parts that way.
 
 A `Transfer(port, amp, delay, mod)` says: light that entered through one port leaves through
 `port`, multiplied by the complex amplitude `amp`, after `delay` seconds, and, if `mod` is set,
@@ -68,7 +71,8 @@ one length, and over every pairing otherwise ([README](README.md#iq-modulator), 
 or `a >> b`, mates two ports. Two bulkhead optical ports never touch directly: phoq inserts a 1 m
 `Fiber` patch cord whose two connectors match the two ports, as a lab would. `chain(...)` wires
 parts one after another through their declared `inputs` and `outputs`. A `MatingSleeve` is an
-adaptor: the connectors plugged into its two sides mate with each other inside it. The setup
+adaptor: the connectors plugged into its two sides mate with each other inside it. The setup has two
+settings of its own, declared as a part's are: how its power meters average (section 8). It
 serializes to JSON and to a runnable Python script; part presets (`presets.py`) set a component's
 parameters from a datasheet and are stored by id.
 
@@ -77,7 +81,7 @@ parameters from a datasheet and are stored by id.
 ```mermaid
 flowchart LR
     S[Setup] -->|trace| N[Network<br/>paths per detector]
-    N -->|report| R[steady state<br/>mean powers, warnings]
+    N -->|report| R[mean powers,<br/>warnings]
     N -->|synthesize on a time grid| F[complex fields<br/>per detector and λ]
     F -->|detect| D[photocurrent,<br/>clicks, voltages]
     D -->|instrument model| A[ScopeResult,<br/>CounterResult,<br/>SpectrumResult]
@@ -201,6 +205,7 @@ The resulting `Network` holds:
 | `port_power` | `"NAME.port"` → power arriving there (absolute maximum ratings) |
 | `port_wavelengths` | `"NAME.port"` → the same power by wavelength (light an isolator's curve does not cover) |
 | `returned` | laser → light coming back into it, by reflection site or by the other laser's name |
+| `light` | the mean powers that have to be measured, and `wait`, how long that may take (section 8) |
 
 Fiber is handled entirely inside `scatter`: a `Fiber` or `FiberSpool` of length $L$ multiplies the
 amplitude by $`10^{-\alpha(\lambda)L/20}\,e^{-i2\pi n_\mathrm{eff}L/\lambda}`$, with $\alpha(\lambda)$
@@ -284,7 +289,7 @@ the grid itself, or groups of its sub-bins. Each instrument chooses its grid fro
 | Oscilloscope | its own sample interval $1/f_s$ divided by $`k = \lceil 6\,f_\mathrm{BW}/f_s\rceil`$; on slow time bases that fine only just before each sample (below) | the defaults (20 ns/div, 5 GS/s, 1 GHz): 0.2 ns samples on a 0.1 ns grid |
 | RF spectrum analyzer | $`1/(4 f_s) = 1/(10.24\,f_\mathrm{stop})`$ | 78 ps for a stop frequency of 1.25 GHz, 0.98 ns for 100 MHz |
 | Photon counter | a bin, one period of `bin_rate` or of the laser feeding its detectors, or a sub-bin of it with `oversample` | COW vacuum's 0.5 ns bins of 2 sub-bins: 0.25 ns |
-| Power meter | none: it reads time-averaged powers (section 8) | |
+| Power meter | none: one look of 1 ps at a random moment of every time bin (section 8) | 1 µs by default |
 
 **Slow time bases.** At 1 ms/div the scope's samples are 500 ns apart. A grid fine enough for its
 1 GHz front end would take 3 000 bins from each sample to the next, 60 million for the record. But
@@ -459,7 +464,8 @@ afterpulsing, say, or another pulse shape needs its own `click_times()`, `many_c
 `voltage()` as well, or slow time bases show it without them.
 
 **Power meter.** No time grid: it reads `Network.mean_powers` (section 8), weighted by its InGaAs
-head's responsivity relative to the calibration wavelength.
+head's responsivity relative to the calibration wavelength. A power that had to be measured knows
+its error (`power.error`).
 
 ## 7. Acquisition
 
@@ -588,11 +594,13 @@ resolution bandwidth against frequency, in dBm into its input impedance.
 - **Cost.** About $4 \times N(K+1)/2$ simulated samples per sweep, times the number of paths: a
   narrow RBW over a wide span is slow, as on a real analyzer.
 
-## 8. The steady state: `report()` and `mean_powers()`
+## 8. Mean powers: `mean_powers()` and `report()`
 
 The lab needs every detector's mean power, the light flow in every cord and the warnings 15 times a
-second, without a time grid. `Network.mean_powers(detector)` computes the time-averaged power per
-wavelength directly from the paths:
+second. `Network.mean_powers(detector)` gives the time-averaged power per wavelength, in one of two
+ways.
+
+**Undriven light of phoq's own lasers has a formula.** It follows from the paths:
 
 ```math
 \bar P = P_\mathrm{laser}\Big[\sum_j |a_j|^2 + 2\sum_{j \lt k}\mathrm{Re}\big(a_j a_k^{*}\,\gamma(\tau_j - \tau_k)\big)\Big]
@@ -618,46 +626,41 @@ when it meets itself $\tau$ later, with the period $T = 1/f$:
 | `pulsed`, phase-randomized | the same with $r = \tau$: a pulse interferes with itself only, so nothing is left a period away |
 | `sine` | the autocorrelation by FFT. Half a period out it is 0.81 at a modulation depth of 0.8, and $2/\pi = 0.64$ at 1 |
 
-On an unbalanced Mach–Zehnder the steady state agrees
+On an unbalanced Mach–Zehnder it agrees
 with the time average of synthesized fields: 0.1085 mW against 0.1091 ± 0.0016 mW with a 300 m arm
 ($\gamma = 0.63$ at 100 kHz), and 0.268 against 0.274 ± 0.003 mW with 3 km ($\gamma = 0.01$). On 600
 random benches of two unbalanced interferometers in a row, with any mode and offsets up to 5 GHz, it
 agrees to $10^{-4}$ of the laser's power.
 
-**Modulators** enter the amplitudes $a_j$ with their exact complex factor when static. When driven,
-they add the mean of what they do to the light on both paths (`driven_coherence()`):
+**All other light is measured**, as a power meter does it: $|E|^2$ of the light that arrives, averaged
+over the bench's *averaging time* (`Setup.averaging_time`, 100 ms). That is light behind a driven
+modulator, and light of a laser of your own. The `Averager` takes the field from `synthesize()`, as the
+scope does, and knows nothing of lasers, modulators, pulses or patterns.
 
-```math
-|a_j|^2 \to |a_j|^2\,\big\langle|M_j|^2\big\rangle, \qquad \gamma(\tau_j - \tau_k) \to \gamma(\tau_j - \tau_k)\,\big\langle M_j M_k^{*}\big\rangle .
-```
+- **Short looks.** It looks at the light once in every *time bin* (`Setup.time_bin`, 1 µs), for 0.9 ps
+  (`LOOK`) and at a random moment. The mean over random moments is right however fast the light
+  changes, so a bin need not resolve it. Averaging the light over its bins, as the instruments do,
+  would need bins that do: a 1 GHz drive meets every bin of 1 ns at the same phase, and a square wave
+  that lets 190 µW through would read 380 µW, without a sign.
+- **The error.** The looks come in stretches, and how much these differ gives the standard deviation
+  of their mean: "515 ± 3 fW". It falls with the square root of the number of looks that meet light.
+  The default 100 000 looks read steady light and GHz pulses to about 1 %, but 50 ps pulses at 1 MHz
+  only to 30 %. The error is at least what one look at all the light sent there would add. As with
+  counts, seeing nothing does not mean that there is nothing: flashes that no look has met read
+  "0 ± 871 µW", not zero.
+- **Slow changes.** The looks begin at the lab clock, so what is slower than the averaging time shows
+  as it is now, as on a real meter.
+- **Kept until something changes.** The bench keeps the mean, and any change starts it again. The
+  random moments are the same every time, so a sweep gives a smooth curve, whose points share one
+  error. In the lab a frame looks for 10 ms (`LOOKING`) and goes on where the last one stopped. The
+  read-outs say how much light the mean covers so far.
 
-$M_j$ is the product of the driven modulators' factors on path $j$, each read when the light passes
-it, with the same `factor()` as in `synthesize()`. So a train carved by a modulator interferes with
-itself one period later, pulses find the part of a sine they are locked to, and two modulators with
-one pattern are open together. The mean runs over the light:
+On 500 random benches of one or two interferometers, with any mode and waveform, and with modulators
+before the interferometers and inside them, 918 readings were compared with a calculation that shares
+no code with the fields. They scatter about it by 0.99 times the error they claim, and by 1.09 times
+on 150 benches more with free-running generators.
 
-- **Pulses clear of their neighbors**, short ones ($\sigma$ below $T/20$) and the on-windows of `ook`
-  up to a duty cycle of ½, are read one by one, across their width. Each path is read in its own
-  pulses, so no moment falls into the dark. Two paths meet with the pulses that arrive nearest to each
-  other, and pulses that overlap in part are read where they overlap. That is done for the 64
-  strongest such pairs of paths (`MOST_PARTLY`); a bench with more has dozens of paths.
-- **Other light** is read at moments spread evenly in time, at least four in the shortest symbol,
-  cycle or pulse. The envelope goes into the mean there, in place of $O(\tau)$.
-- **How many.** The moments cover the time after which the drives and the pulses all repeat, once or
-  several times: about 33,000 on each path (`MOMENTS`), down to 4,000 when there are more than four
-  paths. A longer pattern is thinned out, and its interference is right to about 0.6 %. Its mean power
-  is still taken over every symbol, unless the light gives some a larger share than others or the
-  generator has a rise time or jitter (`mean_is_exact()`).
-- **What an acquisition leaves to chance**, the start of a free-running generator and the jitter of
-  its edges, takes all its values in a fixed order, so that a reading stands still.
-
-The mean is kept until anything in the setup changes (`kept()` in `core.py`). On 400 random benches of
-one or two interferometers, with any mode and waveform, on the *aligned* and *laser* time bases, and
-with modulators before the interferometers and inside them, it agrees with the time average of
-synthesized fields to $3\cdot 10^{-4}$ of the laser's power. With a block's patterns loaded, the
-detectors of the four protocol examples agree to 0.4 %.
-
-`mean_powers(detector, port)` restricts the sum to the paths that arrive at one input.
+`mean_powers(detector, port)` counts only the light that arrives at one input.
 `report(setup, net)` builds on it:
 
 - **Per detector:** incident power; photodiode current and status (linear, saturated, blind at this
@@ -791,6 +794,11 @@ detectors of the four protocol examples agree to 0.4 %.
   at 200 000 points. A single-photon detector takes as long as a photodiode in dim light, about twice
   as long in bright light, and up to 0.5 s when it is saturated. The analyzer widens the VBW (fewer
   records) and then coarsens the RBW to stay under 4 million samples per sweep.
-- `report()` is a steady state: it averages the light over the drives and over what is left to
-  chance, and is not meant to reproduce single-record fluctuations. A drive of 1 Hz is averaged like
-  one of 1 GHz, where a real power meter would follow it.
+- Mean powers that have no formula come from short looks at the light (section 8), where a real
+  power meter collects all of it. Light that comes in moments rarer than about one look in 10 000
+  reads with a large error. If such flashes sit on steady light of the same wavelength, the looks may
+  miss them without a sign: half of a laser's light in 1 ns flashes every 5 ms reads as if it were not
+  there. More looks take longer in proportion: a script waits 0.02 to 0.3 s for the default 100 000,
+  and 3 s on a bench with 128 paths.
+- A drive or light source of your own that works a value out from the sample before, such as a filter,
+  reads wrong on the power meter, and nothing shows it (section 1).

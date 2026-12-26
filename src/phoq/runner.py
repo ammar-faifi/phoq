@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
@@ -60,19 +61,23 @@ class Runner:
     def __init__(self, setup: Setup, seed: int | None = None):
         self.setup = setup
         self.rng = np.random.default_rng(seed)
+        self.wait = math.inf
+        """How long measuring the mean powers may take [s]; the lab sets a limit."""
 
     def network(self) -> Network:
-        return trace(self.setup)
+        net = trace(self.setup)
+        net.wait = self.wait
+        return net
 
     def acquire(self, instrument: Component | str, net: Network | None = None):
         inst = self.setup[instrument] if isinstance(instrument, str) else instrument
-        return inst.acquire(net or trace(self.setup), self.rng)
+        return inst.acquire(net or self.network(), self.rng)
 
     def single(self, instrument: Component | str, attempts: int = 100):
         """Single shot on an oscilloscope: wait for the first trigger and hold that
         sweep."""
         inst = self.setup[instrument] if isinstance(instrument, str) else instrument
-        return inst.single(trace(self.setup), self.rng, attempts)
+        return inst.single(self.network(), self.rng, attempts)
 
     def _chosen(self, instruments: Iterable[Component | str]) -> list[Component]:
         """The given instruments, by object or by name; all of them when none are
@@ -84,7 +89,7 @@ class Runner:
     def run(self, *instruments: Component | str) -> Results:
         """Acquire the given instruments (default: all of them) on one snapshot of the
         network."""
-        net = trace(self.setup)
+        net = self.network()
         chosen = self._chosen(instruments)
         return Results(
             {inst.name: inst.acquire(net, self.rng) for inst in chosen},

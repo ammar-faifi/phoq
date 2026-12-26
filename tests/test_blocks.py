@@ -6,7 +6,6 @@ switched off; and the averages over the parties' patterns, which every frame nee
 import asyncio
 import gc
 import json
-import math
 import pickle
 import queue
 import socket
@@ -44,7 +43,6 @@ from phoq import (
     parties,
     server,
 )
-from phoq.core import kept
 from phoq.engine import report
 from phoq.loading import import_source
 from phoq.parties import (
@@ -1068,25 +1066,6 @@ def test_an_average_over_a_pattern_is_taken_once_until_something_changes(
     setup.disconnect("AWG-1.ch1")
     seen.append(mean_power())
     assert all(a != b for a, b in zip(seen, seen[1:]))
-
-
-def test_a_read_out_that_takes_arguments_is_kept_for_each_set_of_them():
-    asked = []
-
-    class _Asked(Attenuator):
-        @kept
-        def times(self, *factors):
-            asked.append(factors)
-            return math.prod(factors) * self.attenuation_db
-
-    setup = Setup("asked")
-    part = setup.add(_Asked("VOA-1", attenuation_db=1.0))
-    for _ in range(3):
-        assert (part.times(2), part.times(3), part.times(2, 3)) == (2.0, 3.0, 6.0)
-    assert asked == [(2,), (3,), (2, 3)]
-    part.attenuation_db = 2.0
-    assert (part.times(2), part.times(3)) == (4.0, 6.0)
-    assert len(asked) == 5
 
 
 def test_an_average_follows_a_room_that_moves():

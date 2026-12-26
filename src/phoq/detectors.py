@@ -17,12 +17,12 @@ from .units import (
     GAUSS_RISE,
     K_B,
     Q_E,
+    fmt_power,
     fmt_si,
     peak_responsivity,
     photon_energy,
     responsivity,
     side_stream,
-    w_to_dbm,
 )
 
 RARE = 0.05
@@ -1009,16 +1009,14 @@ class PowerReading:
 
     instrument: str
     power: float
-    """Average power [W], exact at the meter's calibration wavelength (see
-    :meth:`PowerMeter.reading`)."""
+    """Average power [W], right at the meter's calibration wavelength (see
+    :meth:`PowerMeter.reading`). Where it was measured it is a
+    :class:`~phoq.units.Measured`, and ``power.error`` its standard deviation."""
 
     def summary(self) -> str:
-        if self.power <= 0:
-            return f"{self.instrument}: no light"
-        return (
-            f"{self.instrument}: {fmt_si(self.power, 'W')} ({w_to_dbm(self.power):.2f}"
-            " dBm)"
-        )
+        shown = fmt_power(self.power, " ({:.2f} dBm)")
+        return f"{self.instrument}: {'no light' if shown == '—' else shown}"
 
     def to_json(self) -> dict:
-        return {"instrument": self.instrument, "power": self.power}
+        error = getattr(self.power, "error", 0.0)
+        return {"instrument": self.instrument, "power": self.power, "error": error}

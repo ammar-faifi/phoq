@@ -367,15 +367,22 @@ export class UI {
   render() {
     const lab = this.lab;
     const comp = lab.state?.components.find((c) => c.name === lab.selected);
-    if (!comp) { closeNumMenu(); this.renderOverview(); return; }
-    if (this.guard.hold()) { this.updateReadouts(); return; }
+    // the overview gives way at once to a part, and takes a removed part's place at once
+    if ((comp || !this.shown) && this.guard.hold()) { if (comp) this.updateReadouts(); return; }
+    this.shown = comp?.name ?? null;
     closeNumMenu();
     // the control to give the focus back to: a slider and its number box share a key
     const act = document.activeElement?.closest?.('#inspector-body') ? document.activeElement : null;
     const focused = act?.dataset.key ? `[data-key="${act.dataset.key}"]${act.dataset.ctl ? `[data-ctl="${act.dataset.ctl}"]` : ''}` : null;
+    if (!comp) {
+      this.renderOverview();
+      if (focused) this.guard.refocus(this.body.querySelector(focused));
+      return;
+    }
     let html = `<div class="insp-head"><div class="ico">${ICONS[comp.type] ?? GENERIC}</div><div><b>${esc(comp.name)}</b><small>${esc(comp.label)} · <code>${esc(comp.type)}</code></small></div></div>`;
     html += this.presetHtml(comp);
     for (const key of comp.fields) html += this.fieldHtml(comp, key);
+    if (comp.type === 'PowerMeter') html += this.benchHtml();
     if (comp.plug) html += this.plugHtml(comp);
     const elec = comp.ports.filter((p) => p.kind === 'electrical');
     if (elec.length) {
@@ -445,6 +452,24 @@ export class UI {
     return `<div class="field"${doc}><label for="${id}">${name}</label>${box}</div>`;
   }
 
+  /** The bench's own settings, which all its power meters share: a number box each. */
+  benchHtml() {
+    const box = (p) => `<div class="field" title="${esc(p.doc)}"><label for="f-${p.name}"><span>${esc(p.label)}</span></label><span data-bench="${p.name}"></span></div>`;
+    return `<div class="sub">All power meters</div>${this.lab.state.settings.map(box).join('')}`;
+  }
+
+  bindBench() {
+    for (const root of this.body.querySelectorAll('[data-bench]')) {
+      const spec = this.lab.state.settings.find((p) => p.name === root.dataset.bench);
+      const box = new NumBox(root, {
+        id: `f-${spec.name}`, key: spec.name, aria: spec.label, menu: true,
+        commit: (v) => this.lab.setBench({ [spec.name]: v }),
+        error: (msg) => this.toast(msg, 'err'),
+      });
+      box.set(spec.value, { spec });
+    }
+  }
+
   wireHtml(comp, port) {
     const state = this.lab.state;
     const want = port.direction === 'out' ? 'in' : 'out';
@@ -465,6 +490,7 @@ export class UI {
   bind(comp) {
     const lab = this.lab;
     const boxes = new Map();
+    this.bindBench();
     for (const root of this.body.querySelectorAll('[data-box]')) {
       const key = root.dataset.box, spec = this.specOf(comp, key);
       const range = this.body.querySelector(`[data-key="${key}"][data-ctl="range"]`);
@@ -522,7 +548,9 @@ export class UI {
         <div><span>Autosave</span><b class="path">${esc(s.save_path ?? 'off')}</b></div>
         <div title="${esc((s.spares ?? []).join(', '))}"><span>Spare ports open</span><b class="${s.spares?.length ? 'warn' : ''}">${s.spares?.length ?? 0}</b></div></div>
       <div class="insp-actions"><button data-act="caps" ${s.spares?.length ? '' : 'disabled'} title="Cap every unused port of the couplers and other parts with a terminator of its own connector type">Cap spare ports</button></div>
+      ${this.benchHtml()}
       <div class="legend"><div style="color:var(--text)">Light-flow colors (false color for IR)</div>${legend}</div>`;
+    this.bindBench();
     const caps = this.body.querySelector('[data-act="caps"]');
     if (caps) caps.onclick = () => this.lab.capSpares();
   }

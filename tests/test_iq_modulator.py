@@ -131,9 +131,9 @@ def test_dc3_alone_sweeps_the_outer_interferometer():
 
 
 def test_steady_state_matches_synthesized_16qam():
-    """Driven by 16-QAM patterns, the report's mean power (mean_factor over the symbols)
-    equals the time average of the synthesized field, ¼·E[i² + q²] = 5/18 of the input
-    at the operating point.
+    """Driven by 16-QAM patterns, the report's mean power and the time average of the
+    synthesized field are ¼·E[i² + q²] = 5/18 of the input at the operating point, which
+    is also the modulator's mean_factor().
     """
     s = outer_fringe_bench()
     iqm = s["IQM"]

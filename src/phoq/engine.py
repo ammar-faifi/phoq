@@ -14,14 +14,14 @@
 from __future__ import annotations
 
 import math
-from collections import defaultdict
-from contextlib import ExitStack
+import time
+from collections import defaultdict, deque
 from dataclasses import dataclass, field
-from fractions import Fraction
+from functools import cached_property
 
 import numpy as np
 
-from .core import Setup, kept
+from .core import Setup
 from .detectors import (
     BalancedPhotodetector,
     Photodiode,
@@ -31,7 +31,7 @@ from .detectors import (
 )
 from .environment import FAST_DRIVE, ROOM_RANGE
 from .generators import ArbitraryWaveformGenerator
-from .modulators import _Modulator
+from .modulators import _Modulator, waveform_of
 from .passive import Isolator, OpticalDelayLine
 from .sources import Laser
 from .units import (
@@ -39,8 +39,10 @@ from .units import (
     FRESNEL,
     MISMATCH_LOSS_DB,
     REFERENCE_TEMPERATURE,
+    Measured,
     angled,
     dbm_to_w,
+    fmt_power,
     fmt_si,
     mating,
     open_end_reflection,
@@ -127,6 +129,10 @@ class Network:
     """The room's temperature the network was traced at [°C]; None without a room
     temperature controller."""
 
+    wait: float = math.inf
+    """How long measuring the mean powers may take [s]. The lab sets a limit, and goes
+    on with them in its next frame."""
+
     def delays(
         self,
         detector,
@@ -147,200 +153,152 @@ class Network:
         ]
 
     def mean_powers(self, detector, port: str | None = None) -> dict[float, float]:
-        """Time-averaged optical power per wavelength at a detector.
+        """Time-averaged optical power per wavelength at a detector [W].
 
-        Paths from the same laser to the same input interfere with the mutual coherence
-        γ(Δτ) (see :func:`coherence`), and through driven modulators with what their
-        drives leave of it (:func:`driven_coherence`). Different lasers, and the inputs
-        of a balanced detector, add in power.
+        Light of phoq's own lasers through parts that stand still has a formula, the
+        mutual coherence γ(Δτ) of the paths from one laser to one input
+        (:func:`coherence`); lasers and inputs add in power. All other light is
+        measured (:class:`Averager`), and the power knows its error.
         """
-        # (laser, input) → its paths: amplitude, delay, driven modulators
-        groups = defaultdict(list)
+        if not self.known(detector):
+            return self.light.powers(detector, port)
+        groups = defaultdict(list)  # (laser, input) → its paths
         for p in self.paths.get(detector, []):
-            if port is not None and p.port != port:
-                continue
-            factor, driven = 1.0 + 0j, []
-            drifts = p.mod_drifts or (0.0,) * len(p.mods)
-            for (mod, at), drift in zip(p.mods, drifts, strict=True):
-                if mod.is_static():
-                    factor *= mod.static_factor()
-                else:
-                    driven.append((mod, at, drift))
-            path = (p.amp * factor, p.delay, tuple(driven))
-            groups[p.source, p.port].append(path)
+            if port in (None, p.port):
+                groups[p.source, p.port].append(p)
         powers: dict[float, float] = defaultdict(float)
         for (src, _), paths in groups.items():
-            moving = any(driven for _, _, driven in paths)
-            if moving:  # strongest first, by 3 dB, so that two outputs list them alike
-                paths.sort(key=lambda path: round(-2 * math.log2(abs(path[0]) + 1e-30)))
-            amp = np.array([a for a, _, _ in paths])
-            delay = np.array([d for _, d, _ in paths])
-            i, j = np.triu_indices(amp.size, 1)  # every pair once
-            if moving:
-                ways = tuple((d - delay[0], driven) for _, d, driven in paths)
-                both = driven_coherence(src, ways)
-                own, meet = both.diagonal().real, both[i, j]
-            else:
-                own, meet = 1.0, coherence(src, delay[i] - delay[j])
-            meet = amp[i] * amp[j].conj() * meet
-            total = np.sum(np.abs(amp) ** 2 * own) + 2 * np.sum(meet.real)
+            still = [math.prod(m.static_factor() for m, _ in p.mods) for p in paths]
+            amp = np.array([p.amp for p in paths]) * still
+            delay = np.array([p.delay for p in paths])
+            meet = coherence(src, delay[:, None] - delay)
+            total = np.sum((amp[:, None] * amp.conj() * meet).real)
             powers[src.wavelength] += max(float(total), 0.0) * src.power
         return dict(powers)
 
+    def known(self, detector) -> bool:
+        """Whether the mean powers at a detector have a formula."""
+        return all(
+            type(p.source) is Laser and all(mod.is_static() for mod, _ in p.mods)
+            for p in self.paths.get(detector, [])
+        )
 
-MOMENTS = 1 << 15
-"""How many moments the steady state follows the light through driven modulators at, on
-each path. More than four paths share the work of four, down to an eighth each, so that
-stray light does not slow a reading down."""
-
-MOST_PARTLY = 64
-"""On how many pairs of paths, the strongest first, pulses that overlap in part are read
-where they overlap. A bench with more has dozens of paths; on the rest of them each
-pulse is read by itself, so that a reading does not hold the lab up."""
-
-ROOTS = tuple(math.sqrt(p) for p in (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37))
-"""Multiples of these, less their whole parts, fill 0 … 1 evenly and each in an order
-of its own."""
-
-
-def _spread(n: int, i: int) -> np.ndarray:
-    """``n`` numbers that fill 0 … 1 evenly, in an order of its own for each ``i``. They
-    stand in for random ones and are the same every time, so a reading does not
-    flicker."""
-    x = 0.5 + np.arange(n) * ROOTS[i % len(ROOTS)]
-    return x - np.floor(x)
+    @cached_property
+    def light(self) -> Averager:
+        """The mean powers without a formula, measured. The bench keeps them until it
+        changes, or its clock is set back."""
+        setup = next(iter(self.paths)).setup
+        kept = setup._light
+        if kept is None or kept.changes != setup.changes or kept.clock > setup.clock:
+            setup._light = Averager(setup.changes)
+        setup._light.run(self, setup)
+        return setup._light
 
 
-def _common_period(periods) -> float:
-    """The time after which all of ``periods`` [s] have come round together. If that
-    never happens, or so late that rounding would blur the shortest of them, a time when
-    they nearly do."""
-    whole = shortest = min(periods)
-    for period in sorted(periods):
-        most = min(10**6, max(1, int(1e12 * shortest / period)))
-        whole *= max(Fraction(period / whole).limit_denominator(most).numerator, 1)
-    return whole
+LOOK = 2.0**-40
+"""How long a power meter's look at the light lasts [s], 0.9 ps: shorter than anything
+the light does. A power of two, which adds to a time without rounding."""
+
+WORK = 1 << 13
+"""How many looks it takes at a time, summed over the paths: a millisecond or two of
+work."""
 
 
-def _moments(src: Laser, paths: int, drives) -> np.ndarray:
-    """Many moments [s], spread evenly over the time after which the ``drives``, as
-    (generator, channel), and the laser's pulses repeat together, once or several times:
-    one for each pulse, or, for light that is not in separate pulses, four in the
-    shortest symbol, cycle or pulse. If that is too many, they are thinned out."""
-    most = max(MOMENTS * 4 // max(paths, 4), MOMENTS // 8)
-    cells = [1 / getattr(gen, f"{ch}_freq") for gen, ch in drives]  # symbols and cycles
-    if src.period is not None:
-        cells.append(src.period)
-    unit = src.period if src.pulses_apart else min(cells) / 4
-    whole = _common_period([*cells, *(gen.period(ch) for gen, ch in drives)])
-    once = round(whole / unit)
-    n = once * math.ceil(most / once) if once <= most else most
-    return (np.arange(n) + _spread(n, 0)) * max(once / n, 1.0) * unit
+class Averager:
+    """Mean powers as a power meter reads them: ``|E|²`` of the light that arrives,
+    averaged over the setup's ``averaging_time``. It knows nothing of where the light
+    comes from.
 
+    It takes one short look in every ``time_bin``, at a random moment. Bins need not
+    resolve the light, however fast it changes: fewer looks make the error larger, and
+    leave the mean right. What is slower than the averaging time shows as it is now. The
+    error comes from how much one stretch of looks differs from the next, and is at
+    least what one look at all the light sent there would add: as with counts, seeing
+    nothing does not mean that there is nothing."""
 
-def _let_through(src: Laser, driven: tuple, emit: np.ndarray, power=1.0) -> np.ndarray:
-    """What the driven modulators on a path make of the field of light that left the
-    laser at the times ``emit``, with the ``power`` it then had, 1 on average. Their
-    drives are read as :func:`synthesize` reads them. A pattern keeps the mean power of
-    all its symbols, however few of them these times meet."""
-    out = np.ones(emit.shape, complex)
-    for mod, at, drift in driven:
-        x = mod.factor(emit + at, emit + drift)
-        exact = getattr(mod, "mean_is_exact", None)  # a part of one's own may lack it
-        if exact is not None and exact(src.period):
-            seen = np.mean(power * np.abs(x) ** 2)
-            x = x * math.sqrt(mod.mean_factor() / seen) if seen else x
-        out *= x
-    return out
+    def __init__(self, changes: int):
+        self.changes = changes
+        """How often the setup had changed when it began."""
 
+        self.clock = self.at = 0.0
+        """The lab clock at the last reading, and up to when it has looked [s]."""
 
-@kept
-def driven_coherence(src: Laser, ways: tuple) -> np.ndarray:
-    """:func:`coherence` between every two of ``ways``, paths through driven modulators,
-    with what the drives do: the mean of E_j·E_k* over the power each would carry
-    without them. The diagonal is what each path's modulators let through.
+        self.rng = np.random.default_rng(0)
+        """Its own: a reading repeats, and the instruments keep their random numbers."""
 
-    The drives are read when the light passes each modulator, at many moments of the
-    time after which they and the laser's pulses repeat together (``MOMENTS``). A
-    pattern that fits is averaged over all its symbols. A longer one keeps its exact
-    mean power, and its interference is right to about 1/√MOMENTS, 0.6 %.
+        self.seen: dict = defaultdict(deque)
+        """(detector, input, wavelength) → for each stretch of light the sum of ``|E|²``
+        over its looks [W], how many of them met light, and how many there were."""
 
-    ``ways`` holds, for each path, the strongest first, its delay and the driven
-    modulators on it, each with the delay to it and what the room adds to that."""
-    lag = np.array([delay for delay, _ in ways])
-    drives = dict.fromkeys(
-        (gen, ch)
-        for _, driven in ways
-        for mod, _, _ in driven
-        for gen, ch in mod.drivers()
-        if not gen.is_static(ch)
-    )
-    moments = _moments(src, lag.size, drives)
-    with ExitStack() as starts:
-        for i, gen in enumerate(dict.fromkeys(gen for gen, _ in drives)):
-            starts.enter_context(gen.every_start(_spread(moments.size, 3 + i)))
-        if src.pulses_apart:
-            return _pulse_by_pulse(src, ways, lag, moments)
-        return _at_one_time(src, ways, lag, moments)
+        self.least: dict = {}
+        """The same → the least error of the mean [W]."""
 
+        self.over = 0.0
+        """How much light the mean covers so far [s]."""
 
-def _pulse_by_pulse(src: Laser, ways, lag, moments) -> np.ndarray:
-    """:func:`driven_coherence` for light in pulses clear of their neighbors. Each path
-    is read in its own pulses, so that no moment falls between them; ``coherence()``
-    knows how much of two pulses overlaps."""
-    n, share, turns = moments.size, _spread(moments.size, 1), lag * src.rep_rate
-    # A slot of one period holds one pulse of each path. It starts in the widest gap
-    # between their arrivals, so that pulses that arrive together share a slot.
-    arrive = np.sort(turns % 1.0)
-    gap = np.diff(arrive, append=arrive[0] + 1.0)
-    slot = np.floor(turns - arrive[gap.argmax()] - gap.max() / 2)
-    pulse = np.floor(moments * src.rep_rate) - slot[:, None]
+    def run(self, net: Network, setup: Setup) -> None:
+        """Look at the light until the averaging time, from the lab clock on, is over,
+        or for ``net.wait`` seconds. New stretches take the place of the oldest."""
+        detectors = [d for d in net.paths if not net.known(d)]
+        drives = driving_generators(net, detectors)
+        as_found = [(gen, dict(vars(gen))) for gen in drives]
+        paths = sum(len(net.paths[d]) for d in detectors)
+        bins = round(setup.averaging_time / setup.time_bin)
+        looks = min(max(256, WORK // paths), math.ceil(bins / 16))
+        stretch = looks * math.ceil(bins / looks / 1000)  # 1000 of them are enough
+        self.clock, end = setup.clock, setup.clock + setup.averaging_time
+        self.at = max(self.at, self.clock)
+        stop = time.perf_counter() + net.wait
+        while self.at < end - setup.time_bin / 2:
+            # the clock's last 1024 s: later, a double can't hold a time to a picosecond
+            t = np.arange(looks) + self.rng.random(looks)
+            t = self.at % 1024 + t * setup.time_bin
+            light = synthesize(
+                net,
+                detectors,
+                t,
+                np.full(looks, LOOK),
+                self.rng,
+                noise_bin=looks * setup.time_bin,
+            )
+            for d, fields in light.items():
+                for key, field_ in fields.items():
+                    port, wl = key if isinstance(key, tuple) else (d.inputs[0], key)
+                    seen = self.seen[d, port, wl]
+                    if not seen or seen[-1][2] >= stretch:
+                        seen.append(np.zeros(3))
+                    power = np.vdot(field_, field_).real
+                    seen[-1] += power, np.count_nonzero(field_), looks
+                    if len(seen) > math.ceil(bins / stretch):
+                        seen.popleft()
+            self.at += looks * setup.time_bin
+            if time.perf_counter() > stop:
+                break
+        for gen, state in as_found:  # looking at a meter does not touch a generator
+            vars(gen).update(state)
+        sent, lasers, met = {}, {}, defaultdict(float)
+        for key, seen in self.seen.items():
+            d, port, wl = key
+            came = [
+                p for p in net.paths[d] if (p.port, p.source.wavelength) == (port, wl)
+            ]
+            sent[key] = sum(abs(p.amp) ** 2 * p.source.power for p in came)
+            lasers[key] = frozenset(p.source for p in came)
+            _, lit, all_ = np.sum(seen, axis=0)
+            # where two paths cancel it is dark, though light of these lasers is on
+            met[lasers[key]] = max(met[lasers[key]], lit)
+            self.over = setup.averaging_time * min(float(all_) / bins, 1.0)
+        self.least = {k: sent[k] / max(met[lasers[k]], 1) for k in sent}
 
-    def passed(way: int, pulses, offset) -> np.ndarray:
-        return _let_through(src, ways[way][1], pulses * src.period + offset)
-
-    centered = src.within_pulse(share)
-    field = np.array([passed(j, p, centered) for j, p in enumerate(pulse)])
-    both = field @ field.conj().T / n
-    tau = lag[:, None] - lag
-    # Pulses that overlap in part, for most of the paths none: read them there.
-    nearest = np.rint(turns[:, None] - turns)
-    late = tau - nearest * src.period
-    width = np.ptp(src.within_pulse(np.array([0.1, 0.9])))
-    partly = (np.abs(late) > 0.005 * width) & (src.overlap(tau) > 1e-4)
-    for j, k in np.argwhere(np.triu(partly))[:MOST_PARTLY]:
-        half, there = late[j, k] / 2, src.within_pulse(share, late[j, k])
-        one = passed(j, pulse[j], there - half)
-        other = passed(k, pulse[j] + nearest[j, k], there + half)
-        both[j, k] = np.vdot(other, one) / n
-        both[k, j] = both[j, k].conjugate()
-    return both * coherence(src, tau)
-
-
-def _at_one_time(src: Laser, ways, lag, moments) -> np.ndarray:
-    """:func:`driven_coherence` for all other light: what arrives on every path at the
-    same moments, with the power it left the laser with."""
-    n, T = moments.size, src.period
-    emit = moments - lag[:, None]
-    light = np.ones((lag.size, 1))
-    if T is not None:
-        light = src.envelope(((emit / T + 0.5) % 1.0 - 0.5) * T, 1e-6 * T)
-        light = light / np.sqrt(np.mean(light**2, axis=1, keepdims=True))
-    field = light * np.array(
-        [
-            _let_through(src, driven, left, power)
-            for (_, driven), left, power in zip(ways, emit, light**2, strict=True)
-        ]
-    )
-    if src.mode == "pulsed" and src.phase_randomized:
-        field *= np.exp(2j * np.pi * np.rint(emit / T) * _spread(n, 2))
-    return field @ field.conj().T / n * _line(src, lag[:, None] - lag)
-
-
-def _line(src: Laser, tau) -> np.ndarray:
-    """What the laser's line alone does to :func:`coherence`."""
-    fade = -math.pi * src.linewidth * np.abs(tau)
-    return np.exp(fade - 2j * math.pi * src.detuning * np.asarray(tau))
+    def powers(self, detector, port: str | None = None) -> dict[float, float]:
+        """The mean power per wavelength at a detector [W], each a
+        :class:`~phoq.units.Measured`."""
+        out: dict = defaultdict(float)
+        for (d, entered, wl), seen in self.seen.items():
+            if d is detector and port in (None, entered):
+                power, _, looks = np.transpose(seen)
+                out[wl] += Measured(power / looks, self.least[d, entered, wl])
+        return dict(out)
 
 
 def coherence(src: Laser, tau) -> np.ndarray:
@@ -352,7 +310,9 @@ def coherence(src: Laser, tau) -> np.ndarray:
     with itself (:meth:`~phoq.Laser.overlap`). An offset δf of the laser's frequency
     (``detuning``) turns the phase between the two by ``−2π·δf·τ``, which moves the
     fringe."""
-    return src.overlap(tau) * _line(src, tau)
+    line = -math.pi * src.linewidth * np.abs(tau)
+    turn = -2j * math.pi * src.detuning * np.asarray(tau)
+    return src.overlap(tau) * np.exp(line + turn)
 
 
 def trace(setup: Setup) -> Network:
@@ -535,6 +495,7 @@ def synthesize(
     rng: np.random.Generator,
     offsets: dict | None = None,
     restart: bool = True,
+    noise_bin: float | None = None,
 ) -> dict:
     """Complex fields [√W] per wavelength at each detector, bin-averaged over [t, t+dt);
     for a detector with several optical inputs (a balanced detector) keyed by
@@ -548,6 +509,9 @@ def synthesize(
     a free-running one at a random point. ``restart`` False keeps their clocks from the
     last start instead, for signal that belongs to the same acquisition.
 
+    ``noise_bin`` averages the lasers' intensity noise over bins of that length instead
+    of ``dt``. White noise has no size without a bin, and clips in very short ones.
+
     A room that an AWG moves is followed sample by sample: each path's delay grows by
     its ``delay_per_kelvin`` times how far the room is above the temperature it was
     traced at, and its phase by 2πν times that.
@@ -558,7 +522,8 @@ def synthesize(
         for p in net.paths.get(d, []):
             by_source[p.source].append((d, p))
     if restart:
-        for gen in driving_generators(net, detectors):
+        # in one order: each draws from rng, and one seed gives one record
+        for gen in sorted(driving_generators(net, detectors), key=lambda gen: gen.name):
             gen.start(rng)
     offsets = offsets or {}
     warming = _room_motion(net, detectors, t)
@@ -575,7 +540,7 @@ def synthesize(
         mid = emit + dt / 2  # …and at its center (pulse k sits at k/f)
         field_ = src.envelope(emit, dt) * np.exp(1j * src.phase(mid, rng))
         # the laser's intensity noise above the shot noise limit, if any
-        noise = src.intensity_factor(emit, dt, rng)
+        noise = src.intensity_factor(emit, noise_bin or dt, rng)
         if noise is not None:
             field_ = field_ * noise
         for k, (d, p) in enumerate(items):
@@ -618,11 +583,14 @@ def report(setup: Setup, net: Network | None = None) -> dict:
         entry = {
             "power": P,
             "readouts": {
-                "Incident power": (
-                    f"{fmt_si(P, 'W')} · {w_to_dbm(P):.1f} dBm" if P > 0 else "—"
-                )
+                "Incident power": fmt_power(P),
             },
         }
+        if not net.known(d):
+            whole, over = setup.averaging_time, net.light.over
+            entry["readouts"]["Averaged over"] = (
+                f"{fmt_si(over, 's')} of " if over < whole else ""
+            ) + f"{fmt_si(whole, 's')}, a look every {fmt_si(setup.time_bin, 's')}"
         if isinstance(d, BalancedPhotodetector):
             entry.update(_balanced(d, net, warnings))
         elif isinstance(d, Photodiode):
@@ -712,12 +680,7 @@ def report(setup: Setup, net: Network | None = None) -> dict:
                 )
         elif isinstance(d, PowerMeter):
             entry["reading"] = d.reading(powers)
-            entry["readouts"]["Display"] = (
-                f"{fmt_si(entry['reading'], 'W')}  ({w_to_dbm(entry['reading']):.2f}"
-                " dBm)"
-                if entry["reading"] > 0
-                else "—"
-            )
+            entry["readouts"]["Display"] = fmt_power(entry["reading"], "  ({:.2f} dBm)")
         detectors[d.name] = entry
     for c in setup:  # absolute maximum ratings of parts with a datasheet preset
         lim = c.limits
@@ -1033,10 +996,7 @@ def _balanced(d: BalancedPhotodetector, net: Network, warnings: list) -> dict:
     plus, minus = net.mean_powers(d, "inp_plus"), net.mean_powers(d, "inp_minus")
     p_plus, p_minus = sum(plus.values()), sum(minus.values())
     i_plus, i_minus = d.mean_currents(plus, minus)
-    show = lambda p: (
-        f"{fmt_si(p, 'W')} · {w_to_dbm(p):.1f} dBm" if p > 0 else "—"
-    )  # noqa: E731
-    readouts = {"INPUT+": show(p_plus), "INPUT−": show(p_minus)}
+    readouts = {"INPUT+": fmt_power(p_plus), "INPUT−": fmt_power(p_minus)}
     out = {"power": p_plus + p_minus, "current": i_plus - i_minus, "readouts": readouts}
     try:
         _, _, swing = d.setting()
@@ -1116,7 +1076,7 @@ def _port_level(mod, port: str) -> tuple[float, float]:
     if gen.is_static(ch):
         v = float(gen.static_voltage(ch))
         return v, abs(v)
-    w = np.asarray(gen.waveform(ch), dtype=float)
+    w = np.asarray(waveform_of(gen, ch), dtype=float)
     return float(w.mean()), float(np.abs(w).max())
 
 

@@ -348,6 +348,7 @@ class Lab {
     this.select(r.name);
     this.ui.toast(`Added ${r.name}`);
   }
+  setBench(params) { return this.call(this.api.patchSetup(params)); }
   setParams(name, params) { return this.call(this.api.patch(name, params)); }
   setPreset(name, id) { return this.call(this.api.setPreset(name, id), `${name} is now ${id === 'generic' || id.startsWith('generic/') ? 'generic' : id}`); }
   remove(name) { return this.call(this.api.remove(name), `Removed ${name}`); }

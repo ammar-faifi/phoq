@@ -188,17 +188,70 @@ _PREFIXES = [
 ]
 
 
+class Measured(float):
+    """The mean of several readings, ``parts``. It knows its ``error``, one standard
+    deviation: how much they differ, and at least ``least``. Sums, differences and
+    multiples keep it."""
+
+    def __new__(cls, parts, least: float = 0.0):
+        self = super().__new__(cls, np.mean(parts))
+        self.parts, self.least = parts, least
+        return self
+
+    @property
+    def error(self) -> float:
+        n = np.size(self.parts)
+        spread = np.std(self.parts, ddof=1) / math.sqrt(n) if n > 1 else abs(self)
+        return math.hypot(spread, self.least)
+
+    def _with(self, other, sign: int):
+        """What both share, reading by reading, drops out of a difference. Values that
+        were not read together give a plain number."""
+        parts = getattr(other, "parts", other)
+        if np.size(parts) in (1, np.size(self.parts)):
+            least = math.hypot(self.least, getattr(other, "least", 0.0))
+            return Measured(self.parts + sign * parts, least)
+        return float(self) + sign * float(other)
+
+    def __add__(self, other):
+        return self._with(other, 1)
+
+    def __sub__(self, other):
+        return self._with(other, -1)
+
+    def __mul__(self, factor):
+        return Measured(self.parts * float(factor), self.least * abs(factor))
+
+    def __truediv__(self, factor):
+        return self * (1 / factor)
+
+    __radd__, __rmul__ = __add__, __mul__
+
+
 def fmt_si(value: float, unit: str = "", digits: int = 3) -> str:
-    """Format with an SI prefix: fmt_si(2.3e-4, 'A') -> '230 µA'."""
+    """Format with an SI prefix: fmt_si(2.3e-4, 'A') -> '230 µA'. A :class:`Measured`
+    value comes with its error: '515 ± 3 fW'."""
     if value is None or not math.isfinite(value):
         return "—"
-    if value == 0:
+    error = getattr(value, "error", 0.0)
+    a = max(abs(value), error)
+    if a == 0:
         return f"0 {unit}".strip()
-    a = abs(value)
-    for scale, prefix in _PREFIXES:
-        if a >= scale * 0.9995:
-            return f"{value / scale:.{digits}g} {prefix}{unit}"
-    return f"{value / 1e-15:.{digits}g} f{unit}"
+    scale, prefix = next((p for p in _PREFIXES if a >= p[0] * 0.9995), (1e-15, "f"))
+    if error > 1e-5 * max(a, scale):  # less is rounding
+        places = max(0, -math.floor(math.log10(error / scale * 1.05)))
+        value, error = f"{value / scale:.{places}f}", f"{error / scale:.{places}f}"
+        return f"{value} ± {error} {prefix}{unit}"
+    return f"{value / scale:.{digits}g} {prefix}{unit}"
+
+
+def fmt_power(power: float, level: str = " · {:.1f} dBm") -> str:
+    """A mean power [W] and its level: fmt_power(1e-6) -> '1 µW · -30.0 dBm'. A
+    :class:`Measured` one has no level once its error is as large as itself."""
+    error = getattr(power, "error", 0.0)
+    if power > error:
+        return fmt_si(power, "W") + level.format(w_to_dbm(power))
+    return fmt_si(power, "W") if error else "—"
 
 
 def fmt_time(seconds: float) -> str:

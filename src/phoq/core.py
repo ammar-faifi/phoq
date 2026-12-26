@@ -532,22 +532,19 @@ class Component(Arrows):
 def kept(read_out: Callable) -> Callable:
     """Decorates a part's read-out that is slow to compute, such as an average over every
     symbol of a loaded pattern. On a bench it is computed once and kept until anything
-    there changes: a setting, a pattern, a connection or the room's temperature. One
-    that takes arguments is kept for each set of them."""
+    there changes: a setting, a pattern, a connection or the room's temperature."""
     name = f"_kept_{read_out.__name__}"
 
     @wraps(read_out)
-    def get(self, *asked):
+    def get(self):
         if self.setup is None:
-            return read_out(self, *asked)
+            return read_out(self)
         now = (self.setup, self.setup.changes, self.setup.room_temperature())
-        then, values = vars(self).get(name, (None, None))
+        then, value = vars(self).get(name, (None, None))
         if then != now:
-            values = {}
-            vars(self)[name] = (now, values)
-        if asked not in values:
-            values[asked] = read_out(self, *asked)
-        return values[asked]
+            value = read_out(self)
+            vars(self)[name] = (now, value)
+        return value
 
     return get
 
@@ -579,11 +576,42 @@ class Setup:
     """An experiment: a set of named components and the connections between their
     ports."""
 
+    averaging_time = Param(
+        0.1,
+        unit="s",
+        label="Averaging time",
+        min=1e-4,
+        max=100.0,
+        presets=(1e-4, 1e-3, 1e-2, 0.1, 1.0, 10.0),
+        log=True,
+        doc=(
+            "How long the power meters average, and with them every mean power that has"
+            " to be measured. What is slower shows as it is now"
+        ),
+    )
+    time_bin = Param(
+        1e-6,
+        unit="s",
+        label="Time bin",
+        min=1e-12,
+        max=5e-5,
+        presets=(1e-11, 1e-10, 1e-9, 1e-8, 1e-7, 1e-6, 1e-5),
+        log=True,
+        doc=(
+            "The power meters look at the light once in every bin. Shorter bins make"
+            " their error smaller, and take longer"
+        ),
+    )
+
     def __init__(self, name: str = "experiment", *, seed: int | None = None):
         self.name = name
         self.seed = seed
+        self._values = {k: p.default for k, p in self.param_specs().items()}
         self.components: dict[str, Component] = {}
         self._listeners: list[Callable] = []
+        self._light = None
+        """The mean powers measured so far, kept until anything in the setup changes."""
+
         self.changes = 0
         """How often anything in the setup has changed; see :func:`kept`."""
 
@@ -612,6 +640,19 @@ class Setup:
         """The network traced at the reference temperature and 1 K above it, kept until
         anything in the setup changes: they give each path's drift and its delay per
         kelvin."""
+
+    @staticmethod
+    def param_specs() -> dict[str, Param]:
+        """The settings of the bench itself: how its power meters average."""
+        return {k: p for k, p in vars(Setup).items() if isinstance(p, Param)}
+
+    def _param_changed(self, name: str) -> None:
+        self._notify("param", None, name)
+
+    def _own_values(self) -> dict[str, float]:
+        """The settings that differ from their defaults."""
+        specs = self.param_specs()
+        return {k: v for k, v in self._values.items() if v != specs[k].default}
 
     # ---- building --------------------------------------------------------------------
     def add(self, *components: Component):
@@ -968,6 +1009,7 @@ class Setup:
             # they lead through this bench's parts: the copy traces its own when it needs
             # them
             id(self._room_traces): None,
+            id(self._light): None,
         }
         for c in self:
             memo[id(c)] = copy.copy(c)
@@ -992,6 +1034,7 @@ class Setup:
         return {
             "name": self.name,
             "seed": self.seed,
+            **self._own_values(),
             "components": [c.to_dict(full) for c in self],
             "connections": [[a.path, b.path] for a, b in self.connections()],
         }
@@ -1000,6 +1043,8 @@ class Setup:
     def from_dict(cls, data: dict) -> Setup:
         _ensure_registry()
         setup = cls(data.get("name", "experiment"), seed=data.get("seed"))
+        for key in setup.param_specs().keys() & data:
+            setattr(setup, key, data[key])
         for cd in data["components"]:
             ctype = Component.lookup(cd["type"])
             if ctype is None:
@@ -1067,6 +1112,7 @@ class Setup:
             "",
             f"setup = Setup({self.name!r}{seed})",
         ]
+        out += [f"setup.{key} = {value!r}" for key, value in self._own_values().items()]
         for c in self:
             d = c.to_dict()
             args = [repr(c.name)]
@@ -1092,7 +1138,7 @@ class Setup:
 
 
 def _ensure_registry() -> None:
-    from . import (
+    from . import (  # noqa: F401
         detectors,
         environment,
         generators,
@@ -1100,4 +1146,4 @@ def _ensure_registry() -> None:
         modulators,
         passive,
         sources,
-    )  # noqa: F401
+    )

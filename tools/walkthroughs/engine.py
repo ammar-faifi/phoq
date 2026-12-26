@@ -45,7 +45,7 @@ REFS = {
     "load_temperature": "phoq.detectors:Photodiode.load_temperature",
 }
 ANCHORS = {
-    "run": ("run", "net = trace(self.setup)", "report=report(self.setup, net),", 0),
+    "run": ("run", "net = self.network()", "report=report(self.setup, net),", 0),
     "room": ("temperatures_at", "return np.clip(", "return np.clip(", 0),
     "stack": ("trace", "net = Network()", "MIN_GAIN_TWICE_REFLECTED)", 2),
     "mating": ("trace", "t, r_back, _ = mating(", "amp * math.sqrt(t), delay", 1),

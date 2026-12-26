@@ -512,8 +512,8 @@ detector dead time across records, and what long dead times do to the clicks.
 - **Steady-state report:** `phoq.report(setup)` gives mean powers, currents, open-connector
   emission and warnings. It uses the mutual coherence
   γ(Δτ) = exp(−πΔν|Δτ| − 2πi·δf·Δτ) × envelope overlap, with Δν the linewidth and δf the laser's
-  frequency offset, and averages driven modulators over their drives
-  ([engine.md](engine.md#8-the-steady-state-report-and-mean_powers)).
+  frequency offset. Light behind driven modulators is measured instead, with an error
+  ([engine.md](engine.md#8-mean-powers-mean_powers-and-report)).
 - **Not modeled:** polarization, dispersion, nonlinearity, afterpulsing.
 
 ## Theory: modulators, delay lines, balanced detection and the instruments
@@ -599,12 +599,20 @@ emission time, so pulse $k$ meets symbol $k$ in whichever modulator the channel 
 the fiber length before it. The *laser* time base uses the time of arrival at the modulator minus
 `chN_delay` (you calibrate the delay), and *free* adds a random start each acquisition.
 
-**Steady-state report.** The live power read-outs average the light over whole periods of the
-drives (or over all symbols of a pattern). Each modulator acts on the light when it passes, as in the
-full time-domain synthesis used for the oscilloscope: paths through driven modulators interfere, and
-pulses find the voltage they meet. Patterns of more than 33,000 symbols are sampled, which gets their
-interference right to about 0.6 %. Their mean power stays exact, unless the generator has a rise time
-or jitter. `IntensityModulator.info()` shows the time-averaged transmission $\langle T\rangle$ of the
+**Mean powers.** Behind a driven modulator the live power read-outs come from what a power meter does:
+short looks at the light that arrives, averaged. It is the same light as on the oscilloscope, so paths
+through driven modulators interfere, and pulses find the voltage they meet. Each reading comes with
+its error, such as 515 ± 3 fW. Two settings of the bench say how it is averaged:
+
+```python
+setup.averaging_time = 1.0  # s, default 0.1: what is slower shows as it is now
+setup.time_bin = 1e-7       # s, default 1 µs: one look in every bin, so more looks, a smaller error
+```
+
+In the lab they are in the inspector of a power meter, and with nothing selected. The average goes on
+from frame to frame and starts again after a change. Pulses that are short and rare need more looks:
+50 ps pulses at 1 MHz read to 30 % by default, and to 10 % with bins of 100 ns, which take ten times as
+long. `IntensityModulator.info()` shows the time-averaged transmission $\langle T\rangle$ of the
 modulator alone, with the bias taken as DC.
 
 ### IQ modulator
@@ -1082,10 +1090,10 @@ The LO and its noise are the same on both inputs, while the beat has opposite si
 ```
 phoq run examples/balanced_detection.py
 
-  INPUT+                       505 µW · -3.0 dBm
-  INPUT−                       505 µW · -3.0 dBm
-  RF OUTPUT                    +0.1597 V (high-Z), +0.07983 V into 50 Ω
-  MONITOR+ / MONITOR−          5.049 V / 4.889 V
+  INPUT+                       505.2 ± 0.2 µW · -3.0 dBm
+  INPUT−                       505.1 ± 0.2 µW · -3.0 dBm
+  RF OUTPUT                    +0.1603 V (high-Z), +0.08013 V into 50 Ω
+  MONITOR+ / MONITOR−          5.052 V / 4.891 V
   Status                       Balanced
 
 Scope, 100 µs sweeps:
@@ -1550,10 +1558,11 @@ to 0.1 dB, the variance of δ per bin, and that the noise is shared by every pat
 | GET | `/api/presets`, `/api/presets/{id}` | part presets (`?component=`, `?vendor=`, `?q=`); one in full with provenance, limits and unsupported specs |
 | POST | `/api/instruments/{name}/clear` | restart a spectrum analyzer's trace averaging or max hold |
 | POST | `/api/components/{name}/preset` | `{id}` applies a preset (`generic` for the class defaults) |
-| GET | `/api/state` | the setup: components, parameters, connections |
+| GET | `/api/state` | the setup: its own settings, components, parameters, connections |
 | GET | `/api/report` | mean powers, currents, warnings, per laser the back-reflection and its strongest source, and the room temperature controller's reading (`room`: temperature, setpoint, lab clock and where it comes from, room time) |
 | POST | `/api/components` | `{type, name?, params?}` adds a part |
 | PATCH | `/api/components/{name}` | `{params}` sets attributes (422 on invalid values) |
+| PATCH | `/api/setup` | `{params}` sets how the bench's power meters average: `averaging_time`, `time_bin` |
 | DELETE | `/api/components/{name}` | removes it and its connections |
 | POST | `/api/connections` | `{a, b}` connects ports (409 if either is in use) |
 | POST | `/api/disconnect` | `{port}` |

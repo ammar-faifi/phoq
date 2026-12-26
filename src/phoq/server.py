@@ -32,15 +32,18 @@ from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .analysis import TaskWorker, load_tasks
-from .parties import Experiment
 from . import presets
+from .analysis import TaskWorker, load_tasks
 from .core import Component, Setup, _ensure_registry
-from .engine import report, trace
+from .engine import Network, report, trace
 from .instruments import Oscilloscope, PhotonCounter, SpectrumAnalyzer
+from .parties import Experiment
 
 FRAME_HZ = 15
 """Frames of the simulation per second at most: one starts every 1/FRAME_HZ."""
+
+LOOKING = 0.01
+"""How long the power meters may look at the light in every frame [s]."""
 
 BREATH = 0.01
 """The least time between two frames [s]. An edit has to wait while a frame is computed,
@@ -203,6 +206,12 @@ class LabSession:
             for w in self.task_workers:
                 w.start()
 
+    def network(self) -> Network:
+        """The setup traced. Its mean powers go on from the last frame's."""
+        net = trace(self.setup)
+        net.wait = LOOKING
+        return net
+
     # ---- views -----------------------------------------------------------------------
     def state(self) -> dict:
         with self.lock:
@@ -236,6 +245,10 @@ class LabSession:
                 {
                     "name": self.setup.name,
                     "version": self.version,
+                    "settings": [
+                        p.spec() | {"value": getattr(self.setup, key)}
+                        for key, p in self.setup.param_specs().items()
+                    ],
                     "components": comps,
                     "connections": [
                         [a.path, b.path] for a, b in self.setup.connections()
@@ -259,7 +272,7 @@ class LabSession:
                 self.setup.clock = elapsed
                 self.setup.clock_source = "wall clock"
             lab = {"clock": self.setup.clock, "clock_source": self.setup.clock_source}
-            net = trace(self.setup)
+            net = self.network()
             rep = report(self.setup, net)
             if self.experiment:
                 rep["warnings"][:0] = [
@@ -488,7 +501,20 @@ def create_app(
 
     @app.get("/api/report")
     def get_report():
-        return _clean(guarded(report, session.setup))
+        return _clean(guarded(lambda: report(session.setup, session.network())))
+
+    @app.patch("/api/setup")
+    def set_bench(body: ParamsBody):
+        """The bench's own settings: how its power meters average."""
+
+        def change():
+            for key, value in body.params.items():
+                if key not in Setup.param_specs():
+                    raise KeyError(f"the setup has no setting {key!r}")
+                setattr(session.setup, key, value)
+
+        guarded(change)
+        return {"ok": True}
 
     @app.post("/api/components")
     def add_component(body: AddBody):
@@ -554,7 +580,7 @@ def create_app(
             inst = session.setup[name]
             if not hasattr(inst, "autoset"):
                 raise ValueError(f"{name} has no autoset")
-            inst.autoset(trace(session.setup), session.rng)
+            inst.autoset(session.network(), session.rng)
 
         guarded(run)
         return {"ok": True}
@@ -592,7 +618,7 @@ def create_app(
 
         def run():
             runner = Runner(session.setup)
-            runner.rng = session.rng
+            runner.rng, runner.wait = session.rng, LOOKING
             return runner.run()
 
         results = guarded(run)

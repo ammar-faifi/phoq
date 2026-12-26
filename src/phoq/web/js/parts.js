@@ -375,12 +375,15 @@ const BUILDERS = {
       const { ctx: g, canvas: c, tex } = p.display;
       g.fillStyle = '#081a14'; g.fillRect(0, 0, c.width, c.height);
       g.fillStyle = '#5eead4'; g.textAlign = 'center'; g.textBaseline = 'middle';
-      const w = e?.reading ?? 0;
+      // the display as the server writes it: "515 ± 3 fW  (-92.88 dBm)", "42.1 µW  (-13.76 dBm)", "—"
+      const [, value, error, unit, dbm] = /^([\d.]+)(?: ± ([\d.]+))? (\S+)(?:\s+\((.+)\))?/.exec(e?.readouts?.Display ?? '') ?? [];
+      const big = error ? 0.3 : 0.38;
       g.font = `700 ${c.height * 0.36}px ui-monospace, Menlo, monospace`;
-      g.fillText(w > 0 ? fmtSI(w, 'W') : '— — —', c.width / 2, c.height * 0.42);
+      g.fillText(value ? `${value} ${unit}` : '— — —', c.width / 2, c.height * big, c.width * 0.94);
       g.font = `500 ${c.height * 0.2}px ui-monospace, Menlo, monospace`;
       g.fillStyle = '#2dd4bf';
-      g.fillText(w > 0 ? `${(10 * Math.log10(w / 1e-3)).toFixed(2)} dBm` : 'no light', c.width / 2, c.height * 0.8);
+      if (error) g.fillText(`± ${error} ${unit}`, c.width / 2, c.height * 0.6, c.width * 0.94);
+      g.fillText(value ? dbm ?? '' : 'no light', c.width / 2, c.height * (error ? 0.84 : 0.8), c.width * 0.94);
       tex.needsUpdate = true;
     };
     p.setReport(null);

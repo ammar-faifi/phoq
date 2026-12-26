@@ -22,19 +22,13 @@ from .units import db_to_t
 DRIVE_PORTS = ("rf", "bias")
 
 
-def _equal_shares(drives, period: float | None) -> bool:
-    """Whether light of this ``period`` [s], or steady light (None), gives every symbol
-    of the patterns on ``drives`` the same share: a mean over the symbols is then a mean
-    over the light. ``drives`` are (generator, channel) pairs, whose patterns have to
-    change together."""
-    paces = {(gen, gen.pace(ch)) for gen, ch in drives if not gen.is_static(ch)}
-    if len(paces) != 1:
-        return False
-    gen, pace = paces.pop()
-    if pace is None or period is None or gen.trigger == "free":
-        return pace is not None
-    pulses = 1 / (period * pace[0])  # per symbol
-    return round(pulses) >= 1 and math.isclose(pulses, round(pulses))
+def waveform_of(gen, channel: str) -> np.ndarray:
+    """One period of a source's output, for averages and limits, or 1 ms of a source
+    that has no ``waveform()``, such as noise."""
+    if hasattr(gen, "waveform"):
+        return gen.waveform(channel)
+    gen.start(np.random.default_rng(0))
+    return gen.voltage(channel, (np.arange(20_000) + 0.5) / 20_000 * 1e-3)
 
 
 class _Modulator(FiberConnectors, Component):
@@ -114,7 +108,7 @@ class _Modulator(FiberConnectors, Component):
         v = (
             gen.static_voltage(ch)
             if gen.is_static(ch)
-            else float(np.mean(gen.waveform(ch)))
+            else float(np.mean(waveform_of(gen, ch)))
         )
         return v * self.bias_scale()
 
@@ -154,20 +148,12 @@ class _Modulator(FiberConnectors, Component):
         else:
             rf = self._source("rf")
             swing = (
-                rf[0].waveform(rf[1])
+                waveform_of(rf[0], rf[1])
                 if rf is not None and not rf[0].is_static(rf[1])
                 else np.array([self._port_static("rf")])
             )
             v = swing + self.bias_voltage()
         return float(np.mean(np.abs(self.response(v)) ** 2))
-
-    def mean_is_exact(self, period: float | None) -> bool:
-        """Whether ``mean_factor()`` is exact for light of this ``period`` [s], or for
-        steady light (None): only patterns on the RF inputs vary, and every symbol gets
-        the same share of the light. For any other drive it is an estimate."""
-        bias = [src for p in self.bias_ports if (src := self._source(p)) is not None]
-        steady = all(gen.is_static(ch) for gen, ch in bias)
-        return steady and _equal_shares(self.drivers(), period)
 
     def scatter(self, port, wavelength):
         other = self.ports["p2"] if port.name == "p1" else self.ports["p1"]
@@ -202,10 +188,6 @@ class PhaseModulator(_Modulator):
 
     def response(self, volts):
         return np.exp(1j * np.pi * np.asarray(volts, dtype=float) / self.v_pi)
-
-    def mean_factor(self) -> float:
-        """1: a phase modulator turns the field and leaves its power."""
-        return 1.0
 
     def voltage_for(self, phase):
         """rf voltage giving a phase shift of ``phase`` radians on top of the bias."""
@@ -484,7 +466,7 @@ class IQModulator(_Modulator):
         return (
             np.array([gen.static_voltage(ch)])
             if gen.is_static(ch)
-            else np.asarray(gen.waveform(ch), dtype=float)
+            else np.asarray(waveform_of(gen, ch), dtype=float)
         )
 
     def static_voltage(self) -> float:
@@ -573,7 +555,7 @@ class _SwitchRoute:
     """One of the two routes through an :class:`OpticalSwitch`, as the engine sees it: a
     time-dependent amplitude factor driven by the switch's control input (same contract
     as a modulator: ``factor``, ``response``, ``is_static``, ``static_voltage``,
-    ``static_factor``, ``mean_factor``, ``mean_is_exact``, ``drivers``)."""
+    ``static_factor``, ``mean_factor``, ``drivers``)."""
 
     def __init__(self, switch: OpticalSwitch, crossed: bool):
         self.switch, self.crossed = switch, crossed
@@ -603,9 +585,6 @@ class _SwitchRoute:
     @kept
     def mean_factor(self) -> float:
         return float(np.mean(np.abs(self.response(self.switch.drive_samples())) ** 2))
-
-    def mean_is_exact(self, period: float | None) -> bool:
-        return _equal_shares(self.drivers(), period)
 
     def __repr__(self):
         return f"<{self.switch.name} {'cross' if self.crossed else 'bar'} route>"
@@ -695,7 +674,7 @@ class OpticalSwitch(FiberConnectors, Component):
         src = self._source()
         if src is None or src[0].is_static(src[1]):
             return np.array([self.static_voltage()])
-        return np.asarray(src[0].waveform(src[1]), dtype=float)
+        return np.asarray(waveform_of(src[0], src[1]), dtype=float)
 
     # ---- routing ---------------------------------------------------------------------
     def crossed(self, volts) -> np.ndarray:

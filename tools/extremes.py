@@ -1841,6 +1841,44 @@ def meter_light(mode, pulse, arms, detuning):
     yield absolute("sum of the two fringes", 0, abs(steady + moving), 0.06, "", sigma)
 
 
+@grid(
+    "meter.driven",
+    mode=("cw", "pulsed", "pulsed, random phase", "sine", "ook"),
+    pulse=(10e-12, 440e-12),
+    drive=(150.0, 1e6, 1e9, 33.3e9),
+    average=((1e-4, 1e-10), (1e-4, 5e-5), (0.1, 1e-6), (100.0, 5e-5)),
+    extinction=(10.0, 80.0),
+)
+def meter_driven(mode, pulse, drive, average, extinction):
+    """Light behind a modulator that a sine opens and shuts, with the bench's averaging
+    time and time bin at the ends of their ranges: half of the light, by the error that
+    the reading claims. What is slower than the averaging time shows as it is now."""
+    time, bin_ = average
+    if mode in ("cw", "sine", "ook") and pulse != 10e-12 or drive * time < 10:
+        return
+    laser = Laser(mode=mode.partition(",")[0], rep_rate=1e9, pulse_width=pulse)
+    laser.set(power_dbm=0.0, linewidth=0.0, mod_depth=1.0, duty=0.3)
+    laser.phase_randomized = "random" in mode
+    im = IntensityModulator(v_pi=4.0, extinction_db=extinction, insertion_loss_db=0.0)
+    fg, meter = ArbitraryWaveformGenerator(), PowerMeter()
+    bench = Setup("driven", seed=1)
+    bench << laser >> im >> meter
+    fg.set(ch1_shape="sine", ch1_freq=drive, ch1_vpp=4.0, ch1_offset=2.0)
+    fg.ch1 >> im.rf
+    bench.averaging_time, bench.time_bin = time, bin_
+    half = 0.5  # at quadrature, for any extinction
+    if mode in ("sine", "ook") and drive == laser.rep_rate:  # it keeps step with these
+        cycle = 2 * math.pi * (np.arange(3000) + 0.5) / 3000
+        own = 1 + np.sin(cycle) if mode == "sine" else (cycle < 0.6 * math.pi) / 0.3
+        contrast = math.tanh(extinction / 20 * math.log(10))
+        half -= contrast / 2 * np.mean(own * np.sin(math.pi / 2 * np.sin(cycle)))
+    light = 1e-3 * 10 ** -(2 * 0.6002 / 10)  # behind two cords
+    reading = read(meter).power
+    yield absolute("reading", light * half, reading, 1e-4 * light, "W", reading.error)
+    if time / bin_ > 2:
+        yield at_most("claimed error", 0.1 * light, reading.error, "W")
+
+
 # ---- room ----------------------------------------------------------------------------
 @grid(
     "room.fiber",

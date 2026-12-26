@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from scipy.special import erf, ndtri
+from scipy.special import erf
 
 from .core import Component, FiberConnectors, Param
 from .units import COMMON_WAVELENGTHS, dbm_to_w, fmt_si, photon_energy, seq125
@@ -172,15 +172,6 @@ class Laser(FiberConnectors, Component):
         return min(self.pulse_width, 0.45 / self.rep_rate) / _FWHM
 
     @property
-    def pulses_apart(self) -> bool:
-        """Whether the light comes in pulses clear of their neighbors, so that where two
-        paths meet, each pulse overlaps with one of the other path's at most. The
-        on-windows of ``ook`` are such pulses up to a duty cycle of ½."""
-        if self.mode == "ook":
-            return self.duty <= 0.5
-        return self.mode == "pulsed" and self.sigma < 1 / self.rep_rate / 20
-
-    @property
     def peak_power(self) -> float:
         P = self.power
         return {
@@ -257,7 +248,7 @@ class Laser(FiberConnectors, Component):
         if self.mode == "ook":
             d, x = self.duty, tau / T
             return (np.maximum(d - x, 0.0) + np.maximum(d - 1 + x, 0.0)) / d
-        if self.pulses_apart:
+        if self.mode == "pulsed" and self.sigma < T / 20:  # clear of their neighbors
             r = tau if random else np.minimum(tau, T - tau)
             return np.exp(-(r**2) / (8 * self.sigma**2))
         # a sine, or pulses that run into one another: the autocorrelation of one period,
@@ -268,15 +259,6 @@ class Laser(FiberConnectors, Component):
         r = np.fft.irfft(np.abs(np.fft.rfft(a, size)) ** 2, size)
         r = np.append(r[:n], 0.0 if random else r[0]) / (r[0] or 1.0)
         return np.interp(tau, np.arange(n + 1) * T / n, r)
-
-    def within_pulse(self, share: np.ndarray, apart: float = 0.0) -> np.ndarray:
-        """When ``share`` (0 … 1) of a pulse's light has left, from the pulse's time k/f
-        on [s]. For two pulses ``apart`` in time, the same for the light with which they
-        overlap, from halfway between them on. For ``pulses_apart`` only."""
-        if self.mode == "ook":
-            apart = abs(apart)
-            return apart / 2 + share * (self.duty / self.rep_rate - apart)
-        return self.sigma * ndtri(share)  # two Gaussians multiply to one as wide
 
     def _pulse_cum(self, x: np.ndarray) -> np.ndarray:
         """Number of Gaussian pulses (centered on k/f) emitted before time x, up to a
