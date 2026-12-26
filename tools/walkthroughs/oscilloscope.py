@@ -10,7 +10,7 @@ from scipy.signal import lfilter
 
 from phoq import Laser, Oscilloscope, Photodiode, Setup
 from phoq import instruments as I
-from phoq.engine import driving_generators, synthesize, trace
+from phoq.engine import synthesize, trace
 
 SEED = 11
 REFS = {
@@ -98,7 +98,6 @@ def capture() -> dict:
     t_sim, width, at = I._time_grid(t0, total, dt, bins, ahead)
     assert width == dts and at == slice(warm, None, k)
     fields = synthesize(net, set(dets), t_sim, dts, rng)
-    started = driving_generators(net, dets)
     popt = sum(np.abs(E) ** 2 for E in fields[pd].values())
     raw = pd.detect(fields[pd], dts, rng, t_sim.size)
     fe = osc._front_end(raw, dts)
@@ -204,7 +203,6 @@ def capture() -> dict:
             "meas": {key: (None if v is None else float(v)) for key, v in meas.items()},
             "codes_min": int(codes.min()),
             "codes_max": int(codes.max()),
-            "n_started": len(started),
             "edge_search": I.EDGE_SEARCH,
             "spent": spent,
             "room": room,

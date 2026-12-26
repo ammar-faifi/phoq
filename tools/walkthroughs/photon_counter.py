@@ -77,11 +77,13 @@ def capture() -> dict:
     nbar_all = {ch: np.zeros(cnt.slots) for ch in inputs}
     u_all = {ch: np.zeros(cnt.slots) for ch in inputs}
     raw_all = {ch: np.zeros(cnt.slots, dtype=bool) for ch in inputs}
-    blind_log = []
+    blind_log, carry = [], {}
     for a in range(0, cnt.slots, step):
         b = min(cnt.slots, a + step)
         t = shift + (first + np.arange(a, b)) * dt - dt / 2
-        fields = synthesize(net, set(inputs.values()), t, dt / m, rng, offsets)
+        fields = synthesize(
+            net, set(inputs.values()), t, dt / m, rng, offsets, carry=carry
+        )
         for ch, d in inputs.items():  # SinglePhotonDetector.detect, line by line
             nbar = d.photons(fields[d], dt / m, (b - a) * m, weighted=True)
             p = d.click_probability(nbar, dt)

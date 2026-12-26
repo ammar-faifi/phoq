@@ -61,13 +61,13 @@ ANCHORS = {
     "traced": ("trace", "if setup.room is not None:", "_mark_room(setup, net)", 0),
     "held": ("_mark_room", "if setup._held is not None:", "setup._room_traces =", 0),
     "marks": ("_mark_room", "ref, warm = setup._room_traces", "a1 - a0 for", 1),
-    "grid": ("synthesize", "out = {d: {} for d in detectors}", "gen.start(rng)", 0),
+    "grid": ("synthesize", "out = {d: {} for d in detectors}", "run_on(gen, rng", 0),
     "motion": ("_room_motion", "if net.room is None:", "return setup.room.", 0),
-    "slide": ("synthesize", "start = t[0] if carry is None", "p.delay_per_kelvin", 1),
+    "slide": ("synthesize", "warming = _room_motion(", "p.delay_per_kelvin", 1),
     "emit": ("synthesize", "delays = np.array(", "mid = emit + dt / 2", 0),
     "field": (
         "synthesize",
-        "phase = src.phase(mid, rng) if carry is None",
+        "field_ = src.envelope(emit, dt)",
         "field_ = field_ * noise",
         0,
     ),
@@ -279,7 +279,7 @@ def capture() -> dict:
         gen.start(rng)
     # _room_motion(): the record's first sample at the lab clock
     warming = room.temperatures_at(setup.clock + (t - t[0])) - net.room
-    assert np.array_equal(warming, E._room_motion(net, [pd], t, t[0]))
+    assert np.array_equal(warming, E._room_motion(net, [pd], t, {}))
     assert warming[-1] > 0, "the page's text wants the room warming over the record"
     slide = np.array([path.delay_per_kelvin])[:, None] * warming
     delays = np.array([path.delay])

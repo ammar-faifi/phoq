@@ -253,6 +253,7 @@ class Averager:
             # the clock's last 1024 s: later, a double can't hold a time to a picosecond
             t = np.arange(looks) + self.rng.random(looks)
             t = self.at % 1024 + t * setup.time_bin
+            carry = {"start": (0.0, self.at - self.at % 1024)}  # t = 0 in lab time
             light = synthesize(
                 net,
                 detectors,
@@ -260,6 +261,7 @@ class Averager:
                 np.full(looks, LOOK),
                 self.rng,
                 noise_bin=looks * setup.time_bin,
+                carry=carry,
             )
             for d, fields in light.items():
                 for key, field_ in fields.items():
@@ -438,16 +440,18 @@ def _mark_room(setup: Setup, net: Network) -> None:
             )
 
 
-def _room_motion(net: Network, detectors, t: np.ndarray, start: float):
+def _room_motion(net: Network, detectors, t: np.ndarray, carry: dict):
     """How far the room is above the temperature the network was traced at [K], at
-    each time of ``t``: the record's ``start`` sits at the lab clock. None when the
-    room holds still over the record."""
+    each time of ``t``: the record's first sample sits at the lab clock. ``carry`` keeps
+    the two together, for the clock may move on before the record's next call. None when
+    the room holds still over the record."""
     if net.room is None:
         return None
     setup = next(iter(detectors)).setup if detectors else None
     if setup is None or setup.room is None or not setup.room.moving():
         return None
-    return setup.room.temperatures_at(setup.clock + (t - start)) - net.room
+    first, clock = carry.setdefault("start", (t[0], setup.clock))
+    return setup.room.temperatures_at(clock + (t - first)) - net.room
 
 
 def _sites(before: tuple | None, here: str, open_port: str | None = None) -> tuple:
@@ -494,7 +498,6 @@ def synthesize(
     dt: float,
     rng: np.random.Generator,
     offsets: dict | None = None,
-    restart: bool = True,
     noise_bin: float | None = None,
     carry: dict | None = None,
 ) -> dict:
@@ -506,12 +509,11 @@ def synthesize(
     (a time tagger's channel delay). All detectors still share one phase walk per laser,
     so their fields stay correlated.
 
-    The generators that drive a modulator start, as at the beginning of an acquisition:
-    a free-running one at a random point. ``restart`` False keeps their clocks from the
-    last start instead, for signal that belongs to the same acquisition.
-
-    ``carry``, a dict that starts empty and goes with every call, makes the calls pieces
-    of one record: the lasers' phases and a moving room run on from each to the next.
+    A call is a record of its own: the generators that drive a modulator start, a
+    free-running one at a random point, each laser gets a new phase walk, and a moving
+    room is at the lab clock at ``t[0]``. For a record that takes several calls, pass
+    one ``carry``, a dict that starts empty, to all of them. It keeps what runs on from
+    each to the next: the generators (:func:`run_on`), the phases and the room.
 
     ``noise_bin`` averages the lasers' intensity noise over bins of that length instead
     of ``dt``. White noise has no size without a bin, and clips in very short ones.
@@ -525,13 +527,12 @@ def synthesize(
     for d in detectors:
         for p in net.paths.get(d, []):
             by_source[p.source].append((d, p))
-    if restart:
-        # in one order: each draws from rng, and one seed gives one record
-        for gen in sorted(driving_generators(net, detectors), key=lambda gen: gen.name):
-            gen.start(rng)
+    carry = {} if carry is None else carry
+    # in one order: each draws from rng, and one seed gives one record
+    for gen in sorted(driving_generators(net, detectors), key=lambda gen: gen.name):
+        run_on(gen, rng, carry)
     offsets = offsets or {}
-    start = t[0] if carry is None else carry.setdefault("start", t[0])
-    warming = _room_motion(net, detectors, t, start)
+    warming = _room_motion(net, detectors, t, carry)
     for src, items in by_source.items():
         # what the room adds to each path's delay over the record: 0 if it holds still
         slide = (
@@ -543,8 +544,7 @@ def synthesize(
         # emission time at the start of a bin
         emit = t[None, :] - delays[:, None] - slide
         mid = emit + dt / 2  # …and at its center (pulse k sits at k/f)
-        phase = src.phase(mid, rng) if carry is None else _go_on(src, mid, rng, carry)
-        field_ = src.envelope(emit, dt) * np.exp(1j * phase)
+        field_ = src.envelope(emit, dt) * np.exp(1j * _phase(src, mid, rng, carry))
         # the laser's intensity noise above the shot noise limit, if any
         noise = src.intensity_factor(emit, noise_bin or dt, rng)
         if noise is not None:
@@ -567,16 +567,32 @@ def synthesize(
     return out
 
 
-def _go_on(src, t: np.ndarray, rng, carry: dict) -> np.ndarray:
-    """The phase of ``src`` at the times ``t``, from where the last call with the same
-    ``carry`` left it: read there again as well, and shifted to the old value."""
-    end = t.max()
-    left, was = carry.get(src, (end, None))
-    phase = src.phase(np.append(t.ravel(), (left, end)), rng)
-    if was is not None:
-        phase = phase + was - phase[-2]
-    carry[src] = end, phase[-1]
-    return phase[:-2].reshape(t.shape)
+def _phase(src, t: np.ndarray, rng, carry: dict) -> np.ndarray:
+    """The phase of ``src`` at the times ``t``. In a record that takes several calls it
+    goes on from where the last one left it."""
+    phase = np.broadcast_to(src.phase(t, rng), t.shape)
+    if src in carry:
+        left, was = carry[src]
+        near = np.argmin(np.abs(t - left))
+        # The step from there to here has a random stream of its own, seeded by the old
+        # phase, so that it changes nothing where no two lasers interfere.
+        own = np.random.default_rng(int(np.float64(was).view(np.uint64)))
+        then, now = np.broadcast_to(src.phase(np.array([left, t.flat[near]]), own), 2)
+        phase = phase + (was + now - then - phase.flat[near])
+    last = np.argmax(t)
+    carry[src] = t.flat[last], phase.flat[last]
+    return phase
+
+
+def run_on(gen, rng, carry: dict) -> None:
+    """Start the generator ``gen`` for a record, or let it run on in one that ``carry``
+    comes from. Another instrument may have started it since, for a record of its own,
+    so what its ``start()`` set is kept in ``carry``."""
+    if gen not in carry:
+        before = dict(vars(gen))
+        gen.start(rng)
+        carry[gen] = {k: v for k, v in vars(gen).items() if before.get(k) is not v}
+    vars(gen).update(carry[gen])
 
 
 def driving_generators(net: Network, detectors) -> set:

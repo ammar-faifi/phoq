@@ -61,15 +61,18 @@ computes $m$ times as many points, and the detector adds their photons.
 **Within a chunk.** All channels are synthesized together, so they share the lasers' phase walks
 and a generator's pattern: coincidences and interference between channels are physical.
 
-**At a cut.** Everything stochastic in `synthesize` is drawn again:
+**At a cut.** The record goes on, so what moves on the bench crosses the cut:
 
-- the lasers' phase walks;
-- a free-running generator's start time.
+- the lasers' phases, whose walks go on from where they were. A beat between two lasers keeps its
+  phase through the whole record;
+- the generators, also a free-running one, which starts once per record;
+- the room's temperature, in the record's own time;
+- the detector's dead time (section 4).
 
-An aligned generator indexes its pattern by emission time and carries straight on, so intensity
-patterns do not notice the cut. An interferometer read through the counter does: its phase is
-re-drawn once per chunk, one bin in a million. The only state that does cross a cut is the
-detector's dead time (section 4).
+`synthesize` keeps the first three in `carry`, a dict that `acquire` hands to every chunk
+([engine.md](engine.md#5-synthesize-paths-on-a-time-grid), "A record in several calls"). Only where a
+laser's light takes paths of different length is its phase over the difference drawn anew: behind a
+delay of 1 ns, that is one bin in a million.
 
 ## 3. From fields to clicks
 
@@ -310,7 +313,8 @@ statistics depend on the clicks. In the clock example:
 
 An acquisition holds at most 10⁸ bins. `clock_sync.build` splits longer records into acquisitions
 taken back to back, and `record` joins their time stamps. Section 4's carry keeps the detector dead
-across the joins, so the result is one continuous record.
+across the joins, so the clicks are one continuous record. The lasers' phases are new in each
+acquisition, which this bench, with one laser and no interferometer, does not notice.
 
 ## 7. What the counter leaves out
 
@@ -320,5 +324,5 @@ across the joins, so the result is one continuous record.
 - No detector afterpulsing, twilight events or gating; the dead time is non-paralyzable. The
   detector's timing jitter is a Gaussian, 0 by default.
 - One click per bin and channel: two photons in one bin are one click.
-- A chunk boundary re-draws the lasers' phase walks and a free-running generator's start time
-  (section 2). Only the dead time carries across.
+- Each acquisition is a record of its own, with new laser phases and a new start of a free-running
+  generator. Only the dead time carries across, if it starts where the last one ended.

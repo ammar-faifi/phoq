@@ -1226,9 +1226,9 @@ sweep, and a single-photon detector stays dead after the click that triggered. T
 from the edge as `EDGE_SEARCH` again reaches, 26 µs at the default settings up to 400 ns/div but
 about 5 µs at 8 GHz and 50 GS/s, and can make a sweep take up to about twice as long as an
 untriggered one at H-pos 0. Further out, the record is simulated on its own, from H-pos after
-the trigger instant: a pulse train or an AWG's pattern still sits where it should, but noise and
-the laser's phase are drawn anew, and a detector's dead time does not carry over from the click
-that triggered. The display marks the trigger instant with a triangle at the top and, for edge
+the trigger instant: a pulse train, an AWG's pattern or a beat note still sits where it should, but
+noise is drawn anew, and a detector's dead time does not carry over from the click that triggered.
+The display marks the trigger instant with a triangle at the top and, for edge
 mode, the level with a "T" arrow on the right edge. **Single shot** (`arm()`, `single()`, the
 SINGLE button) waits for the first trigger, keeps that one record and stops.
 

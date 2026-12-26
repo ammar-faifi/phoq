@@ -50,7 +50,8 @@ and implements whichever of these contracts apply:
 What is a function of time here is asked for any moments, in any order: by the scope in bins of
 different lengths, by the power meter for single moments (section 8). A part has to work its answer
 out from the time alone, never from the sample before; `tests/test_power_meter.py` asks phoq's own
-parts that way.
+parts that way. What a source draws in `start()` it has to keep in attributes: another instrument may
+start it in the middle of a record, and the record then puts them back (section 5).
 
 A `Transfer(port, amp, delay, mod)` says: light that entered through one port leaves through
 `port`, multiplied by the complex amplitude `amp`, after `delay` seconds, and, if `mod` is set,
@@ -324,7 +325,7 @@ decides the rest:
   detector (section 6); the analyzer keeps a sweep under 4 million
   samples after decimation, and the photon counter synthesizes a million bins at a time by default.
 
-`synthesize(net, detectors, t, dt, rng, offsets=None, restart=True, carry=None)` returns, for each
+`synthesize(net, detectors, t, dt, rng, offsets=None, noise_bin=None, carry=None)` returns, for each
 requested detector, a dict wavelength → complex field array on the grid `t` (bin starts, with `dt`
 their width: one number, or one per bin), in √W; for a detector with several optical inputs (the
 balanced detector) the keys are (input port,
@@ -334,15 +335,12 @@ lasers' phase walks with the others:
 
 1. **Start the generators** that drive any modulator on those paths (`start(rng)`); a free-running
    generator draws a random epoch here, and one with `jitter` a new realization of its edges' time
-   errors. `restart=False` skips this and keeps their clocks from the last start, for signal that
-   belongs to the same acquisition: an oscilloscope record that `h_position` puts beyond its edge
-   trigger's stretch, or the next piece of a record that is simulated in pieces.
+   errors.
 2. **Group paths by laser.** For a laser with paths of delays $\tau_j$ to detectors with grid
    offsets $o_j$, the emission times are `emit = t + oⱼ − τⱼ` (bin starts) and `mid = emit + dt/2`
    (bin centers).
 3. **One envelope and one phase call per laser**, over all its paths at once:
    `envelope(emit, dt) · exp(i·phase(mid, rng))`. Every path of that laser shares the realization.
-   For a record in pieces, `carry` hands each laser's phase on from one call to the next.
 4. **Per path**, multiply by `amp`, then by each modulator's factor at the moment the light passes
    it: `mod.factor(t_mod = mid + at, t_emit = mid)`. The emission time is passed too, because a
    generator on the *aligned* time base indexes its pattern by emission time, so pattern symbol $k$
@@ -350,6 +348,22 @@ lasers' phase walks with the others:
 5. **Sum the paths of one wavelength coherently.** Different wavelengths stay separate keys and
    add in power at the detector. Two lasers at the same wavelength interfere and beat at their
    `detuning` difference.
+
+**A record in several calls.** Some records take more than one call: a photon counter's in chunks, a
+slow click sweep in pieces, and a scope's sweep that searches for its edge in several stretches. Each
+is still one record, so what moves on the bench runs on. One `carry`, a dict that starts empty, goes
+with every call of the record and keeps:
+
+- **the generators:** started in the first call, they run on in the others (`run_on()`), even if
+  another instrument has started them since for a record of its own;
+- **the lasers' phases:** each walk goes on from where the last call left it (`_phase()`). The random
+  step in between comes from a stream of its own, so the clicks of a record in which no two lasers
+  interfere do not depend on it;
+- **the room:** the record's first sample sits at the lab clock, and the room's time runs from there
+  (`_room_motion()`), even if the lab clock moves on while the record is simulated.
+
+A call without a `carry` is a record of its own. So is each stretch of a power meter's looks, but it
+says when in lab time it begins (`carry["start"]`), so that a moving room goes on through them.
 
 **Why bin centers.** Phases and modulator voltages are evaluated at the bin center. Pulses and
 pattern symbols are centered on $k/f$; evaluating at bin starts would put many samples exactly on a
@@ -460,12 +474,13 @@ fast: of 96 random benches at 100 ms/div, 22 were more than 5 % off, all but one
 are longer than a click pulse or a quarter of the dead time (`report_warnings()`).
 
 Long records are simulated in pieces of 100 000 bins (`PIECE`), so they take little memory. Dead
-time, pulses and jitter run on from piece to piece (`ClickOutput`), and so do the front end and the
-lasers' phases. In the lab, all sweeps together work for 50 ms per frame and go on in the next one, so
-the lab stays responsive while a slow trace is on its way. If you change the bench meanwhile, the sweep
-starts again, for other parts' settings only once: a protocol, which loads new patterns with every
-block, would otherwise never let it finish. Such a trace may show the change halfway, as on a real
-scope. A channel's scale and offset, which matter only at the end, never start it again.
+time, pulses and jitter run on from piece to piece (`ClickOutput`), and so do the front end and all
+that moves on the bench (section 5). In the lab, all sweeps together work for 50 ms per frame and go
+on in the next one, so the lab stays responsive while a slow trace is on its way. If you change the
+bench meanwhile, the sweep starts again, for other parts' settings only once: a protocol, which loads
+new patterns with every block, would otherwise never let it finish. Such a trace may show the change
+halfway, as on a real scope. A channel's scale and offset, which matter only at the end, never start
+it again.
 
 **A detector of your own** works on every time base. A subclass whose `detect()` adds afterpulsing,
 say, or whose `waveform()` draws another pulse is used as it is. Its `detect()` has to take the same
@@ -523,9 +538,9 @@ acquisitions are independent records, not consecutive pieces of one record.
   [before | searched | after], long enough to hold the record wherever `h_position` puts it, so
   the record belongs to the realization that triggered; that extra is left out of the wait's
   count, and allowed up to another `EDGE_SEARCH` points. Further out, once the edge is found, the
-  record is simulated as a stretch of its own from `h_position` − 5 div after it, with
-  `synthesize(..., restart=False)` keeping the generators' clocks, but new noise, laser phase and
-  detector state. Single shot (`arm()`, `single()`) keeps the first triggered record.
+  record is simulated as a stretch of its own from `h_position` − 5 div after it. The generators, the
+  lasers' phases and the room run on to it (section 5), but its noise and the detectors' state are
+  new. Single shot (`arm()`, `single()`) keeps the first triggered record.
 - **Measurements.** Mean, extremes, peak-to-peak and RMS on every sample; frequency from hysteretic
   mid-level crossings, or from the FFT peak when the trace is coarsely sampled, if that peak makes
   two or more cycles in the record. A single pulse or edge reads none, as on a real scope; noise
@@ -553,7 +568,8 @@ acquisitions are independent records, not consecutive pieces of one record.
 - **Chunks.** Long records are synthesized in chunks of `chunk` bins (one million by default;
   `chunk` divided by $m$ with sub-bins). A detector that clicked near the end of a chunk stays dead
   into the next (`SinglePhotonDetector.detect(..., blind=)` and `blind_after()`), and into the next
-  acquisition when that starts where this one ended.
+  acquisition when that starts where this one ended. The generators, the lasers' phases and the room
+  run on from chunk to chunk (section 5).
 
 [photon-counter.md](photon-counter.md) walks through `acquire()` step by step and covers what a long
 dead time does to the clicks: how many there are, how a saturated detector strobes a clock, and how
@@ -664,8 +680,8 @@ scope does, and knows nothing of lasers, modulators, pulses or patterns.
   only to 30 %. The error is at least what one look at all the light sent there would add. As with
   counts, seeing nothing does not mean that there is nothing: flashes that no look has met read
   "0 ± 871 µW", not zero.
-- **Slow changes.** The looks begin at the lab clock, so what is slower than the averaging time shows
-  as it is now, as on a real meter.
+- **Slow changes.** The looks begin at the lab clock and go on through the averaging time, and so
+  does a moving room. What is slower than the averaging time shows as it is now, as on a real meter.
 - **Kept until something changes.** The bench keeps the mean, and any change starts it again. The
   random moments are the same every time, so a sweep gives a smooth curve, whose points share one
   error. In the lab a frame looks for 10 ms (`LOOKING`) and goes on where the last one stopped. The
@@ -774,9 +790,9 @@ on 150 benches more with free-running generators.
 
 - Oscilloscope: the ADC quantizes ideally (no non-linearity or interleaving errors); no trigger
   jitter or holdoff, equivalent-time sampling or probe loading. An edge-triggered record that
-  `h_position` puts more than `EDGE_SEARCH` points from its edge is a stretch of its own: the
-  laser's pulse times and the generators' clocks carry over, its noise, laser phase and detector
-  dead time do not. On slow time bases (section 5), light that changes faster than an output can
+  `h_position` puts more than `EDGE_SEARCH` points from its edge is a stretch of its own: the light
+  runs on, but its noise is new, and a detector is no longer dead from the click that triggered. On
+  slow time bases (section 5), light that changes faster than an output can
   follow is not averaged in full: a wide bin reads a beat's phase and a modulator's drive at its
   center only. An output much slower than the light then shows too much ripple. With samples 500 ns
   apart, a balanced detector's 1 MHz monitor shows a 20 MHz beat as 27 % of its level instead of
@@ -796,10 +812,13 @@ on 150 benches more with free-running generators.
 
 **Time and statistics**
 
-- Each acquisition, and each photon-counter chunk, draws a new laser phase walk: consecutive
-  records are statistically independent, not continuous in phase. The pieces of a long record with a
-  single-photon detector share one walk (section 6), except for light that is still in the longer
-  arm of an interferometer when a piece ends.
+- Each acquisition draws a new laser phase walk: consecutive records are statistically independent,
+  not continuous in phase. A record in several calls (section 5) has one walk, with one exception:
+  where a laser's light takes paths of different length, its phase over the difference is drawn anew
+  at the end of each call.
+- A mean power that has a formula (section 8) takes the room as it is at the lab clock. In a room
+  that moves an interferometer by a fringe within the averaging time, a real power meter reads the
+  mean.
 - The time grid's cost is samples × paths. Long records with many paths, or a narrow RBW over a wide
   span, are slow. On a slow time base the scope takes about 40 ms per sweep for a photodiode at the
   default 20 000 points, 0.3 s for all three outputs of a balanced detector, and ten times as long
