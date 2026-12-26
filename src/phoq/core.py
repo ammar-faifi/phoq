@@ -532,19 +532,22 @@ class Component(Arrows):
 def kept(read_out: Callable) -> Callable:
     """Decorates a part's read-out that is slow to compute, such as an average over every
     symbol of a loaded pattern. On a bench it is computed once and kept until anything
-    there changes: a setting, a pattern, a connection or the room's temperature."""
+    there changes: a setting, a pattern, a connection or the room's temperature. One
+    that takes arguments is kept for each set of them."""
     name = f"_kept_{read_out.__name__}"
 
     @wraps(read_out)
-    def get(self):
+    def get(self, *asked):
         if self.setup is None:
-            return read_out(self)
+            return read_out(self, *asked)
         now = (self.setup, self.setup.changes, self.setup.room_temperature())
-        then, value = vars(self).get(name, (None, None))
+        then, values = vars(self).get(name, (None, None))
         if then != now:
-            value = read_out(self)
-            vars(self)[name] = (now, value)
-        return value
+            values = {}
+            vars(self)[name] = (now, values)
+        if asked not in values:
+            values[asked] = read_out(self, *asked)
+        return values[asked]
 
     return get
 

@@ -40,9 +40,11 @@ and implements whichever of these contracts apply:
 | --- | --- | --- |
 | `scatter(port, λ) → [Transfer]` | everything light passes through | `trace()` |
 | `envelope(t, dt)`, `phase(t, rng)` | `Laser` | `synthesize()` |
-| `overlap(tau)` | `Laser` | `mean_powers()` |
-| `factor(t_mod, t_emit)`, `is_static()`, `static_factor()`, `mean_factor()`, `drivers()` | modulators, switch routes | `synthesize()`, `mean_powers()` |
+| `overlap(tau)`, `pulses_apart`, `within_pulse(share, apart)` | `Laser` | `mean_powers()` |
+| `factor(t_mod, t_emit)`, `is_static()`, `static_factor()`, `drivers()` | modulators, switch routes | `synthesize()`, `mean_powers()` |
+| `mean_factor()`, `mean_is_exact(period)` | modulators, switch routes | `mean_powers()` |
 | `voltage(ch, t_mod, t_emit)`, `start(rng)` | generators, DC supply | modulators, instruments |
+| `period(ch)`, `pace(ch)`, `every_start(spread)` | generators | `mean_powers()` |
 | `detect(fields, dt, rng, n)` | photodiode, balanced photodetector, single-photon detector | instruments |
 | `acquire(net, rng) → Result` | instruments | `Runner`, the lab server, `Experiment` |
 
@@ -571,8 +573,9 @@ wavelength directly from the paths:
 \bar P = P_\mathrm{laser}\Big[\sum_j |a_j|^2 + 2\sum_{j \lt k}\mathrm{Re}\big(a_j a_k^{*}\,\gamma(\tau_j - \tau_k)\big)\Big]
 ```
 
-summed over the paths of each laser (different lasers add in power), with the mutual coherence, a
-complex number (`coherence()`)
+summed over the paths of each laser to each input (different lasers add in power, and so does the
+light on a balanced detector's two inputs), with the mutual coherence, a complex number
+(`coherence()`)
 
 ```math
 \gamma(\tau) = e^{-\pi\Delta\nu|\tau|}\;e^{-2\pi i\,\delta f\,\tau}\;O(\tau), \qquad O(\tau) = \frac{\big\langle\sqrt{P(t)\,P(t-\tau)}\,\big\rangle}{P_\mathrm{laser}} .
@@ -590,15 +593,44 @@ when it meets itself $\tau$ later, with the period $T = 1/f$:
 | `pulsed`, phase-randomized | the same with $r = \tau$: a pulse interferes with itself only, so nothing is left a period away |
 | `sine` | the autocorrelation by FFT. Half a period out it is 0.81 at a modulation depth of 0.8, and $2/\pi = 0.64$ at 1 |
 
-Modulators enter with their exact complex factor when static, and with the square root of their
-mean power factor when driven. That mean runs over every symbol of a loaded pattern, so it is kept
-until anything in the setup changes (`kept()` in `core.py`). Two paths that pass driven modulators
-interfere only if they pass the same ones and have equal delays; otherwise they add in power. On an
-unbalanced Mach–Zehnder the steady state agrees
+On an unbalanced Mach–Zehnder the steady state agrees
 with the time average of synthesized fields: 0.1085 mW against 0.1091 ± 0.0016 mW with a 300 m arm
 ($\gamma = 0.63$ at 100 kHz), and 0.268 against 0.274 ± 0.003 mW with 3 km ($\gamma = 0.01$). On 600
 random benches of two unbalanced interferometers in a row, with any mode and offsets up to 5 GHz, it
 agrees to $10^{-4}$ of the laser's power.
+
+**Modulators** enter the amplitudes $a_j$ with their exact complex factor when static. When driven,
+they add the mean of what they do to the light on both paths (`driven_coherence()`):
+
+```math
+|a_j|^2 \to |a_j|^2\,\big\langle|M_j|^2\big\rangle, \qquad \gamma(\tau_j - \tau_k) \to \gamma(\tau_j - \tau_k)\,\big\langle M_j M_k^{*}\big\rangle .
+```
+
+$M_j$ is the product of the driven modulators' factors on path $j$, each read when the light passes
+it, with the same `factor()` as in `synthesize()`. So a train carved by a modulator interferes with
+itself one period later, pulses find the part of a sine they are locked to, and two modulators with
+one pattern are open together. The mean runs over the light:
+
+- **Pulses clear of their neighbors**, short ones ($\sigma$ below $T/20$) and the on-windows of `ook`
+  up to a duty cycle of ½, are read one by one, across their width. Each path is read in its own
+  pulses, so no moment falls into the dark. Two paths meet with the pulses that arrive nearest to each
+  other, and pulses that overlap in part are read where they overlap. That is done for the 64
+  strongest such pairs of paths (`MOST_PARTLY`); a bench with more has dozens of paths.
+- **Other light** is read at moments spread evenly in time, at least four in the shortest symbol,
+  cycle or pulse. The envelope goes into the mean there, in place of $O(\tau)$.
+- **How many.** The moments cover the time after which the drives and the pulses all repeat, once or
+  several times: about 33,000 on each path (`MOMENTS`), down to 4,000 when there are more than four
+  paths. A longer pattern is thinned out, and its interference is right to about 0.6 %. Its mean power
+  is still taken over every symbol, unless the light gives some a larger share than others or the
+  generator has a rise time or jitter (`mean_is_exact()`).
+- **What an acquisition leaves to chance**, the start of a free-running generator and the jitter of
+  its edges, takes all its values in a fixed order, so that a reading stands still.
+
+The mean is kept until anything in the setup changes (`kept()` in `core.py`). On 400 random benches of
+one or two interferometers, with any mode and waveform, on the *aligned* and *laser* time bases, and
+with modulators before the interferometers and inside them, it agrees with the time average of
+synthesized fields to $3\cdot 10^{-4}$ of the laser's power. With a block's patterns loaded, the
+detectors of the four protocol examples agree to 0.4 %.
 
 `mean_powers(detector, port)` restricts the sum to the paths that arrive at one input.
 `report(setup, net)` builds on it:
@@ -722,5 +754,6 @@ agrees to $10^{-4}$ of the laser's power.
   default 20 000 points, 0.3 s for all three outputs of a balanced detector, and ten times as long
   at 200 000 points. The analyzer widens the VBW (fewer records) and then coarsens the RBW to stay
   under 4 million samples per sweep.
-- `report()` is a steady-state estimate: it replaces driven modulators by their average and is not
-  meant to reproduce single-record fluctuations.
+- `report()` is a steady state: it averages the light over the drives and over what is left to
+  chance, and is not meant to reproduce single-record fluctuations. A drive of 1 Hz is averaged like
+  one of 1 GHz, where a real power meter would follow it.

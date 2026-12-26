@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import math
 import warnings
+from contextlib import contextmanager
 
 import numpy as np
 from scipy.special import ndtr, ndtri
@@ -20,6 +21,8 @@ DUTY_DOC = (
 )
 """The duty cycle's tooltip, the same on both outputs."""
 TRIGGERS = ("aligned", "laser", "free")
+LATEST_START = 1e-3
+"""The latest a free-running generator starts at random [s]."""
 
 
 def _edge_noise(key: int, edge: np.ndarray) -> np.ndarray:
@@ -229,9 +232,23 @@ class ArbitraryWaveformGenerator(Component):
     def start(self, rng: np.random.Generator) -> None:
         """Begin an acquisition: a free-running generator starts at a random point, and
         a jittering one gets a new realization of its edges' time errors."""
-        self._epoch = float(rng.uniform(0, 1e-3)) if self.trigger == "free" else 0.0
+        free = self.trigger == "free"
+        self._epoch = float(rng.uniform(0, LATEST_START)) if free else 0.0
         if self.jitter > 0:
             self._jitter_key = int(side_stream(rng).integers(1 << 62))
+
+    @contextmanager
+    def every_start(self, spread: np.ndarray):
+        """Within it the outputs read as after many starts, one per time asked for. A
+        free-running generator's are at ``spread`` (0 … 1) of ``LATEST_START``. The
+        steady state averages over them; an acquisition draws one (``start()``)."""
+        before = self._epoch, self._jitter_key
+        self._epoch = LATEST_START * spread if self.trigger == "free" else 0.0
+        self._jitter_key = 0
+        try:
+            yield
+        finally:
+            self._epoch, self._jitter_key = before
 
     def is_static(self, channel: str) -> bool:
         ch = self._check(channel)
@@ -257,6 +274,23 @@ class ArbitraryWaveformGenerator(Component):
         base = t_emit if (self.trigger == "aligned" and t_emit is not None) else t_mod
         tau = np.asarray(base, dtype=float) - getattr(self, f"{ch}_delay") - self._epoch
         return self._shape(ch, tau)
+
+    def period(self, channel: str) -> float:
+        """How long the output takes to repeat [s]: a cycle, or every symbol of a
+        pattern."""
+        ch = self._check(channel)
+        pat = self.patterns[ch] if getattr(self, f"{ch}_shape") == "pattern" else None
+        return (1 if pat is None else pat.size) / getattr(self, f"{ch}_freq")
+
+    def pace(self, channel: str) -> tuple[float, int, float] | None:
+        """The symbol rate, number of symbols and delay of a pattern, or None for any
+        other output: two outputs of one generator with the same pace change together.
+        None with a rise time or jitter too, when a symbol is not all one level."""
+        ch = self._check(channel)
+        pat = self.patterns[ch] if getattr(self, f"{ch}_shape") == "pattern" else None
+        if pat is None or self.rise_time > 0 or self.jitter > 0:
+            return None
+        return getattr(self, f"{ch}_freq"), pat.size, getattr(self, f"{ch}_delay")
 
     def waveform(self, channel: str, n: int = 512) -> np.ndarray:
         """One period of the output (or every symbol of a pattern), for averaging and

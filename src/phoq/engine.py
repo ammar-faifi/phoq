@@ -15,11 +15,13 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
+from contextlib import ExitStack
 from dataclasses import dataclass, field
+from fractions import Fraction
 
 import numpy as np
 
-from .core import Setup
+from .core import Setup, kept
 from .detectors import (
     BalancedPhotodetector,
     Photodiode,
@@ -147,35 +149,198 @@ class Network:
     def mean_powers(self, detector, port: str | None = None) -> dict[float, float]:
         """Time-averaged optical power per wavelength at a detector.
 
-        Paths from the same laser interfere with the mutual coherence γ(Δτ)
-        (see :func:`coherence`); different lasers add in power. Time-varying modulation
-        is replaced by its average power factor, and keeps two paths coherent only when
-        both see the same modulators at Δτ = 0.
+        Paths from the same laser to the same input interfere with the mutual coherence
+        γ(Δτ) (see :func:`coherence`), and through driven modulators with what their
+        drives leave of it (:func:`driven_coherence`). Different lasers, and the inputs
+        of a balanced detector, add in power.
         """
-        # (laser, the driven modulators passed) → the paths that may interfere
+        # (laser, input) → its paths: amplitude, delay, driven modulators
         groups = defaultdict(list)
         for p in self.paths.get(detector, []):
             if port is not None and p.port != port:
                 continue
-            factor, dynamic = 1.0 + 0j, []
-            for mod, at in p.mods:
+            factor, driven = 1.0 + 0j, []
+            drifts = p.mod_drifts or (0.0,) * len(p.mods)
+            for (mod, at), drift in zip(p.mods, drifts, strict=True):
                 if mod.is_static():
                     factor *= mod.static_factor()
                 else:
-                    factor *= math.sqrt(mod.mean_factor())
-                    dynamic.append(id(mod))
-            groups[p.source, tuple(sorted(dynamic))].append((p.amp * factor, p.delay))
+                    driven.append((mod, at, drift))
+            path = (p.amp * factor, p.delay, tuple(driven))
+            groups[p.source, p.port].append(path)
         powers: dict[float, float] = defaultdict(float)
-        for (src, driven), paths in groups.items():
-            amp, delay = (np.array(x) for x in zip(*paths, strict=True))
+        for (src, _), paths in groups.items():
+            moving = any(driven for _, _, driven in paths)
+            if moving:  # strongest first, by 3 dB, so that two outputs list them alike
+                paths.sort(key=lambda path: round(-2 * math.log2(abs(path[0]) + 1e-30)))
+            amp = np.array([a for a, _, _ in paths])
+            delay = np.array([d for _, d, _ in paths])
             i, j = np.triu_indices(amp.size, 1)  # every pair once
-            tau = delay[i] - delay[j]
-            meet = amp[i] * amp[j].conj() * coherence(src, tau)
-            if driven:
-                meet = meet[np.abs(tau) <= 1e-15]
-            total = np.sum(np.abs(amp) ** 2) + 2 * np.sum(meet.real)
+            if moving:
+                ways = tuple((d - delay[0], driven) for _, d, driven in paths)
+                both = driven_coherence(src, ways)
+                own, meet = both.diagonal().real, both[i, j]
+            else:
+                own, meet = 1.0, coherence(src, delay[i] - delay[j])
+            meet = amp[i] * amp[j].conj() * meet
+            total = np.sum(np.abs(amp) ** 2 * own) + 2 * np.sum(meet.real)
             powers[src.wavelength] += max(float(total), 0.0) * src.power
         return dict(powers)
+
+
+MOMENTS = 1 << 15
+"""How many moments the steady state follows the light through driven modulators at, on
+each path. More than four paths share the work of four, down to an eighth each, so that
+stray light does not slow a reading down."""
+
+MOST_PARTLY = 64
+"""On how many pairs of paths, the strongest first, pulses that overlap in part are read
+where they overlap. A bench with more has dozens of paths; on the rest of them each
+pulse is read by itself, so that a reading does not hold the lab up."""
+
+ROOTS = tuple(math.sqrt(p) for p in (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37))
+"""Multiples of these, less their whole parts, fill 0 … 1 evenly and each in an order
+of its own."""
+
+
+def _spread(n: int, i: int) -> np.ndarray:
+    """``n`` numbers that fill 0 … 1 evenly, in an order of its own for each ``i``. They
+    stand in for random ones and are the same every time, so a reading does not
+    flicker."""
+    x = 0.5 + np.arange(n) * ROOTS[i % len(ROOTS)]
+    return x - np.floor(x)
+
+
+def _common_period(periods) -> float:
+    """The time after which all of ``periods`` [s] have come round together. If that
+    never happens, or so late that rounding would blur the shortest of them, a time when
+    they nearly do."""
+    whole = shortest = min(periods)
+    for period in sorted(periods):
+        most = min(10**6, max(1, int(1e12 * shortest / period)))
+        whole *= max(Fraction(period / whole).limit_denominator(most).numerator, 1)
+    return whole
+
+
+def _moments(src: Laser, paths: int, drives) -> np.ndarray:
+    """Many moments [s], spread evenly over the time after which the ``drives``, as
+    (generator, channel), and the laser's pulses repeat together, once or several times:
+    one for each pulse, or, for light that is not in separate pulses, four in the
+    shortest symbol, cycle or pulse. If that is too many, they are thinned out."""
+    most = max(MOMENTS * 4 // max(paths, 4), MOMENTS // 8)
+    cells = [1 / getattr(gen, f"{ch}_freq") for gen, ch in drives]  # symbols and cycles
+    if src.period is not None:
+        cells.append(src.period)
+    unit = src.period if src.pulses_apart else min(cells) / 4
+    whole = _common_period([*cells, *(gen.period(ch) for gen, ch in drives)])
+    once = round(whole / unit)
+    n = once * math.ceil(most / once) if once <= most else most
+    return (np.arange(n) + _spread(n, 0)) * max(once / n, 1.0) * unit
+
+
+def _let_through(src: Laser, driven: tuple, emit: np.ndarray, power=1.0) -> np.ndarray:
+    """What the driven modulators on a path make of the field of light that left the
+    laser at the times ``emit``, with the ``power`` it then had, 1 on average. Their
+    drives are read as :func:`synthesize` reads them. A pattern keeps the mean power of
+    all its symbols, however few of them these times meet."""
+    out = np.ones(emit.shape, complex)
+    for mod, at, drift in driven:
+        x = mod.factor(emit + at, emit + drift)
+        exact = getattr(mod, "mean_is_exact", None)  # a part of one's own may lack it
+        if exact is not None and exact(src.period):
+            seen = np.mean(power * np.abs(x) ** 2)
+            x = x * math.sqrt(mod.mean_factor() / seen) if seen else x
+        out *= x
+    return out
+
+
+@kept
+def driven_coherence(src: Laser, ways: tuple) -> np.ndarray:
+    """:func:`coherence` between every two of ``ways``, paths through driven modulators,
+    with what the drives do: the mean of E_j·E_k* over the power each would carry
+    without them. The diagonal is what each path's modulators let through.
+
+    The drives are read when the light passes each modulator, at many moments of the
+    time after which they and the laser's pulses repeat together (``MOMENTS``). A
+    pattern that fits is averaged over all its symbols. A longer one keeps its exact
+    mean power, and its interference is right to about 1/√MOMENTS, 0.6 %.
+
+    ``ways`` holds, for each path, the strongest first, its delay and the driven
+    modulators on it, each with the delay to it and what the room adds to that."""
+    lag = np.array([delay for delay, _ in ways])
+    drives = dict.fromkeys(
+        (gen, ch)
+        for _, driven in ways
+        for mod, _, _ in driven
+        for gen, ch in mod.drivers()
+        if not gen.is_static(ch)
+    )
+    moments = _moments(src, lag.size, drives)
+    with ExitStack() as starts:
+        for i, gen in enumerate(dict.fromkeys(gen for gen, _ in drives)):
+            starts.enter_context(gen.every_start(_spread(moments.size, 3 + i)))
+        if src.pulses_apart:
+            return _pulse_by_pulse(src, ways, lag, moments)
+        return _at_one_time(src, ways, lag, moments)
+
+
+def _pulse_by_pulse(src: Laser, ways, lag, moments) -> np.ndarray:
+    """:func:`driven_coherence` for light in pulses clear of their neighbors. Each path
+    is read in its own pulses, so that no moment falls between them; ``coherence()``
+    knows how much of two pulses overlaps."""
+    n, share, turns = moments.size, _spread(moments.size, 1), lag * src.rep_rate
+    # A slot of one period holds one pulse of each path. It starts in the widest gap
+    # between their arrivals, so that pulses that arrive together share a slot.
+    arrive = np.sort(turns % 1.0)
+    gap = np.diff(arrive, append=arrive[0] + 1.0)
+    slot = np.floor(turns - arrive[gap.argmax()] - gap.max() / 2)
+    pulse = np.floor(moments * src.rep_rate) - slot[:, None]
+
+    def passed(way: int, pulses, offset) -> np.ndarray:
+        return _let_through(src, ways[way][1], pulses * src.period + offset)
+
+    centered = src.within_pulse(share)
+    field = np.array([passed(j, p, centered) for j, p in enumerate(pulse)])
+    both = field @ field.conj().T / n
+    tau = lag[:, None] - lag
+    # Pulses that overlap in part, for most of the paths none: read them there.
+    nearest = np.rint(turns[:, None] - turns)
+    late = tau - nearest * src.period
+    width = np.ptp(src.within_pulse(np.array([0.1, 0.9])))
+    partly = (np.abs(late) > 0.005 * width) & (src.overlap(tau) > 1e-4)
+    for j, k in np.argwhere(np.triu(partly))[:MOST_PARTLY]:
+        half, there = late[j, k] / 2, src.within_pulse(share, late[j, k])
+        one = passed(j, pulse[j], there - half)
+        other = passed(k, pulse[j] + nearest[j, k], there + half)
+        both[j, k] = np.vdot(other, one) / n
+        both[k, j] = both[j, k].conjugate()
+    return both * coherence(src, tau)
+
+
+def _at_one_time(src: Laser, ways, lag, moments) -> np.ndarray:
+    """:func:`driven_coherence` for all other light: what arrives on every path at the
+    same moments, with the power it left the laser with."""
+    n, T = moments.size, src.period
+    emit = moments - lag[:, None]
+    light = np.ones((lag.size, 1))
+    if T is not None:
+        light = src.envelope(((emit / T + 0.5) % 1.0 - 0.5) * T, 1e-6 * T)
+        light = light / np.sqrt(np.mean(light**2, axis=1, keepdims=True))
+    field = light * np.array(
+        [
+            _let_through(src, driven, left, power)
+            for (_, driven), left, power in zip(ways, emit, light**2, strict=True)
+        ]
+    )
+    if src.mode == "pulsed" and src.phase_randomized:
+        field *= np.exp(2j * np.pi * np.rint(emit / T) * _spread(n, 2))
+    return field @ field.conj().T / n * _line(src, lag[:, None] - lag)
+
+
+def _line(src: Laser, tau) -> np.ndarray:
+    """What the laser's line alone does to :func:`coherence`."""
+    fade = -math.pi * src.linewidth * np.abs(tau)
+    return np.exp(fade - 2j * math.pi * src.detuning * np.asarray(tau))
 
 
 def coherence(src: Laser, tau) -> np.ndarray:
@@ -187,9 +352,7 @@ def coherence(src: Laser, tau) -> np.ndarray:
     with itself (:meth:`~phoq.Laser.overlap`). An offset δf of the laser's frequency
     (``detuning``) turns the phase between the two by ``−2π·δf·τ``, which moves the
     fringe."""
-    line = -math.pi * src.linewidth * np.abs(tau)
-    turn = -2j * math.pi * src.detuning * np.asarray(tau)
-    return src.overlap(tau) * np.exp(line + turn)
+    return src.overlap(tau) * _line(src, tau)
 
 
 def trace(setup: Setup) -> Network:

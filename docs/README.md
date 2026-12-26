@@ -512,7 +512,8 @@ detector dead time across records, and what long dead times do to the clicks.
 - **Steady-state report:** `phoq.report(setup)` gives mean powers, currents, open-connector
   emission and warnings. It uses the mutual coherence
   γ(Δτ) = exp(−πΔν|Δτ| − 2πi·δf·Δτ) × envelope overlap, with Δν the linewidth and δf the laser's
-  frequency offset ([engine.md](engine.md#8-the-steady-state-report-and-mean_powers)).
+  frequency offset, and averages driven modulators over their drives
+  ([engine.md](engine.md#8-the-steady-state-report-and-mean_powers)).
 - **Not modeled:** polarization, dispersion, nonlinearity, afterpulsing.
 
 ## Theory: modulators, delay lines, balanced detection and the instruments
@@ -598,11 +599,13 @@ emission time, so pulse $k$ meets symbol $k$ in whichever modulator the channel 
 the fiber length before it. The *laser* time base uses the time of arrival at the modulator minus
 `chN_delay` (you calibrate the delay), and *free* adds a random start each acquisition.
 
-**Steady-state report.** The live power read-outs use the time-averaged transmission
-$\langle T\rangle$ over one period of the drive (or over all symbols of a pattern) with the bias
-taken as DC; `IntensityModulator.info()` shows it. Paths through a time-varying modulator are
-treated as mutually incoherent in that report, which is only an approximation of the full
-time-domain synthesis used for the oscilloscope.
+**Steady-state report.** The live power read-outs average the light over whole periods of the
+drives (or over all symbols of a pattern). Each modulator acts on the light when it passes, as in the
+full time-domain synthesis used for the oscilloscope: paths through driven modulators interfere, and
+pulses find the voltage they meet. Patterns of more than 33,000 symbols are sampled, which gets their
+interference right to about 0.6 %. Their mean power stays exact, unless the generator has a rise time
+or jitter. `IntensityModulator.info()` shows the time-averaged transmission $\langle T\rangle$ of the
+modulator alone, with the bias taken as DC.
 
 ### IQ modulator
 
