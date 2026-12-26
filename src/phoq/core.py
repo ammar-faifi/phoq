@@ -486,6 +486,11 @@ class Component(Arrows):
         """Optical transfer: light entering ``port`` → list of outgoing Transfers."""
         return []
 
+    def report_warnings(self, net) -> list[str]:
+        """What this part wants the report to warn about on the traced bench ``net``,
+        one text each (:func:`phoq.engine.report`)."""
+        return []
+
     @property
     def room_temperature(self) -> float:
         """The temperature this part sits at [°C]: the room's, as the setup's

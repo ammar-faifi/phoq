@@ -21,6 +21,7 @@ import math
 import threading
 import time
 from collections import deque
+from collections.abc import Generator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -41,6 +42,10 @@ from .parties import Experiment
 
 FRAME_HZ = 15
 """Frames of the simulation per second at most: one starts every 1/FRAME_HZ."""
+
+SWEEPING = 0.05
+"""How long the sweeps may work in every frame [s], all together. One with a
+single-photon detector may take several frames (``Oscilloscope.sweep``)."""
 
 LOOKING = 0.01
 """How long the power meters may look at the light in every frame [s]."""
@@ -173,6 +178,12 @@ class LabSession:
         self.sent_held: dict[str, int] = {}
         """Scope → id of the held sweep already streamed."""
 
+        self.sweeps: dict[str, Generator] = {}
+        """The sweeps under way, by instrument."""
+
+        self.again: set[str] = set()
+        """Instruments whose sweep under way a change of the bench started again."""
+
         self.started = time.monotonic()
         """When the session began: the wall clock sent with every frame counts from here,
         and without a protocol so does the lab clock (``setup.clock``)."""
@@ -180,10 +191,22 @@ class LabSession:
         setup.on_change(self._changed)
 
     def _changed(self, event, component, param) -> None:
+        if not (isinstance(component, Oscilloscope) and param in component.late_params):
+            self._start_sweeps_again(event, component)
         self.version += 1
         self.state_dirty = True
         if self.save_path is not None:
             self.save_at = time.monotonic() + 0.4
+
+    def _start_sweeps_again(self, event, component) -> None:
+        """Start the sweeps under way again, for their bench is no longer the one there
+        is. A setting of another part does that once per sweep at most, or a protocol,
+        which loads new patterns with every block, would never let one finish."""
+        for name in list(self.sweeps):
+            own = event != "param" or component is None or component.name == name
+            if own or name not in self.again:
+                self.sweeps.pop(name, None)
+                self.again.add(name)
 
     @property
     def workers(self) -> list:
@@ -259,6 +282,27 @@ class LabSession:
                 }
             )
 
+    def sweep(self, inst, net: Network):
+        """An instrument's next result, or None while its sweep goes on in the next
+        frame."""
+        if inst.name not in self.sweeps:
+            self.sweeps[inst.name] = inst.sweep(net, self.rng)
+        sweep = self.sweeps[inst.name]
+        until = time.monotonic() + SWEEPING / len(self.sweeps)
+        try:
+            while True:
+                next(sweep)
+                if time.monotonic() >= until:
+                    return None
+        except StopIteration as end:
+            res = end.value
+        except Exception:
+            self.sweeps.pop(inst.name, None)
+            raise
+        self.sweeps.pop(inst.name, None)
+        self.again.discard(inst.name)
+        return res
+
     def tick(self, with_counters: bool) -> list[dict]:
         """One streaming step: state (if changed), report, scope frames and, without a
         protocol, the counters."""
@@ -281,10 +325,12 @@ class LabSession:
             msgs.append({"type": "report", "report": rep})
             for inst in self.setup.of_type(Oscilloscope):
                 frame = None
-                if inst.armed:  # single shot: one try per tick
-                    frame = inst.single(net, self.rng, attempts=1)
+                if inst.armed:  # single shot: one try after the other
+                    frame = self.sweep(inst, net)
+                    if frame is not None and not inst.hold(frame):
+                        frame = None
                 elif inst.running:
-                    frame = inst.acquire(net, self.rng)
+                    frame = self.sweep(inst, net)
                 elif inst.held is not None and self.sent_held.get(inst.name) != id(
                     inst.held
                 ):
@@ -295,12 +341,14 @@ class LabSession:
                     msgs.append({"type": "frame", "frame": frame.to_json()})
             for inst in self.setup.of_type(SpectrumAnalyzer):
                 now = time.monotonic()
-                if inst.running and now >= self.esa_next.get(inst.name, 0.0):
-                    res = inst.acquire(net, self.rng)
+                due = now >= self.esa_next.get(inst.name, 0.0)
+                if inst.running and (due or inst.name in self.sweeps):
+                    res = self.sweep(inst, net)
                     took = time.monotonic() - now
                     # long sweeps run less often
                     self.esa_next[inst.name] = now + max(0.2, 3 * took)
-                    msgs.append({"type": "frame", "frame": res.to_json()})
+                    if res is not None:
+                        msgs.append({"type": "frame", "frame": res.to_json()})
             if self.experiment is None and with_counters:
                 for inst in self.setup.of_type(PhotonCounter):
                     if inst.running and any(p.peer for p in inst.ports.values()):

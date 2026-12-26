@@ -1,4 +1,4 @@
-"""Data for the spectrum-analyzer walkthrough: SpectrumAnalyzer.record, _signal, acquire
+"""Data for the spectrum-analyzer walkthrough: SpectrumAnalyzer.record, _signal, sweep
 and _detect replayed line by line on the laser-noise bench (one input, 16 dB) with the
 laser switched to a 500 kHz sine, every intermediate array kept. The replay is checked
 against acquire() itself."""
@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SEED = 7
 REFS = {
     "record": "phoq.instruments:SpectrumAnalyzer.record",
-    "acquire": "phoq.instruments:SpectrumAnalyzer.acquire",
+    "sweep": "phoq.instruments:SpectrumAnalyzer.sweep",
     "_signal": "phoq.instruments:SpectrumAnalyzer._signal",
     "_detect": "phoq.instruments:SpectrumAnalyzer._detect",
 }
@@ -70,7 +70,7 @@ def capture() -> dict:
     xdec = resample_poly(xfine[warm:], 1, I.DECIMATE)
     v = xdec[pad : pad + total]
 
-    # acquire()
+    # sweep()
     dc = float(v.mean())
     v_ac = v - v.mean()
     atten = esa.input_attenuation()

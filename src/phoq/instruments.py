@@ -13,6 +13,7 @@ from scipy.signal import resample_poly
 from .core import Component, Param
 from .detectors import (
     BalancedPhotodetector,
+    ClickOutput,
     Photodiode,
     SinglePhotonDetector,
     _Detector,
@@ -49,9 +50,13 @@ FULL_GRID = 200_000
 """Most bins an oscilloscope record is simulated in when all are equally wide. Where that
 is too coarse, only what its samples depend on is resolved (``Oscilloscope._bins``)."""
 
-CLICK_GRID = 125_000
-"""About how many bins an oscilloscope record may take for the clicks of a single-photon
-detector (``SinglePhotonDetector.cuts``). Twice as many read less than 1 % different."""
+CLICK_BINS = 20_000_000
+"""Most time bins of a record with a single-photon detector, which take about 2 s. A
+longer record gets longer bins, and the report says so."""
+
+PIECE = 100_000
+"""How many of those bins are simulated at once, in some 10 ms. A long record then takes
+no more memory than a short one, and the lab goes on between two pieces."""
 
 WARM_UP = 4000
 """Most bins as fine as a record's own that are simulated ahead of it. A slower detector
@@ -91,31 +96,77 @@ def _time_grid(
     return t0 + np.append(-ahead, starts), width, at
 
 
-def _cut(bins: np.ndarray, ages: np.ndarray) -> np.ndarray:
-    """``bins`` from one sample to the next (``Oscilloscope._bins``), cut at ``ages``
-    before the sample as well, or after it where they are negative."""
-    back = np.append(0.0, np.cumsum(np.append(bins[:1], bins[:0:-1])))
-    dt, least = back[-1], 1e-3 * bins.min()
-    ages = np.where(ages < 0, dt + ages, ages)
-    ages = np.unique(ages[(ages > least) & (ages < dt - least)])
-    ages = ages[np.append(True, np.diff(ages) > least)[: ages.size]]
-    after = np.searchsorted(back, ages)
-    ages = ages[np.minimum(back[after] - ages, ages - back[after - 1]) > least]
-    if not ages.size:
-        return bins
-    widths = np.diff(np.sort(np.append(back, ages)))
-    return np.append(widths[:1], widths[:0:-1])
+def _finish(sweep):
+    """What a sweep in pieces returns once it is through."""
+    while True:
+        try:
+            next(sweep)
+        except StopIteration as end:
+            return end.value
 
 
-def _clicks(net, d, fields: dict, t: np.ndarray, dts, rng, window=math.inf):
-    """The click output of ``d`` in the bins ``dts`` wide from ``t`` on, with ``fields``
-    in them. It may look at the light in parts of them again
-    (``SinglePhotonDetector.signal``), which has to be the same light."""
+def _clicks(net, spds, t0, n, k, dt, rng, seen, restart=True, beside=()):
+    """``n`` samples of the click outputs of the single-photon detectors ``spds``, each
+    of ``k`` time bins ``dt`` long, from ``t0`` on: what ``seen(d, v)`` makes of the
+    voltages ``v`` of a detector ``d``. A generator that yields between pieces of PIECE
+    bins and returns a dict of the samples. Dead times, pulses and all that moves on the
+    bench run on from piece to piece.
 
-    def look(i, after, width) -> dict:
-        return synthesize(net, {d}, t[i] + after, width, rng, restart=False)[d]
+    ``beside`` holds what other detectors of the same sweep need, as they have to see
+    the same light: the starts and widths of their bins, and a dict that takes the
+    fields of each."""
+    outputs = {d: ClickOutput(d, dt, rng) for d in spds}
+    samples = {d: [] for d in spds}
+    starts, widths, light = beside or (np.zeros(0), np.zeros(0), {})
+    carry, done, size = {}, 0, max(1, PIECE // k)
+    for a in range(0, n, size):
+        if a:
+            yield
+        b = min(a + size, n)
+        t = t0 + np.arange(a * k, b * k) * dt
+        bins, width = t.size, dt
+        if light:
+            # the others' bins up to the end of this piece, or all that are left
+            end = np.searchsorted(starts, t0 + b * k * dt) if b < n else starts.size
+            others = slice(done, max(done, int(end)))
+            t = np.append(t, starts[others])
+            width, done = np.append(np.full(bins, dt), widths[others]), others.stop
+        fields = synthesize(
+            net,
+            {*spds, *light},
+            t,
+            width,
+            rng,
+            restart=restart and a == 0,
+            carry=carry,
+        )
+        for d, whole in light.items():
+            for key, E in fields[d].items():
+                if key not in whole:
+                    whole[key] = np.zeros(starts.size, dtype=complex)
+                whole[key][others] = E[bins:]
+        for d, out in outputs.items():
+            v = out.piece({key: E[:bins] for key, E in fields[d].items()}, bins)
+            samples[d].append(seen(d, v))
+    return {d: np.concatenate(parts) for d, parts in samples.items()}
 
-    return d.signal(fields, dts, rng, t.size, look, window)
+
+def _long_bins(inst, spds, width: float, remedy: str) -> list[str]:
+    """The warning of ``inst`` if the time bins in which it simulates the single-photon
+    detectors ``spds``, ``width`` long, are longer than it was asked for or longer than
+    a click pulse or a quarter of a dead time."""
+    long = [d for d in spds if width > min(d.pulse_width, d.dead_time / 4 or math.inf)]
+    if spds and width > 1.001 * inst.time_bin:
+        why = f" instead of {fmt_si(inst.time_bin, 's')}, because its record is long"
+    elif long:
+        why = f", which is long for {' and '.join(d.name for d in long)}"
+        remedy = "Shorten its time bin"
+    else:
+        return []
+    return [
+        f"{inst.name} simulates clicks in time bins of {fmt_si(width, 's')}{why}: some"
+        f" clicks may be missing and pulses too low. {remedy}."
+    ]
 
 
 def _sync_laser(net: Network, dets, name: str) -> Laser | None:
@@ -384,6 +435,12 @@ class Oscilloscope(Component):
     bom_params = ("bandwidth", "sample_rate", "max_points", "adc_bits")
     bom_if_set = ("adc_bits",)
 
+    late_params = ("trigger_level", "adc_bits") + tuple(
+        f"ch{i}_{name}" for i in range(1, 5) for name in ("enabled", "scale", "offset")
+    )
+    """Settings that a sweep reads only once its record is there: changing one does not
+    start a long sweep in the lab again."""
+
     running = Param(True, label="Run")
     timebase = Param(
         20e-9,
@@ -431,6 +488,20 @@ class Oscilloscope(Component):
         min=100,
         max=200_000,
         presets=(1_000, 2_000, 5_000, 10_000, 20_000, 50_000, 100_000, 200_000),
+    )
+    time_bin = Param(
+        1e-9,
+        unit="s",
+        label="Time bin for clicks",
+        min=1e-12,
+        max=1e-3,
+        presets=(1e-11, 1e-10, 1e-9, 1e-8),
+        log=True,
+        display=("ns", 1e9),
+        doc=(
+            "How finely a single-photon detector is simulated: shorter bins are more"
+            " accurate and slower. Fast time bases use shorter ones by themselves."
+        ),
     )
     ch1_scale = Param(
         1e-3, label="CH1 scale / div", min=1e-12, max=1e3, presets=SCALES, log=True
@@ -496,6 +567,8 @@ class Oscilloscope(Component):
             "trigger",
             "trigger_source",
         ]
+        if self._spds():
+            f.insert(f.index("adc_bits"), "time_bin")
         if self.trigger == "edge":
             f.append("trigger_level")
         for i in range(1, 5):
@@ -590,26 +663,48 @@ class Oscilloscope(Component):
         widths = np.diff(np.minimum(back, dt))
         return np.append(widths[:1], widths[:0:-1])
 
-    def _click_bins(self, inputs, bins, n: int, dt: float) -> np.ndarray:
-        """``bins`` (:meth:`_bins`), cut shorter where the clicks of a single-photon
-        detector need it."""
-        window = min(1 / self.bandwidth, dt)  # what the front end averages over
-        for d in dict.fromkeys(d for d, _ in inputs.values()):
-            if isinstance(d, SinglePhotonDetector):
-                bins = _cut(bins, d.cuts(window, max(1, CLICK_GRID // n)))
-        return bins
+    def _spds(self) -> list:
+        """The single-photon detectors on its inputs."""
+        srcs = (src[0] for src in self._inputs().values() if src is not None)
+        return [d for d in srcs if isinstance(d, SinglePhotonDetector)]
+
+    def _click_bins(self) -> tuple[int, float]:
+        """How many equal bins a single-photon detector is simulated in from each sample
+        to the next, and their width [s]: ``time_bin``, or less where a record at the
+        front end's resolution stays under FULL_GRID bins."""
+        _, n, dt = self.record()
+        fine = max(1, math.ceil(6 * self.bandwidth * dt))
+        k = min(math.ceil(dt / self.time_bin - 1e-9), CLICK_BINS // n)
+        k = max(1, k, fine if fine <= FULL_GRID // n else 1)
+        return k, dt / k
+
+    def report_warnings(self, net: Network) -> list[str]:
+        """A warning if the clicks on its inputs are simulated in long time bins."""
+        width = self._click_bins()[1]
+        return _long_bins(self, self._spds(), width, "Use a faster time base")
 
     def _simulate(
         self, net, inputs, dets, t0, total, dt, bins, warm, rng, restart=True
-    ) -> dict:
+    ):
         """Each wired channel's ``total`` samples from ``t0`` on: the analog signal,
         simulated in ``bins`` from sample to sample and in those of ``warm`` ahead of
         the first so that every filter has settled, through the front end, then
         point-sampled. Each call is a fresh stretch of signal: new noise, and the
         generators start again, unless ``restart`` is False, which keeps their clocks
-        from the last start."""
+        from the last start. Single-photon detectors have bins of their own, for which
+        this is a generator (:meth:`_click_samples`)."""
         t_sim, dts, at = _time_grid(t0, total, dt, bins, warm)
-        fields = synthesize(net, set(dets), t_sim, dts, rng, restart=restart)
+        spds = self._spds()
+        if spds:
+            fields = {d: {} for d in dets if d not in spds}
+            beside = (
+                (t_sim, np.broadcast_to(dts, t_sim.shape), fields) if fields else ()
+            )
+            clicks = yield from self._click_samples(
+                net, spds, t0, total, rng, restart, beside
+            )
+        else:
+            fields = synthesize(net, set(dets), t_sim, dts, rng, restart=restart)
         # with restart, synthesize() has started the generators that drive a
         # modulator; one viewed only directly starts once below, so that its outputs
         # keep one clock
@@ -624,7 +719,8 @@ class Oscilloscope(Component):
             elif isinstance(d, Photodiode):
                 raw = d.detect(fields[d], dts, rng, t_sim.size)
             elif isinstance(d, SinglePhotonDetector):
-                raw = _clicks(net, d, fields[d], t_sim, dts, rng, 1 / self.bandwidth)
+                signals[ch] = clicks[d]
+                continue
             else:  # a generator or supply output viewed directly
                 if restart and d not in started:
                     d.start(rng)
@@ -633,8 +729,39 @@ class Oscilloscope(Component):
             signals[ch] = self._front_end(raw, dts)[at]
         return signals
 
+    def _click_samples(self, net, spds, t0, total, rng, restart, beside):
+        """The ``total`` samples from ``t0`` on of the single-photon detectors ``spds``,
+        through the front end (:func:`_clicks`)."""
+        k, width = self._click_bins()
+        settle = 6 / (2 * math.pi * self.bandwidth)
+        run_up = settle + max(d.reach for d in spds)
+        # At some ps per division samples share bins: the run-up is far longer than the
+        # record, and would take millions of bins as short as a sample.
+        share = math.ceil(run_up / width / FULL_GRID) if k == 1 else 1
+        width *= share
+        ahead, memory = math.ceil(run_up / width / k), math.ceil(settle / width)
+        before = {d: np.zeros(0) for d in spds}
+
+        def seen(d, v):
+            # with the last voltages, which the front end still remembers
+            raw, old = np.append(before[d], v), before[d].size
+            before[d] = raw[-memory:].copy()
+            return self._front_end(raw, width)[old::k].copy()
+
+        t0, n = t0 - ahead * k * width, ahead + math.ceil(total / share)
+        shown = yield from _clicks(
+            net, spds, t0, n, k, width, rng, seen, restart, beside
+        )
+        return {d: np.repeat(v[ahead:], share)[:total] for d, v in shown.items()}
+
     def acquire(self, net: Network, rng: np.random.Generator) -> ScopeResult:
-        """One sweep.
+        """One sweep (:meth:`sweep`)."""
+        return _finish(self.sweep(net, rng))
+
+    def sweep(self, net: Network, rng: np.random.Generator):
+        """One sweep, as a generator that returns its result: with a single-photon
+        detector on an input it yields between the pieces of a long record, so that
+        others can work.
 
         The analog signal is simulated finer than the sample interval (enough to
         resolve the front-end bandwidth, ``_bins``), low-passed by the bandwidth, then
@@ -645,8 +772,10 @@ class Oscilloscope(Component):
         dets = self._detectors(inputs)
         fs, n, dt = self.record()
         tb = self.timebase
-        bins = self._click_bins(inputs, self._bins(inputs, n, dt), n, dt)
+        bins = self._bins(inputs, n, dt)
         k = bins.size  # simulated points per sample
+        if self._spds():
+            k = max(k, self._click_bins()[0])
         edge = self.trigger == "edge"
         # an edge-triggered record starts lead samples from its trigger sample: half the
         # screen before it, moved by H-pos
@@ -677,7 +806,9 @@ class Oscilloscope(Component):
             if isinstance(d, (Photodiode, BalancedPhotodetector))
         ] + [6 / (2 * math.pi * self.bandwidth)]
         warm = _warm_up(max(settle), bins[0])
-        signals = self._simulate(net, inputs, dets, t0, total, dt, bins, warm, rng)
+        signals = yield from self._simulate(
+            net, inputs, dets, t0, total, dt, bins, warm, rng
+        )
         t_s = t0 + np.arange(total) * dt
         start = 0
         if edge:
@@ -700,7 +831,7 @@ class Oscilloscope(Component):
                 t_trig = t0 = t0 + (span - 1) * dt
                 span = min(2 * span, room)
                 total = before + span + after
-                signals = self._simulate(
+                signals = yield from self._simulate(
                     net, inputs, dets, t0, total, dt, bins, warm, rng
                 )
                 t_s = t0 + np.arange(total) * dt
@@ -710,7 +841,7 @@ class Oscilloscope(Component):
                 # keep their clocks, but noise and the laser's phase are new, and a
                 # detector is no longer dead from the click that triggered
                 t0, start = t_trig + lead * dt, 0
-                signals = self._simulate(
+                signals = yield from self._simulate(
                     net, inputs, dets, t0, n, dt, bins, warm, rng, restart=False
                 )
                 t_s = t0 + np.arange(n) * dt
@@ -786,11 +917,18 @@ class Oscilloscope(Component):
         res = None
         for _ in range(attempts):
             res = self.acquire(net, rng)
-            if res.triggered or self.trigger == "free":
-                self.held, self.armed = res, False
-                self._param_changed("armed")
+            if self.hold(res):
                 return res
         return None
+
+    def hold(self, res: ScopeResult) -> bool:
+        """Hold the sweep ``res`` of the armed scope if its trigger came: whether it
+        did."""
+        came = res.triggered or self.trigger == "free"
+        if came:
+            self.held, self.armed = res, False
+            self._param_changed("armed")
+        return came
 
     @property
     def mode(self) -> str:
@@ -1764,6 +1902,21 @@ class SpectrumAnalyzer(Component):
         max=10001,
         presets=(101, 201, 501, 1001, 2001, 5001),
     )
+    time_bin = Param(
+        1e-9,
+        unit="s",
+        label="Time bin for clicks",
+        min=1e-12,
+        max=1e-3,
+        presets=(1e-11, 1e-10, 1e-9, 1e-8),
+        log=True,
+        display=("ns", 1e9),
+        doc=(
+            "How finely a single-photon detector is simulated: shorter bins are more"
+            " accurate and slower. High stop frequencies use shorter ones by"
+            " themselves."
+        ),
+    )
     input_impedance = Param(50.0, unit="Ω", label="Input impedance", min=1.0, max=1e6)
     noise_floor = Param(
         -150.0,
@@ -1890,6 +2043,7 @@ class SpectrumAnalyzer(Component):
         count = ["sweep_count"] if self.trace == "average" else []
         return [
             "running", "start_freq", "stop_freq", "rbw", "auto_vbw", *vbw, "detector",
+            *(["time_bin"] if self._spds() else []),
             "trace", *count, "units", "ref_level", "auto_attenuation", atten,
             "db_per_div", "points", "input_impedance", "noise_floor",
         ]  # fmt: skip
@@ -1949,11 +2103,28 @@ class SpectrumAnalyzer(Component):
             out["Trace"] = f"{self.trace} of {self._sweeps} sweeps"
         return out
 
-    def _signal(
-        self, net: Network, rng: np.random.Generator, fs: float, total: int
-    ) -> np.ndarray:
+    def _spds(self) -> list:
+        """The single-photon detector on its input, if there is one."""
+        d, _ = self._input() or (None, "")
+        return [d] if isinstance(d, SinglePhotonDetector) else []
+
+    def _click_bins(self) -> tuple[int, float]:
+        """How many equal bins a single-photon detector is simulated in for each sample
+        of the signal, and their width [s]: ``time_bin`` at most."""
+        fs, n, k, _ = self.record()
+        n = (n + (k - 1) * (n // 2)) * DECIMATE
+        dts = 1.0 / (fs * DECIMATE)
+        k = max(1, min(math.ceil(dts / self.time_bin - 1e-9), CLICK_BINS // n))
+        return k, dts / k
+
+    def report_warnings(self, net: Network) -> list[str]:
+        """A warning if the clicks on its input are simulated in long time bins."""
+        width = self._click_bins()[1]
+        return _long_bins(self, self._spds(), width, "Use a wider RBW")
+
+    def _signal(self, net: Network, rng: np.random.Generator, fs: float, total: int):
         """``total`` samples at ``fs`` of the input voltage across the analyzer's
-        input."""
+        input. A generator: with a single-photon detector it yields between pieces."""
         src = self._input()
         if src is None:
             return np.zeros(total)
@@ -1966,7 +2137,11 @@ class SpectrumAnalyzer(Component):
         warm = _warm_up(settle, dts, fine=50_000)
         n = (total + 2 * pad) * DECIMATE
         t, dts, at = _time_grid(rng.uniform(0, 1e-3), n, dts, np.array([dts]), warm)
-        if isinstance(d, (Photodiode, BalancedPhotodetector, SinglePhotonDetector)):
+        if isinstance(d, SinglePhotonDetector):
+            k, width = self._click_bins()
+            mean = lambda d, v: v.reshape(-1, k).mean(axis=1)  # noqa: E731
+            x = (yield from _clicks(net, [d], t[0], n, k, width, rng, mean))[d]
+        elif isinstance(d, (Photodiode, BalancedPhotodetector)):
             fields = synthesize(net, {d}, t, dts, rng)
             # a voltage source behind its output impedance
             if isinstance(d, BalancedPhotodetector):
@@ -1976,11 +2151,9 @@ class SpectrumAnalyzer(Component):
                     * r
                     / (r + d.output_impedance(port))
                 )
-            elif isinstance(d, Photodiode):
+            else:
                 # current → volts
                 x = d.detect(fields[d], dts, rng, t.size) * self.input_impedance
-            else:
-                x = _clicks(net, d, fields[d], t, dts, rng)
         else:  # a generator or supply output straight into the analyzer
             d.start(rng)
             x = np.asarray(d.voltage(port, t), dtype=float)
@@ -1989,10 +2162,14 @@ class SpectrumAnalyzer(Component):
 
     def acquire(self, net: Network, rng: np.random.Generator) -> SpectrumResult:
         """One sweep (docs/README.md, "RF spectrum analyzer")."""
+        return _finish(self.sweep(net, rng))
+
+    def sweep(self, net: Network, rng: np.random.Generator):
+        """One sweep, as a generator like the oscilloscope's."""
         fs, n, k, rbw = self.record()
         hop, R = n // 2, self.input_impedance
         total = n + (k - 1) * hop
-        v = self._signal(net, rng, fs, total)
+        v = yield from self._signal(net, rng, fs, total)
         dc = float(v.mean())
         v = v - dc  # AC-coupled input: the DC photocurrent is blocked
         self._dc_power = dc**2 / R if dc**2 > v.var() else 0.0  # the dBc/Hz reference

@@ -45,6 +45,7 @@ and implements whichever of these contracts apply:
 | `voltage(ch, t_mod, t_emit)`, `start(rng)`, `is_static(ch)` | generators, DC supply | modulators, instruments |
 | `detect(fields, dt, rng, n)` | photodiode, balanced photodetector, single-photon detector | instruments |
 | `acquire(net, rng) → Result` | instruments | `Runner`, the lab server, `Experiment` |
+| `report_warnings(net) → [text]` | any part with something to warn about | `report()` |
 
 What is a function of time here is asked for any moments, in any order: by the scope in bins of
 different lengths, by the power meter for single moments (section 8). A part has to work its answer
@@ -286,7 +287,7 @@ the grid itself, or groups of its sub-bins. Each instrument chooses its grid fro
 
 | Instrument | Sample interval of its grid | Example |
 | --- | --- | --- |
-| Oscilloscope | its own sample interval $1/f_s$ divided by $`k = \lceil 6\,f_\mathrm{BW}/f_s\rceil`$; on slow time bases that fine only just before each sample (below) | the defaults (20 ns/div, 5 GS/s, 1 GHz): 0.2 ns samples on a 0.1 ns grid |
+| Oscilloscope | its own sample interval $1/f_s$ divided by $`k = \lceil 6\,f_\mathrm{BW}/f_s\rceil`$; on slow time bases that fine only just before each sample (below). A single-photon detector has bins of its own (section 6) | the defaults (20 ns/div, 5 GS/s, 1 GHz): 0.2 ns samples on a 0.1 ns grid |
 | RF spectrum analyzer | $`1/(4 f_s) = 1/(10.24\,f_\mathrm{stop})`$ | 78 ps for a stop frequency of 1.25 GHz, 0.98 ns for 100 MHz |
 | Photon counter | a bin, one period of `bin_rate` or of the laser feeding its detectors, or a sub-bin of it with `oversample` | COW vacuum's 0.5 ns bins of 2 sub-bins: 0.25 ns |
 | Power meter | none: one look of 1 ps at a random moment of every time bin (section 8) | 1 µs by default |
@@ -298,12 +299,12 @@ take more than 200 000 bins (`FULL_GRID`), the scope uses bins of different widt
 (`Oscilloscope._bins`). Over the last $`1/f_\mathrm{BW}`$ before each sample they are
 $`1/6f_\mathrm{BW}`$ wide. Further back they widen to a third of their distance from the sample, but
 never beyond what 200 000 equal bins would be. One last bin holds everything older than any input
-remembers: four time constants of a detector's pole, or the width of a click pulse. That is 9 bins
-per sample for a 1 GHz photodiode and up to 30 for a balanced detector's fast and slow outputs
-together, on any time base. A click also depends on the clicks before it, so a single-photon
-detector may need more bins than its pulse does (section 6): up to 15 per sample. The noise of CW
-light, the swing of a fast signal, and the height and number of click pulses then read the same from
-1 µs/div to 10 ms/div. Light that changes within the wide bins is the exception (section 10).
+remembers: four time constants of a detector's pole. That is 9 bins per sample for a 1 GHz
+photodiode and up to 30 for a balanced detector's fast and slow outputs together, on any time base.
+The noise of CW light and the swing of a fast signal then read the same from 1 µs/div to 10 ms/div.
+Light that changes within the wide bins is the exception (section 10). A single-photon detector
+cannot do without the light between two samples, because whether it clicks depends on its clicks
+before. Section 6 says what its bins are.
 
 Whatever the sample interval, energy is kept. A laser's envelope is the power averaged over each
 bin (section 4), so a pulse's energy is exact, and so are the mean photocurrent and photon number
@@ -315,17 +316,18 @@ decides the rest:
   its bins (section 7).
 - Times fall on samples. Phases and modulator voltages are taken at bin centers (below), a click is
   stamped at its bin's center unless sub-bins or `timing_jitter` place it, and a detector clicks
-  at most once per bin, except in the long bins of the scope and the analyzer. A single-photon
-  detector's output pulse starts on a sample, its jitter rounded to whole samples, and the nulls of
-  its spectrum are complete only when `pulse_width` is a whole number of samples (section 6).
+  at most once per bin. A single-photon detector's output pulse starts on a sample, its jitter
+  rounded to whole samples, and the nulls of its spectrum are complete only when `pulse_width` is a
+  whole number of samples (section 6).
 - The cost is samples × paths (section 10). The scope's grid takes up to 200 000 bins at full
-  resolution, or some 10 to 30 per sample beyond that; the analyzer keeps a sweep under 4 million
+  resolution, or some 10 to 30 per sample beyond that, and up to 20 million for a single-photon
+  detector (section 6); the analyzer keeps a sweep under 4 million
   samples after decimation, and the photon counter synthesizes a million bins at a time by default.
 
-`synthesize(net, detectors, t, dt, rng, offsets=None, restart=True)` returns, for each requested
-detector, a dict wavelength → complex field array on the grid `t` (bin starts, with `dt` their
-width: one number, or one per bin), in √W; for a
-detector with several optical inputs (the balanced detector) the keys are (input port,
+`synthesize(net, detectors, t, dt, rng, offsets=None, restart=True, carry=None)` returns, for each
+requested detector, a dict wavelength → complex field array on the grid `t` (bin starts, with `dt`
+their width: one number, or one per bin), in √W; for a detector with several optical inputs (the
+balanced detector) the keys are (input port,
 wavelength), so each photodiode gets its own fields. `offsets` moves one
 detector's grid to `t + offset` (the time tagger's channel delays) while it keeps sharing the
 lasers' phase walks with the others:
@@ -334,12 +336,13 @@ lasers' phase walks with the others:
    generator draws a random epoch here, and one with `jitter` a new realization of its edges' time
    errors. `restart=False` skips this and keeps their clocks from the last start, for signal that
    belongs to the same acquisition: an oscilloscope record that `h_position` puts beyond its edge
-   trigger's stretch.
+   trigger's stretch, or the next piece of a record that is simulated in pieces.
 2. **Group paths by laser.** For a laser with paths of delays $\tau_j$ to detectors with grid
    offsets $o_j$, the emission times are `emit = t + oⱼ − τⱼ` (bin starts) and `mid = emit + dt/2`
    (bin centers).
 3. **One envelope and one phase call per laser**, over all its paths at once:
    `envelope(emit, dt) · exp(i·phase(mid, rng))`. Every path of that laser shares the realization.
+   For a record in pieces, `carry` hands each laser's phase on from one call to the next.
 4. **Per path**, multiply by `amp`, then by each modulator's factor at the moment the light passes
    it: `mod.factor(t_mod = mid + at, t_emit = mid)`. The emission time is passed too, because a
    generator on the *aligned* time base indexes its pattern by emission time, so pattern symbol $k$
@@ -421,47 +424,54 @@ in proportion to its intensity, bright light at its leading edge. The `timing_ji
 σ = FWHM/2.355, adds to either. These draws come from a random stream split off the run's
 (`units.side_stream`), so the click record is the same with or without them.
 
-For an oscilloscope or a spectrum analyzer, `signal()` turns the clicks into 1 V pulses at those
+For an oscilloscope or a spectrum analyzer, `waveform()` turns the clicks into 1 V pulses at those
 times, `pulse_width` long (5 ns by default, 10 ns in the PDM-IR and SPCM-AQRH presets), with the
-output's `rise_time` on both edges. A pulse starts at the sample of the instrument's simulated
-time grid that holds its click, moved by its jitter rounded to whole samples. It fills whole
-samples, and the sample after them holds what is left of the width as a fraction of 1 V: the pulse
-keeps its width and its area on any grid. On the spectrum analyzer the sample interval is
-$`1/(10.24\,f_\mathrm{stop})`$, 0.98 ns for a stop frequency of 100 MHz, where a 10 ns pulse is
-ten samples at 1 V and one at 0.24 V; on the oscilloscope it is the analog signal's, $`\Delta t/k`$
-(see Oscilloscope below). Unless the width is a whole number of samples, the nulls of the pulse's
-spectrum, at multiples of 1/`pulse_width`, are deep but not complete.
+output's `rise_time` on both edges. A pulse starts at the time bin that holds its click, moved by
+its jitter rounded to whole bins. It fills whole bins, and the bin after them holds what is left of
+the width as a fraction of 1 V: the pulse keeps its width and its area on any grid. Unless the width
+is a whole number of bins, the nulls of the pulse's spectrum, at multiples of 1/`pulse_width`, are
+deep but not complete.
 
-That takes bins far shorter than the dead time that rarely see a detection. On slow time bases,
-behind slow front ends and at low stop frequencies the bins are longer, and several clicks may share
-one. There `click_times()` gives each click a time of its own, the first detection with the detector
-live, and keeps the dead time in seconds instead of bins. So that no click is lost:
+**Time bins of its own.** On these two instruments a single-photon detector is simulated in equal
+time bins over the whole record, and `detect()` draws every click. You set how long they are: with
+`time_bin` on the scope or the analyzer, 1 ns by default. Fast time bases use shorter ones, as the
+front end needs them ($`1/6f_\mathrm{BW}`$, as long as that makes no more than 200 000 per record),
+and so do high stop frequencies ($`1/(10.24\,f_\mathrm{stop})`$, 0.98 ns for 100 MHz). Other
+detectors on the same scope keep the bins of section 5, and see the same light.
 
-- **The scope cuts its bins shorter where a click counts** (`cuts()`). A sample depends on the clicks
-  in the time that the front end averages over, $`1/f_\mathrm{BW}`$, and up to a pulse width before
-  it. Whether the detector was live then depends on earlier clicks, which are followed over two dead
-  times. In all this time a bin is no longer than the dead time or the pulse, whichever is longer.
-  Only behind a slow front end is it longer, to keep a record near 125 000 bins (`CLICK_GRID`).
-- **The light in a bin is looked at more closely** (`_split()`). Ten detections in one short light
-  pulse make one click, but ten spread over a bin make several. So unless it is dim, below 0.3
-  detections or 0.05 in a bin longer than a dead time, a bin is synthesized again in parts, four for
-  each detection. Where the light differs between them, the parts take the bin's place. One record
-  looks at up to a million parts (`LOOKS`). If that is too few for all bins, the rest are taken to
-  be like most of the others.
-- **A bin that holds many clicks shows their average** (`many_clicks()`), if its light is even. For
-  $r$ detections per second with the detector live, a dead time $\tau$ and pulses of width
-  $w \le \tau$, the output is high for $`rw/(1 + r\tau)`$ of the time. The noise of the clicks far
-  below $1/\tau$ has the one-sided density $`2rw^2/(1 + r\tau)^3`$ in V²/Hz. Both follow from
-  renewal theory, and the average has that noise.
+What the length of a bin decides:
 
-`voltage()` then averages the pulses over each bin. A sample that falls on a pulse reads its full
-1 V, and the share of samples that do is the click rate times `pulse_width`, at any flux, bandwidth
-and time base. Section 10 names the exceptions.
+- **A bin holds one click at most, and a click blinds whole bins.** Counted from the click, the dead
+  time is therefore up to half a bin too short or too long on average. A saturated detector with a
+  dead time of 22 ns clicks 2 % too often in 1 ns bins, and 0.2 % in 0.1 ns bins.
+- **The light in a bin is averaged,** and a modulator's drive or the beat of two lasers is taken at
+  its center. A pattern needs bins of half a symbol or shorter. For a 1 GBd pattern behind a
+  delay-line interferometer, sweeps in 1 ns bins read 4 % too low on average and scatter by 12 %. In
+  0.5 ns bins they are right to 1 %.
+- **The time that a sweep takes.** A million bins take about 0.1 s: 0.1 s per sweep at 100 µs/div,
+  1 s at 1 ms/div. An edge trigger doubles that, since it searches as much signal again, and so does
+  a photodiode on the same scope, since its light is computed along with the clicks'.
 
-This takes two things for granted. The parts of a bench give the same light when they are asked for
-the same time again. And clicks follow the physics of `detect()`: a detector of your own with
-afterpulsing, say, or another pulse shape needs its own `click_times()`, `many_clicks()` and
-`voltage()` as well, or slow time bases show it without them.
+A record has 20 million bins at most (`CLICK_BINS`), about 2 s of work. One that lasts more than
+20 ms, beyond 2 ms/div or below an RBW of 75 Hz, gets longer bins: 5 ns at 10 ms/div, 50 ns at
+100 ms/div. Then clicks are lost where the light is bright or
+fast: of 96 random benches at 100 ms/div, 22 were more than 5 % off, all but one too low, by up to
+79 %. The report warns whenever the limit makes bins longer than you asked for, and whenever they
+are longer than a click pulse or a quarter of the dead time (`report_warnings()`).
+
+Long records are simulated in pieces of 100 000 bins (`PIECE`), so they take little memory. Dead
+time, pulses and jitter run on from piece to piece (`ClickOutput`), and so do the front end and the
+lasers' phases. In the lab, all sweeps together work for 50 ms per frame and go on in the next one, so
+the lab stays responsive while a slow trace is on its way. If you change the bench meanwhile, the sweep
+starts again, for other parts' settings only once: a protocol, which loads new patterns with every
+block, would otherwise never let it finish. Such a trace may show the change halfway, as on a real
+scope. A channel's scale and offset, which matter only at the end, never start it again.
+
+**A detector of your own** works on every time base. A subclass whose `detect()` adds afterpulsing,
+say, or whose `waveform()` draws another pulse is used as it is. Its `detect()` has to take the same
+arguments, `blind` included, which carries the dead time from piece to piece. If its pulses last
+longer than `pulse_width`, `reach` has to say how long. Whatever else it remembers from one click to
+the next it has to keep itself between the calls, or it ends with a piece, every 100 µs in 1 ns bins.
 
 **Power meter.** No time grid: it reads `Network.mean_powers` (section 8), weighted by its InGaAs
 head's responsivity relative to the calibration wavelength. A power that had to be measured knows
@@ -477,6 +487,10 @@ and `to_json()` (what the lab draws). An acquisition always:
 3. runs the detector models,
 4. applies the instrument's own signal chain and measurements.
 
+The scope and the analyzer also have `sweep(net, rng)`: the same work as a generator, which yields
+between the pieces of a long record and returns the result. `acquire()` runs it to its end, and the
+lab a little in every frame (section 6).
+
 Each acquisition draws fresh randomness: a new phase walk, new noise, new clicks. Two
 acquisitions are independent records, not consecutive pieces of one record.
 
@@ -488,8 +502,8 @@ acquisitions are independent records, not consecutive pieces of one record.
 - **Analog signal.** Simulated $`k = \lceil 6\,f_\mathrm{BW}\Delta t\rceil`$ times finer than the
   sample interval, or that finely just before each sample only, where the whole record would take
   more than 200 000 bins (section 5). It starts early enough for the slowest detector and the front
-  end to settle. Inputs are photodiode currents, single-photon-detector pulse trains, or generator
-  voltages.
+  end to settle. Inputs are photodiode currents, single-photon-detector pulse trains, which have
+  time bins of their own (section 6), or generator voltages.
 - **Front end.** Two identical poles at $`1.554\,f_\mathrm{BW}`$, so the −3 dB point is the set
   bandwidth.
 - **Sampling.** One bin per sample: point sampling with no anti-alias filter, so a signal above
@@ -568,6 +582,8 @@ resolution bandwidth against frequency, in dBm into its input impedance.
   mode. Auto VBW is the RBW: one record. A sweep is capped at 4 million samples: fewer records (a
   wider VBW, the *VBW used*) first, then a coarser RBW.
 - **Signal.** Simulated at $4f_s$, then low-passed and decimated by a polyphase FIR (`resample_poly`).
+  A single-photon detector is simulated in bins of `time_bin` at most (section 6), averaged to
+  $4f_s$.
   Unlike the scope's point sampling, a signal above the span does not fold into it. A photodiode's
   current becomes a voltage across the input impedance; the input is AC-coupled, so the mean is
   removed.
@@ -749,13 +765,10 @@ on 150 benches more with free-running generators.
   non-paralyzable. It carries across the photon counter's chunks, and into the next acquisition
   when that continues the record, so it may be longer than a chunk. The output pulse is 1 V high,
   whatever the module's NIM or TTL level, and a rectangle whose two edges share one `rise_time`.
-  Where clicks share bins (section 6), the mean voltage agrees with exact statistics to about 5 %,
-  with two exceptions. If bright light pulses arrive within a few nanoseconds of the end of the dead
-  time, a click may go to the wrong one: at 3 detections per pulse, 31 MHz and a dead time of 100 ns,
-  or 3.1 periods, the scope reads up to two thirds too little. With four times the `LOOKS` that is
-  within 5 %, at 0.6 s per sweep; at 100 detections per dead time no limit is enough. And without any
-  dead time the scope reads up to 11 % too much: several light pulses in one part of a bin count as
-  steady light, and one that falls on the border of two parts may click in both.
+  On the scope and the analyzer its clicks are as good as their time bins are short (section 6).
+  Beyond 2 ms/div, or below an RBW of 75 Hz, the limit of 20 million bins makes them longer, and the
+  report warns that clicks may be missing. Every record starts with the detector live, so a saturated
+  one clicks up to once too often in it.
 
 **Instruments**
 
@@ -767,12 +780,9 @@ on 150 benches more with free-running generators.
   follow is not averaged in full: a wide bin reads a beat's phase and a modulator's drive at its
   center only. An output much slower than the light then shows too much ripple. With samples 500 ns
   apart, a balanced detector's 1 MHz monitor shows a 20 MHz beat as 27 % of its level instead of
-  4 %, and a 1 GBd pattern as 26 % instead of 6 %. The clicks of a single-photon detector suffer
-  more, because the light in a wide bin also decides whether the detector is still blind at the next
-  sample. Behind an unbalanced interferometer, 2.65 MHz pulses give half the clicks at a bandwidth of
-  1 MHz, and a 13.5 MBd pattern that drives a detector to 30 detections per dead time gives twelve
-  times the right mean voltage at 17 ms/div. The power of a pulsed, sine or OOK laser is averaged
-  exactly, and a faster time base resolves everything.
+  4 %, and a 1 GBd pattern as 26 % instead of 6 %. The power of a pulsed, sine or OOK laser is
+  averaged exactly, and a faster time base resolves everything. Single-photon detectors have short
+  bins throughout (section 6).
 - Photon counter: one bin per pulse and no tagger dead time. Each bin averages the light, so two
   pulses inside one bin interfere as if they overlapped, unless `oversample` splits the bin into
   sub-bins shorter than the pulses (a quarter of the width: the overlap is right to 2 %). Channel
@@ -787,12 +797,14 @@ on 150 benches more with free-running generators.
 **Time and statistics**
 
 - Each acquisition, and each photon-counter chunk, draws a new laser phase walk: consecutive
-  records are statistically independent, not continuous in phase.
+  records are statistically independent, not continuous in phase. The pieces of a long record with a
+  single-photon detector share one walk (section 6), except for light that is still in the longer
+  arm of an interferometer when a piece ends.
 - The time grid's cost is samples × paths. Long records with many paths, or a narrow RBW over a wide
   span, are slow. On a slow time base the scope takes about 40 ms per sweep for a photodiode at the
   default 20 000 points, 0.3 s for all three outputs of a balanced detector, and ten times as long
-  at 200 000 points. A single-photon detector takes as long as a photodiode in dim light, about twice
-  as long in bright light, and up to 0.5 s when it is saturated. The analyzer widens the VBW (fewer
+  at 200 000 points. A single-photon detector takes 0.1 s per million time bins (section 6): 1 s at
+  1 ms/div and about 2 s, the most, from 2 ms/div on. The analyzer widens the VBW (fewer
   records) and then coarsens the RBW to stay under 4 million samples per sweep.
 - Mean powers that have no formula come from short looks at the light (section 8), where a real
   power meter collects all of it. Light that comes in moments rarer than about one look in 10 000

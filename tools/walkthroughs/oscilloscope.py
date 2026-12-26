@@ -1,4 +1,4 @@
-"""Data for the oscilloscope walkthrough: Oscilloscope.acquire, with the helpers it
+"""Data for the oscilloscope walkthrough: Oscilloscope.sweep, with the helpers it
 calls, replayed line by line on a pulsed laser → photodiode bench with an edge trigger
 and an 8-bit ADC, every intermediate array kept. The replay is checked against acquire()
 itself."""
@@ -15,7 +15,7 @@ from phoq.engine import driving_generators, synthesize, trace
 SEED = 11
 REFS = {
     "record": "phoq.instruments:Oscilloscope.record",
-    "acquire": "phoq.instruments:Oscilloscope.acquire",
+    "sweep": "phoq.instruments:Oscilloscope.sweep",
     "_bins": "phoq.instruments:Oscilloscope._bins",
     "_warm_up": "phoq.instruments:_warm_up",
     "_simulate": "phoq.instruments:Oscilloscope._simulate",
@@ -76,7 +76,7 @@ def capture() -> dict:
     net = trace(s)
     rng = np.random.default_rng(SEED)
 
-    # acquire()
+    # sweep()
     inputs = {ch: src for ch, src in osc._inputs().items() if src is not None}
     dets = osc._detectors(inputs)
     fs, n, dt = osc.record()

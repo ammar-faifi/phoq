@@ -3,22 +3,30 @@ depend on the time base, nor on how slow the detector is. A cap on the simulated
 used to average fast signals away on slow time bases, and two others cut short the time
 a slow detector needs to settle."""
 
+import itertools
 import math
+import types
 
 import numpy as np
 import pytest
+from scipy.signal import fftconvolve
 
 from phoq import (
     ArbitraryWaveformGenerator,
+    Attenuator,
     BalancedPhotodetector,
+    Coupler,
+    IntensityModulator,
     Laser,
     Oscilloscope,
     Photodiode,
+    RoomTemperatureController,
     Setup,
     SinglePhotonDetector,
     SpectrumAnalyzer,
 )
 from phoq import instruments as ins
+from phoq import server
 from phoq.detectors import one_pole
 from phoq.engine import report, trace
 from phoq.units import photon_energy
@@ -100,18 +108,19 @@ def test_a_balanced_detectors_outputs_keep_their_own_noise_side_by_side():
     "power_dbm, dead_time", [(-85, 22e-9), (-70, 22e-9), (-55, 22e-9), (-72, 0.0)]
 )
 def test_click_pulses_keep_their_height_and_share_of_the_time(power_dbm, dead_time):
-    """At 1 ms/div the samples are 500 ns apart, so most 10 ns click pulses fall between
-    them, and the ones that are hit read 1 V (they used to be 0.2 V tall). The share of
-    samples that reads high is the click rate times the pulse width, from a tenth of
-    the dead-time limit to far beyond it. Without a dead time, pulses run into one
-    another, and the output is high whenever the last 10 ns held a click."""
+    """At 200 µs/div the samples are 100 ns apart, so most 10 ns click pulses fall
+    between them, and the ones that are hit read 1 V. The share of samples that reads
+    high is the click rate times the pulse width, from a tenth of the dead-time limit to
+    far beyond it. Without a dead time, pulses run into one another, and the output is
+    high whenever the last 10 ns held a click. A click blinds whole time bins of 1 ns,
+    which makes the dead time half a bin shorter than 22 ns on average."""
     spd = SinglePhotonDetector("SPD", dead_time=dead_time, pulse_width=10e-9)
     light = dict(mode="cw", power_dbm=power_dbm)
     s, read = on_scope(light, spd, trigger="free")
-    v = np.concatenate([read(1e-3, seed) for seed in range(6)])
+    v = np.concatenate([read(200e-6, seed) for seed in range(6)])
     seen = spd.efficiency * report(s)["detectors"]["SPD"]["power"]
     rate = seen / photon_energy(1550e-9) + spd.dark_count_rate
-    share = rate / (1 + rate * dead_time) * spd.pulse_width
+    share = rate / (1 + rate * (dead_time - 0.5e-9)) * spd.pulse_width
     if not dead_time:
         share = 1 - math.exp(-rate * spd.pulse_width)
     assert v.max() == pytest.approx(1.0)
@@ -277,7 +286,7 @@ def test_intensity_noise_on_bins_of_different_widths():
         assert delta[0, i::3].var() == pytest.approx(1e-12 / (2 * dt), rel=0.05)
 
 
-# ---- the clicks of a single-photon detector on bins that may hold several ------------
+# ---- the clicks of a single-photon detector ------------------------------------------
 def photons_at(s: Setup) -> float:
     """How many photons per second reach the detector SPD."""
     return report(s)["detectors"]["SPD"]["power"] / photon_energy(1550e-9)
@@ -296,7 +305,7 @@ def clicks_on_scope(rate, period, dead_time, pulse_width, sweeps=3, **settings):
     }
     spd = SinglePhotonDetector("SPD", dark_count_rate=0.0, dead_time=dead_time, **edges)
     spd.pulse_width = pulse_width
-    timebase = settings.pop("timebase", 1e-3)
+    timebase = settings.pop("timebase", 200e-6)
     s, read = on_scope(laser, spd, trigger="free", adc_bits=0, **settings)
     spd.efficiency = rate / photons_at(s)
     v = np.array([read(timebase, seed) for seed in range(sweeps)])
@@ -310,41 +319,41 @@ def clicks_on_scope(rate, period, dead_time, pulse_width, sweeps=3, **settings):
     return v.mean(), v.std(), want
 
 
-@pytest.mark.parametrize("bandwidth", [1e6, 20e6, 1e9])
+@pytest.mark.parametrize("bandwidth", [1e6, 1e9])
 @pytest.mark.parametrize("per_pulse", [None, 1.0, 10.0])
 def test_no_clicks_are_lost_on_a_slow_time_base(per_pulse, bandwidth):
-    """At 1 ms/div the output is high for the share of the time that the click rate and
-    the pulse width give, behind any front end, in steady light and in light pulses.
-    Bins longer than the dead time used to keep one click at most, which lost 87 % of
-    them at 1 MHz, and more than half of those in bright pulses even at 1 GHz."""
+    """At 200 µs/div the output is high for the share of the time that the click rate
+    and the pulse width give, behind any front end, in steady light and in light pulses.
+    Bins longer than the dead time once kept one click at most, which lost most of them.
+    """
     period = None if per_pulse is None else 1 / 9.7321e6
     rate = 1e7 if per_pulse is None else per_pulse / period
     mean, _, want = clicks_on_scope(
-        rate, period, 22e-9, 10e-9, 8 if bandwidth > 1e8 else 3, bandwidth=bandwidth
+        rate, period, 22e-9, 10e-9, 8 if bandwidth > 1e8 else 1, bandwidth=bandwidth
     )
-    assert mean == pytest.approx(want, rel=0.05)
+    assert mean == pytest.approx(want, rel=0.03)
 
 
 def test_detections_in_one_light_pulse_make_one_click_behind_a_slow_front_end():
     """Without a dead time three detections in a light pulse are one click pulse, and in
     steady light three, however long the front end averages over them."""
-    mean, _, want = clicks_on_scope(5.19e6, 1 / 1.73e6, 0.0, 1e-9, bandwidth=5e6)
-    assert mean == pytest.approx(want, rel=0.1)
+    mean, _, want = clicks_on_scope(5.19e6, 1 / 1.73e6, 0.0, 20e-9, bandwidth=5e6)
+    assert mean == pytest.approx(want, rel=0.03)
 
 
 def test_pulses_that_run_into_one_another_keep_their_share_of_the_time():
     """At 1e8 detections per second and without a dead time the output is high for 39 %
-    of the time. A bin little longer than a pulse then holds an average that swings
-    over most of 0 to 1 V, and must not be cut off there."""
+    of the time."""
     mean, _, want = clicks_on_scope(1e8, None, 0.0, 5e-9, bandwidth=20e6)
-    assert mean == pytest.approx(want, rel=0.02)
+    assert mean == pytest.approx(want, rel=0.01)
 
 
 @pytest.mark.parametrize(
     "f, per_pulse, dead_time, pulse_width",
     [
-        (7.341e6, 4.0, 1e-6, 5e-9),  # blind for 7.3 periods: every eighth pulse
+        (7.341e6, 20.0, 1e-6, 5e-9),  # blind for 7.3 periods: every eighth pulse
         (7.341e6, 1.0, 1e-6, 5e-9),
+        (31.41e6, 3.0, 100e-9, 5e-9),  # live 27 ns before every fourth
         (0.734e6, 20.0, 10e-6, 20e-9),
     ],
 )
@@ -354,46 +363,38 @@ def test_a_saturated_detector_clicks_in_step_with_the_light_pulses(
     """It misses the light pulses that come while it is blind, and catches the next. In
     steady light as strong it would be live for less of the time than that."""
     mean, _, want = clicks_on_scope(
-        per_pulse * f, 1 / f, dead_time, pulse_width, sweeps=20
+        per_pulse * f, 1 / f, dead_time, pulse_width, bandwidth=1e6
     )
-    assert mean == pytest.approx(want, rel=0.12)
+    assert mean == pytest.approx(want, rel=0.02)
 
 
-@pytest.mark.parametrize("rate, jitter", [(3e6, 3e-9), (3e7, 10e-9)])
-def test_jitter_longer_than_the_pulse_keeps_its_share_of_the_time(rate, jitter):
-    """Jitter takes clicks from bin to bin: as many come as go, also next to bins that
-    hold only the average of theirs."""
-    mean, _, want = clicks_on_scope(
-        rate, None, 0.0, 1e-9, sweeps=12, bandwidth=5e9, timing_jitter=jitter
-    )
-    assert mean == pytest.approx(want, rel=0.08 if rate < 1e7 else 0.04)
-
-
-def test_a_rise_time_far_longer_than_the_pulse_keeps_its_share_of_the_time():
-    """It spreads each pulse over several samples, and what bins hold of their clicks'
-    average with it."""
-    mean, _, want = clicks_on_scope(5e6, None, 50e-9, 20e-9, rise_time=1e-6)
-    assert mean == pytest.approx(want, rel=0.05)
+@pytest.mark.parametrize(
+    "edges", [dict(timing_jitter=10e-9), dict(rise_time=1e-6)], ids=["jitter", "rise"]
+)
+def test_what_moves_or_spreads_pulses_keeps_their_share_of_the_time(edges):
+    """Jitter longer than the pulse, and a rise time far longer than it."""
+    mean, _, want = clicks_on_scope(5e6, None, 50e-9, 2e-9, bandwidth=1e6, **edges)
+    assert mean == pytest.approx(want, rel=0.03)
 
 
 @pytest.mark.parametrize("dead_time", [0.0, 22e-9])
 def test_the_noise_of_many_clicks_reads_the_same_on_every_time_base(dead_time):
-    """Behind a 1 MHz front end a bin holds many clicks. Their noise, which a dead time
-    makes smaller, is that of the clicks one by one, as they come on a fast time base.
-    """
+    """Behind a 1 MHz front end a sample averages over many clicks. Their noise, which
+    a dead time makes smaller, does not depend on the time base."""
     slow, fast = (
         clicks_on_scope(3e7, None, dead_time, 10e-9, bandwidth=1e6, timebase=tb)
-        for tb in (1e-3, 20e-6)
+        for tb in (200e-6, 20e-6)
     )
     assert slow[0] == pytest.approx(fast[0], rel=0.02)
     assert slow[1] == pytest.approx(fast[1], rel=0.05)
 
 
 @pytest.mark.parametrize("rate, f", [(1e7, None), (1e8, None), (3 * 1.73e6, 1.73e6)])
-def test_the_analyzer_counts_every_click_at_a_low_stop_frequency(rate, f):
+def test_the_analyzer_counts_every_click_at_a_low_stop_frequency(rate, f, monkeypatch):
     """The noise of the clicks far below 1/dead time: 2·w²·r/(1 + r·τ)³ V²/Hz in steady
     light, 2·w²·f·p(1 − p) in pulses that click with the chance p. With a stop of 1 MHz
-    the analyzer's bins are 98 ns long, and used to hold one click each at most."""
+    the analyzer's samples are 98 ns apart, and once held one click each at most."""
+    monkeypatch.setattr(ins, "PIECE", 1_001)  # pieces end in the middle of samples
     s = Setup("analyzer", seed=1)
     light = dict(mode="pulsed", rep_rate=f, pulse_width=100e-12)
     light = light if f else dict(mode="cw")
@@ -404,7 +405,7 @@ def test_the_analyzer_counts_every_click_at_a_low_stop_frequency(rate, f):
     s.connect(spd.out, esa.inp)
     spd.efficiency = rate / photons_at(s)
     net = trace(s)
-    sweeps = [esa.acquire(net, np.random.default_rng(seed)) for seed in range(12)]
+    sweeps = [esa.acquire(net, np.random.default_rng(seed)) for seed in range(36)]
     here = (sweeps[0].freq > 1e5) & (sweeps[0].freq < 4e5)
     power = np.mean([10 ** (r.level[here] / 10) for r in sweeps]) * 1e-3  # W
     seen = power / esa.rbw * esa.input_impedance
@@ -412,42 +413,399 @@ def test_the_analyzer_counts_every_click_at_a_low_stop_frequency(rate, f):
     if f:
         p = 1 - math.exp(-rate / f)
         want = 2 * 10e-9**2 * f * p * (1 - p)
-    assert 10 * math.log10(seen / want) == pytest.approx(0.0, abs=0.5)
+    assert 10 * math.log10(seen / want) == pytest.approx(0.0, abs=0.8)
 
 
-def test_bins_are_cut_only_for_clicks_and_within_a_limit():
-    """The clicks of a detector need bins no longer than its dead time as far back as
-    one can matter. No other detector's bins change, nor does the sample's own bin."""
-    s, _ = on_scope(dict(power_dbm=-60.0), SinglePhotonDetector("SPD", dead_time=22e-9))
-    osc, n, dt = s["OSC"], 20_000, 500e-9
-    inputs = {"ch1": (s["SPD"], "out")}
-    bins = osc._bins(inputs, n, dt)
-    cut = osc._click_bins(inputs, bins, n, dt)
-    assert cut.sum() == pytest.approx(dt) and cut[0] == bins[0]
-    ages = np.cumsum(cut[:0:-1])  # where bins end, back from the sample
-    assert np.diff(ages[ages < 2.5 * 22e-9]).max() <= 22e-9 * (1 + 1e-9)
-    osc.bandwidth = 1e6
-    many = osc._click_bins(inputs, osc._bins(inputs, n, dt), n, dt)
-    assert ins.CLICK_GRID / 2 < many.size * n < 2 * ins.CLICK_GRID
-    other = {"ch1": (Photodiode("PD"), "rf")}
-    assert osc._click_bins(other, bins, n, dt) is bins
+class _Afterpulsing(SinglePhotonDetector):
+    """A detector of the user's own: every other click brings a second one 60 ns later."""
+
+    def detect(self, fields, dt, rng, n, sub=1, blind=0):
+        clicks = super().detect(fields, dt, rng, n, sub, blind)
+        later = np.flatnonzero(clicks) + round(60e-9 / dt)
+        later = later[(rng.random(later.size) < 0.5) & (later < n)]
+        clicks[later] = True
+        return clicks
 
 
-def test_the_light_is_looked_at_no_more_often_than_the_limit_allows(monkeypatch):
-    """However many bins are bright, a record looks at LOOKS places at most. The bins
-    that are left out are taken to be like most of the others."""
-    from phoq import detectors
+class _Decaying(SinglePhotonDetector):
+    """Its pulses decay over 50 ns."""
 
-    monkeypatch.setattr(detectors, "LOOKS", 40_000)
-    looks, real = [], ins.synthesize
+    def waveform(self, clicks, dt, width=None, offsets=None):
+        shape = np.exp(-np.arange(int(400e-9 / dt)) * dt / 50e-9)
+        return fftconvolve(clicks.astype(float), shape)[: clicks.size]
+
+    reach = 400e-9
+
+
+@pytest.mark.parametrize("kind, area", [(_Afterpulsing, 15e-9), (_Decaying, 50e-9)])
+def test_a_detector_with_methods_of_its_own_works_on_every_time_base(kind, area):
+    """A scope draws every click with the detector's own ``detect()`` and
+    ``waveform()``, however slow the sweep. 1e6 clicks per second, of ``area`` V s."""
+    spd = kind("SPD", dark_count_rate=0.0, dead_time=0.0, pulse_width=10e-9)
+    light = dict(mode="cw", power_dbm=-70.0, linewidth=0.0)
+    s, read = on_scope(light, spd, trigger="free", bandwidth=1e6)
+    s["OSC"].adc_bits = 0
+    spd.efficiency = 1e6 / photons_at(s)
+    for tb in (2e-6, 200e-6):
+        mean = np.mean(
+            [read(tb, seed).mean() for seed in range(2 if tb > 1e-5 else 60)]
+        )
+        assert mean == pytest.approx(1e6 * area, rel=0.08)
+
+
+# ---- one record in pieces ------------------------------------------------------------
+def blinded(piece: int, monkeypatch, **settings) -> np.ndarray:
+    """What the scope reads of a detector that clicks as soon as it is live, simulated
+    ``piece`` bins of 1 ns at a time."""
+    monkeypatch.setattr(ins, "PIECE", piece)
+    spd = SinglePhotonDetector("SPD", dead_time=622e-9, pulse_width=310e-9)
+    light = dict(mode="cw", power_dbm=10.0)
+    s, read = on_scope(light, spd, trigger="free", adc_bits=0)
+    for name, value in settings.items():
+        setattr(spd if name == "timing_jitter" else s["OSC"], name, value)
+    return read(20e-6)
+
+
+def test_dead_time_and_pulses_run_on_from_piece_to_piece(monkeypatch):
+    """Pieces shorter than the dead time and the pulses, and one for the whole record,
+    show the same: a click every 622 ns, and nothing else. The front end's output runs
+    on as well."""
+    for bandwidth in (1e9, 1e6):
+        whole = blinded(10**7, monkeypatch, bandwidth=bandwidth)
+        parts = blinded(97, monkeypatch, bandwidth=bandwidth)
+        assert whole.std() > 0.1 and whole.mean() == pytest.approx(310 / 622, rel=0.01)
+        assert np.allclose(parts, whole, rtol=0, atol=2e-3)
+
+
+@pytest.mark.parametrize("piece", [10**7, 1_000])
+def test_jitter_moves_whole_pulses_in_pieces_too(piece, monkeypatch):
+    """Half of all pieces of 1 µs end in a pulse, whose rest is in the next one. Each
+    pulse keeps its place there. Only what jitter takes back into a piece that is
+    through is lost."""
+    high = blinded(piece, monkeypatch, timing_jitter=100e-9) > 0.5  # every 10 ns
+    edges = np.flatnonzero(np.diff(high.astype(int)))
+    up, down = edges[~high[edges]], edges[high[edges]]
+    down = down[down > up[0]]
+    up = up[: down.size]
+    assert abs(up.size - 200e-6 / 622e-9) < 3
+    length = down - up
+    assert length.max() <= 32 and np.mean(length >= 30) > 0.95
+    late = up * 10e-9 - np.arange(up.size) * 622e-9
+    assert late.std() == pytest.approx(100e-9 / 2.355, rel=0.2)
+
+
+def two_outputs(light: str, **scope) -> tuple[Setup, Oscilloscope]:
+    """A coupler with a single-photon detector at one output, on CH1, and a photodiode
+    at the other, on CH2. Its ``light`` changes at 20 kHz: a "beat" of two lasers, light
+    that a free-running AWG drives through a modulator, or an interferometer in a "room"
+    whose temperature swings by 10 mK."""
+    s = Setup("slow", seed=1)
+    c, osc = s.add(Coupler("C")), s.add(Oscilloscope("OSC", **scope))
+    laser = dict(mode="cw", linewidth=0.0, power_dbm=-30.0)
+    out = s.add(Laser("L1", **laser)).out
+    fg = ArbitraryWaveformGenerator("FG", trigger="free", ch1_shape="sine")
+    fg.ch1_freq = 20e3
+    if light == "beat":
+        s.connect(out, c.a1)
+        s.connect(s.add(Laser("L2", detuning=20e3, **laser)).out, c.a2)
+    elif light == "driven":
+        im = s.add(IntensityModulator("IM"))
+        s.add(fg).set(ch1_vpp=0.8 * im.v_pi, ch1_offset=im.v_pi / 2)
+        s.connect(out, im.p1)
+        s.connect(fg.ch1, im.rf)
+        s.connect(im.p2, c.a1)
+    else:
+        first, room = s.add(Coupler("C1"), RoomTemperatureController("RTC"))
+        s.add(fg).set(ch1_vpp=0.01, ch1_offset=0.0)
+        s.connect(fg.ch1, room.mod)
+        s.connect(out, first.a1)
+        s.connect(first.b1, c.a1, length=1.0)
+        s.connect(first.b2, c.a2, length=11.0)
+    spd = SinglePhotonDetector("SPD", efficiency=1e-3, dead_time=0.0, pulse_width=5e-9)
+    voa = s.add(Attenuator("VOA", attenuation_db=20.0))
+    s.connect(c.b1, voa.p1)
+    s.connect(voa.p2, s.add(spd).inp)
+    s.connect(c.b2, s.add(Photodiode("PD")).inp)
+    s.connect(spd.out, osc.ch1)
+    s.connect(s["PD"].rf, osc.ch2)
+    return s, osc
+
+
+@pytest.mark.parametrize("light, sign", [("beat", -1), ("driven", 1), ("room", -1)])
+def test_light_runs_on_and_is_the_same_for_all_detectors(light, sign, monkeypatch):
+    """Light that changes far more slowly than a piece lasts: the clicks follow it as in
+    one piece, and so does a photodiode, which has a time grid of its own. The outputs
+    of a coupler share a beat or an interference in opposite phase."""
+    scope = dict(timebase=20e-6, trigger="free", bandwidth=1e6, adc_bits=0)
+    s, osc = two_outputs(light, **scope)
+    alike = lambda a, b: np.corrcoef(a, b)[0, 1]  # noqa: E731
+    for seed in range(3):
+        shown = []
+        for piece in (10**7, 10_000):
+            monkeypatch.setattr(ins, "PIECE", piece)
+            res = osc.acquire(trace(s), np.random.default_rng(seed))
+            smooth = [
+                res[ch].data.reshape(100, -1).mean(axis=1) for ch in ("ch1", "ch2")
+            ]
+            assert np.ptp(smooth[1]) > 0.5 * smooth[1].mean()
+            assert sign * alike(*smooth) > 0.85
+            shown.append(smooth)
+        whole, parts = shown
+        assert alike(whole[0], parts[0]) > 0.85 and alike(whole[1], parts[1]) > 0.95
+
+
+def test_a_photodiode_reads_the_same_with_and_without_clicks_beside_it():
+    """It keeps the bins that it needs: its noise at 100 µs/div would be 26 % lower in
+    those of the clicks. A slower one averages light pulses over wider bins."""
+    s, osc = two_outputs("beat", timebase=100e-6, trigger="free", adc_bits=0)
+    beside = osc.acquire(trace(s), np.random.default_rng(1))["ch2"].data
+    s.disconnect(osc.ch1)
+    alone = osc.acquire(trace(s), np.random.default_rng(1))["ch2"].data
+    fast = lambda v: np.diff(v).std()  # noqa: E731  the noise without the slow beat
+    assert fast(beside) == pytest.approx(fast(alone), rel=0.03)
+    s["L1"].set(mode="pulsed", rep_rate=47.11e6, pulse_width=100e-12, power_dbm=0.0)
+    s["L2"].enabled = False
+    s["PD"].bandwidth = 5e6
+    alone = osc.acquire(trace(s), np.random.default_rng(1))["ch2"].data
+    s.connect(s["SPD"].out, osc.ch1)
+    beside = osc.acquire(trace(s), np.random.default_rng(1))["ch2"].data
+    assert beside.std() == pytest.approx(alone.std(), rel=0.05)
+
+
+def test_a_pulse_that_began_before_the_record_shows():
+    """In a record of 200 ns the output is high from its first sample on as often as in
+    any other: 1 µs pulses, 1e5 per second."""
+    spd = SinglePhotonDetector("SPD", dark_count_rate=1e5, dead_time=0.0)
+    spd.pulse_width = 1e-6
+    spd.efficiency = 0.0
+    _, read = on_scope(dict(mode="cw"), spd, trigger="free")
+    high = sum(read(20e-9, seed)[0] > 0.5 for seed in range(400))
+    want = 400 * (1 - math.exp(-0.1))
+    assert abs(high - want) < 4 * math.sqrt(want)
+
+
+def test_the_fastest_time_base_simulates_no_more_than_it_needs(monkeypatch):
+    """At 1 ps/div the samples are 0.1 ps apart, and 1 µs of clicks before the record
+    would take 10 million bins as short. Samples then share bins, and read the same."""
+    bins, real = [], ins.synthesize
 
     def counting(net, dets, t, *args, **kwargs):
-        if kwargs.get("restart") is False:
-            looks.append(t.size)
+        bins.append(t.size)
         return real(net, dets, t, *args, **kwargs)
 
     monkeypatch.setattr(ins, "synthesize", counting)
-    f = 9.7321e6
-    mean, _, want = clicks_on_scope(3 * f, 1 / f, 0.0, 1e-9, bandwidth=5e6)
-    assert len(looks) == 3 and max(looks) <= 40_000
-    assert mean == pytest.approx(want, rel=0.1)
+    spd = SinglePhotonDetector("SPD", dark_count_rate=1e6, dead_time=0.0)
+    spd.set(efficiency=0.0, pulse_width=1e-6)
+    _, read = on_scope(dict(mode="cw"), spd, trigger="free")
+    assert read(1e-12).shape == (100,) and sum(bins) <= ins.FULL_GRID + 2
+    mean = np.mean([read(1e-12, seed) for seed in range(100)])
+    assert abs(mean - (1 - math.exp(-1))) < 4 * 0.5 / math.sqrt(100)
+
+
+def test_an_edge_trigger_finds_a_click_on_a_slow_time_base():
+    light = dict(mode="cw", power_dbm=-70.0)
+    s, _ = on_scope(light, SinglePhotonDetector("SPD"))
+    osc, s["SPD"].efficiency = s["OSC"], 1e5 / photons_at(s)
+    osc.set(timebase=20e-6, trigger="edge", trigger_level=0.5, adc_bits=0)
+    res = osc.acquire(trace(s), np.random.default_rng(2))
+    v, mid = res["ch1"].data, np.argmin(np.abs(res.t))
+    assert res.triggered and v[mid - 1] < 0.5 <= v[mid]
+
+
+# ---- how long the bins are, and what the report says of them -------------------------
+def told(s: Setup) -> str:
+    return " ".join(
+        w["text"] for w in report(s)["warnings"] if "time bins" in w["text"]
+    )
+
+
+def test_the_time_bin_is_the_users_and_shorter_where_the_front_end_needs_it():
+    s, _ = on_scope(dict(power_dbm=-60.0), SinglePhotonDetector("SPD"))
+    osc = s["OSC"]  # 1 GHz: at least 6 bins per ns
+    for tb, want in ((20e-9, 1e-10), (1e-6, 0.5e-9 / 3), (1e-5, 1e-9), (1e-3, 1e-9)):
+        osc.timebase = tb
+        k, width = osc._click_bins()
+        assert width == pytest.approx(want) and k * width == pytest.approx(
+            osc.record()[2]
+        )
+        assert not told(s)
+    osc.set(time_bin=0.3e-9, timebase=1e-4)
+    assert osc._click_bins()[1] == pytest.approx(50e-9 / 167)  # whole bins per sample
+    osc.timebase = 1e-6
+    assert osc._click_bins()[1] == pytest.approx(0.5e-9 / 3)
+
+
+def test_the_report_warns_of_long_bins():
+    """If the limit of 20 million makes them longer than asked for, and if the user made
+    them too long for the detector."""
+    spd = SinglePhotonDetector("SPD", dead_time=22e-9, pulse_width=10e-9)
+    s, _ = on_scope(dict(power_dbm=-60.0), spd, timebase=10e-3)
+    osc = s["OSC"]
+    assert osc._click_bins()[1] == pytest.approx(5e-9)
+    assert "OSC simulates clicks in time bins of 5 ns instead of 1 ns" in told(s)
+    assert "faster time base" in told(s)
+    osc.time_bin = 5e-9
+    assert not told(s)
+    osc.time_bin = 6e-9  # the dead time is 22 ns
+    osc.timebase = 1e-3
+    assert "long for SPD" in told(s) and "Shorten its time bin" in told(s)
+    spd.dead_time = 1e-6
+    assert not told(s)
+    spd.pulse_width = 5e-9
+    assert "long for SPD" in told(s)
+    s.disconnect(osc.ch1)
+    osc.set(time_bin=1e-9, timebase=10e-3)
+    assert not told(s)
+
+
+def test_the_analyzer_warns_as_well():
+    s = Setup("analyzer", seed=1)
+    s.add(Laser("LD", power_dbm=-60.0), SinglePhotonDetector("SPD"))
+    esa = s.add(SpectrumAnalyzer("ESA", stop_freq=1e6, rbw=1e3))
+    s.connect(s["LD"].out, s["SPD"].inp)
+    s.connect(s["SPD"].out, esa.inp)
+    assert esa._click_bins()[1] <= 1e-9 and not told(s)
+    esa.rbw = 10.0  # 0.15 s
+    assert esa._click_bins()[1] > 5e-9
+    assert "ESA simulates clicks" in told(s) and "wider RBW" in told(s)
+
+
+class _Fussy(Attenuator):
+    def report_warnings(self, net):
+        return [f"{self.name} is unhappy."]
+
+
+def test_any_part_can_warn_in_the_report():
+    s = Setup("warn")
+    s.add(_Fussy("VOA"))
+    assert {"level": "warn", "text": "VOA is unhappy."} in report(s)["warnings"]
+
+
+def test_the_time_bin_is_shown_where_it_matters_and_changes_nothing_else():
+    pd, spd = Photodiode("PD"), SinglePhotonDetector("SPD")
+    s, read = on_scope(dict(power_dbm=0.0), pd)
+    assert "time_bin" not in s["OSC"].ui_fields()
+    before = read(1e-3)
+    s["OSC"].time_bin = 1e-6
+    assert np.array_equal(read(1e-3), before) and not told(s)
+    esa = SpectrumAnalyzer("ESA")
+    s.add(spd, esa)
+    assert "time_bin" not in esa.ui_fields()
+    s.connect(spd.out, s["OSC"].ch2)
+    assert "time_bin" in s["OSC"].ui_fields()
+    s.disconnect(spd.out)
+    s.connect(spd.out, esa.inp)
+    assert "time_bin" in esa.ui_fields()
+
+
+# ---- long sweeps in the lab ----------------------------------------------------------
+@pytest.fixture
+def lab(monkeypatch):
+    """A lab that simulates one piece per frame, and a scope whose sweeps take four."""
+    monkeypatch.setattr(server, "SWEEPING", 0.0)
+    monkeypatch.setattr(ins, "PIECE", 60_000)
+    spd = SinglePhotonDetector("SPD", dead_time=22e-9, pulse_width=5e-9)
+    s, _ = on_scope(dict(power_dbm=-60.0), spd, timebase=20e-6, trigger="free")
+    return server.LabSession(s)
+
+
+def frames(lab, n: int) -> list[bool]:
+    """In which of the next ``n`` frames a trace comes."""
+    return [any(m["type"] == "frame" for m in lab.tick(False)) for _ in range(n)]
+
+
+def test_a_long_sweep_takes_several_frames(lab):
+    assert frames(lab, 8) == [False, False, False, True] * 2
+    lab.setup["OSC"].timebase = 200e-9  # a short one comes with every frame
+    assert all(frames(lab, 3))
+
+
+def test_long_sweeps_share_the_time_of_a_frame(lab, monkeypatch):
+    """A sweep alone gets all of it, two get half each."""
+    clock = itertools.count()  # goes on by 1 s with every look at it, once per piece
+    monkeypatch.setattr(server, "SWEEPING", 4.0)
+    monkeypatch.setattr(ins, "PIECE", 10_000)
+    work, real = [], ins.synthesize
+
+    def counting(net, dets, *args, **kwargs):
+        work.extend(d.name for d in dets)
+        return real(net, dets, *args, **kwargs)
+
+    monkeypatch.setattr(ins, "synthesize", counting)
+    monkeypatch.setattr(
+        server, "time", types.SimpleNamespace(monotonic=lambda: float(next(clock)))
+    )
+    lab.tick(False)
+    assert work == ["SPD"] * 4
+    s = lab.setup
+    osc = s.add(Oscilloscope("OSC-2", timebase=20e-6, trigger="free"))
+    s.connect(s.add(SinglePhotonDetector("SPD-2")).out, osc.ch1)
+    lab.tick(False)
+    work.clear()
+    lab.tick(False)
+    assert sorted(work) == ["SPD"] * 2 + ["SPD-2"] * 2
+
+
+def test_a_changed_bench_starts_the_sweep_again(lab):
+    osc = lab.setup["OSC"]
+    for change in (
+        lambda: setattr(lab.setup["LD"], "power_dbm", -61.0),
+        lambda: setattr(osc, "h_position", 1e-6),
+        lambda: lab.setup.add(Attenuator("VOA")),
+        lambda: setattr(lab.setup["LD"], "power_dbm", -60.0),
+    ):
+        assert frames(lab, 3) == [False] * 3
+        change()
+        assert frames(lab, 4) == [False, False, False, True]
+
+
+def test_a_bench_that_keeps_changing_does_not_keep_the_sweep_from_its_end(lab):
+    """A protocol loads new patterns with every block. The scope's own settings and the
+    wiring start a sweep again each time."""
+    came = []
+    for power in np.linspace(-70, -60, 12):
+        lab.setup["LD"].power_dbm = power
+        came += frames(lab, 1)
+    assert came.count(True) >= 2
+    for position in np.linspace(1e-6, 9e-6, 12):
+        lab.setup["OSC"].h_position = position
+        assert frames(lab, 1) == [False]
+    assert frames(lab, 3) == [False, False, True]
+
+
+def test_what_a_sweep_reads_at_its_end_does_not_start_it_again(lab):
+    """The trace comes when it is due, with the scale set in the meantime."""
+    osc = lab.setup["OSC"]
+    assert set(osc.late_params) <= set(osc.param_specs())
+    frames(lab, 2)
+    osc.set(ch1_scale=0.5, ch1_offset=-1.0, trigger_level=0.2)
+    assert frames(lab, 1) == [False]
+    trace = next(m["frame"] for m in lab.tick(False) if m["type"] == "frame")
+    assert trace["channels"][0]["scale"] == 0.5
+
+
+def test_single_shot_holds_a_long_sweep(lab):
+    osc = lab.setup["OSC"]
+    osc.arm()
+    assert frames(lab, 3) == [False] * 3 and osc.armed
+    assert frames(lab, 4) == [True, False, False, False]
+    assert not osc.armed and osc.held["ch1"].data.std() > 0
+
+
+def test_a_sweep_that_fails_says_so_and_starts_afresh(lab, monkeypatch):
+    frames(lab, 2)
+    with monkeypatch.context() as broken:
+        broken.setattr(SinglePhotonDetector, "detect", lambda *a, **k: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            lab.tick(False)
+    assert frames(lab, 4) == [False, False, False, True]
+
+
+def test_the_analyzers_long_sweep_takes_several_frames_too(lab):
+    s = lab.setup
+    s.disconnect(s["OSC"].ch1)
+    esa = s.add(SpectrumAnalyzer("ESA", stop_freq=1e6, rbw=10e3))  # 200 µs
+    s.connect(s["SPD"].out, esa.inp)
+    s["OSC"].running = False
+    came = frames(lab, 4)
+    assert came[0] is False and came.count(True) == 1

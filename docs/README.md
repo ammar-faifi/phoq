@@ -1191,6 +1191,15 @@ line. Keep $f_s \gt 2 f_\mathrm{BW}$ for faithful traces. A pulse shorter than t
 shows only when a sample falls on it: at 1 ms/div the samples are 0.5 µs apart, so one in a hundred
 of a single-photon detector's 5 ns click pulses shows, at its full 1 V.
 
+**Time bins for clicks.** A single-photon detector is simulated in equal time bins over the whole
+record, `time_bin` long (1 ns by default). Fast time bases use shorter ones by themselves. Shorter
+bins are more accurate for fast light and short dead times, and slower: a sweep takes about 1 s at
+1 ms/div. For a pattern, set half a symbol or less, 0.5 ns at 1 GBd. From 2 ms/div on, a sweep has as
+many bins as phoq allows, 20 million, so they get longer. The report then warns that clicks may be
+missing.
+[What the length of a bin decides](engine.md#6-detectors) has the details, also for a detector class
+of your own.
+
 **Noise.** The photodiode's shot noise (density $2qI$) and thermal noise ($4k_BT/R$) pass through
 its bandwidth like the signal, so their RMS is $\sqrt{2qIB}$ and $\sqrt{4k_BTB/R}$ with $B$ its
 noise bandwidth; the scope's front end then narrows it, so the displayed noise RMS falls
@@ -1292,7 +1301,8 @@ span:
 2. **Anti-alias and sampling.** The signal is computed on a
    [time grid](engine.md#5-synthesize-paths-on-a-time-grid) at $4f_s$, low-passed by a polyphase
    FIR and decimated to $`f_s = 2.56\,f_\mathrm{stop}`$. Unlike the oscilloscope's point sampling,
-   signals above the span do not fold into it.
+   signals above the span do not fold into it. A single-photon detector's clicks are simulated in
+   bins of `time_bin` at most, as on the oscilloscope.
 3. **RBW is the record length.** Each FFT uses $N$ samples under a Hann window, whose
    equivalent noise bandwidth is $1.5 f_s/N$; phoq sets $N = 1.5 f_s/\mathrm{RBW}$, so one record
    lasts $1.5/\mathrm{RBW}$. The FFT is zero-padded four times, keeping a tone's level within

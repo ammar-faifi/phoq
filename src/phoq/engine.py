@@ -438,16 +438,16 @@ def _mark_room(setup: Setup, net: Network) -> None:
             )
 
 
-def _room_motion(net: Network, detectors, t: np.ndarray):
+def _room_motion(net: Network, detectors, t: np.ndarray, start: float):
     """How far the room is above the temperature the network was traced at [K], at
-    each time of ``t``: the record's first sample sits at the lab clock. None when the
+    each time of ``t``: the record's ``start`` sits at the lab clock. None when the
     room holds still over the record."""
     if net.room is None:
         return None
     setup = next(iter(detectors)).setup if detectors else None
     if setup is None or setup.room is None or not setup.room.moving():
         return None
-    return setup.room.temperatures_at(setup.clock + (t - t[0])) - net.room
+    return setup.room.temperatures_at(setup.clock + (t - start)) - net.room
 
 
 def _sites(before: tuple | None, here: str, open_port: str | None = None) -> tuple:
@@ -496,6 +496,7 @@ def synthesize(
     offsets: dict | None = None,
     restart: bool = True,
     noise_bin: float | None = None,
+    carry: dict | None = None,
 ) -> dict:
     """Complex fields [√W] per wavelength at each detector, bin-averaged over [t, t+dt);
     for a detector with several optical inputs (a balanced detector) keyed by
@@ -508,6 +509,9 @@ def synthesize(
     The generators that drive a modulator start, as at the beginning of an acquisition:
     a free-running one at a random point. ``restart`` False keeps their clocks from the
     last start instead, for signal that belongs to the same acquisition.
+
+    ``carry``, a dict that starts empty and goes with every call, makes the calls pieces
+    of one record: the lasers' phases and a moving room run on from each to the next.
 
     ``noise_bin`` averages the lasers' intensity noise over bins of that length instead
     of ``dt``. White noise has no size without a bin, and clips in very short ones.
@@ -526,7 +530,8 @@ def synthesize(
         for gen in sorted(driving_generators(net, detectors), key=lambda gen: gen.name):
             gen.start(rng)
     offsets = offsets or {}
-    warming = _room_motion(net, detectors, t)
+    start = t[0] if carry is None else carry.setdefault("start", t[0])
+    warming = _room_motion(net, detectors, t, start)
     for src, items in by_source.items():
         # what the room adds to each path's delay over the record: 0 if it holds still
         slide = (
@@ -538,7 +543,8 @@ def synthesize(
         # emission time at the start of a bin
         emit = t[None, :] - delays[:, None] - slide
         mid = emit + dt / 2  # …and at its center (pulse k sits at k/f)
-        field_ = src.envelope(emit, dt) * np.exp(1j * src.phase(mid, rng))
+        phase = src.phase(mid, rng) if carry is None else _go_on(src, mid, rng, carry)
+        field_ = src.envelope(emit, dt) * np.exp(1j * phase)
         # the laser's intensity noise above the shot noise limit, if any
         noise = src.intensity_factor(emit, noise_bin or dt, rng)
         if noise is not None:
@@ -559,6 +565,18 @@ def synthesize(
             key = src.wavelength if len(d.inputs) == 1 else (p.port, src.wavelength)
             acc[key] = acc[key] + f if key in acc else f
     return out
+
+
+def _go_on(src, t: np.ndarray, rng, carry: dict) -> np.ndarray:
+    """The phase of ``src`` at the times ``t``, from where the last call with the same
+    ``carry`` left it: read there again as well, and shifted to the old value."""
+    end = t.max()
+    left, was = carry.get(src, (end, None))
+    phase = src.phase(np.append(t.ravel(), (left, end)), rng)
+    if was is not None:
+        phase = phase + was - phase[-2]
+    carry[src] = end, phase[-1]
+    return phase[:-2].reshape(t.shape)
 
 
 def driving_generators(net: Network, detectors) -> set:
@@ -780,6 +798,9 @@ def report(setup: Setup, net: Network | None = None) -> dict:
                     ),
                 }
             )
+    for c in setup:
+        for text in c.report_warnings(net):
+            warnings.append({"level": "warn", "text": text})
     open_ends = _merge_open_ends(net.open_ends)
     for e in open_ends:
         if e["power"] > 1e-6:

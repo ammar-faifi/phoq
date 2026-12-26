@@ -673,23 +673,25 @@ def scope_noise(photodiode, scope, timebase, power, load):
     dead=(0.0, 22e-9, 10e-6, 10e-3),
     clicks=(1e3, 1e6, 1e8),
     scope=(1e6, 5e6, 20e6, 1e9, 50e9),
-    timebase=(1e-9, 1e-6, 1e-3, 1.0),
+    timebase=(1e-9, 1e-6, 1e-3),
 )
 def scope_clicks(width, dead, clicks, scope, timebase):
     """Click pulses: the mean voltage against the share of the time the output is high,
-    and the height of single pulses behind the front end."""
+    and the height of single pulses behind the front end. On slower time bases phoq's
+    time bins reach their limit, and its report warns that clicks may be missing."""
     rate = counted(clicks, dead)
     high = rate * width
     if width > dead:  # pulses may run into one another
         high = 1 - math.exp(-clicks * (width - dead)) / (1 + clicks * dead)
     osc = Oscilloscope(bandwidth=scope, timebase=timebase, trigger="free")
     points, screen, pulse = osc.record()[1], 10 * timebase, max(width, 0.35 / scope)
-    looks = 4 * min(points, max(1.0, screen / pulse))
-    hits = min(4 * rate * screen, looks * high)
+    sweeps = 4 if timebase < 1e-4 else 1
+    looks = sweeps * min(points, max(1.0, screen / pulse))
+    hits = min(sweeps * rate * screen, looks * high)
     if hits < 30:
         return
     lit(clicks, pulse_width=width, dead_time=dead) >> osc.ch1
-    y = np.array([read(osc, seed)["ch1"].data for seed in range(4)])
+    y = np.array([read(osc, seed)["ch1"].data for seed in range(sweeps)])
     sigma = math.sqrt((1 - high) / hits)
     yield relative("mean voltage", high, y.mean(), 0.02, sigma=sigma)
     alone = width <= dead and clicks * (width + 1 / scope) < 0.02
@@ -717,7 +719,7 @@ def scope_click_edges(edge, of_width, width, timebase):
         spd.rise_time = slow
     osc = Oscilloscope(timebase=timebase, trigger="free")
     Setup("clicks") << spd >> osc.ch1
-    sweeps = 12 if timebase < 1e-4 else 4
+    sweeps = 12 if timebase < 1e-4 else 1
     y = np.array([read(osc, seed)["ch1"].data for seed in range(sweeps)])
     high = counted(clicks, dead) * width
     hits = min(counted(clicks, dead) * 10 * timebase * sweeps, y.size * high)
