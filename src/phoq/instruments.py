@@ -49,6 +49,10 @@ FULL_GRID = 200_000
 """Most bins an oscilloscope record is simulated in when all are equally wide. Where that
 is too coarse, only what its samples depend on is resolved (``Oscilloscope._bins``)."""
 
+CLICK_GRID = 125_000
+"""About how many bins an oscilloscope record may take for the clicks of a single-photon
+detector (``SinglePhotonDetector.cuts``). Twice as many read less than 1 % different."""
+
 WARM_UP = 4000
 """Most bins as fine as a record's own that are simulated ahead of it. A slower detector
 settles over as many wider ones before them (``_warm_up``)."""
@@ -85,6 +89,33 @@ def _time_grid(
     starts = np.arange(total)[:, None] * dt + np.cumsum(bins) - bins
     width = np.append(warm, np.tile(bins, total))
     return t0 + np.append(-ahead, starts), width, at
+
+
+def _cut(bins: np.ndarray, ages: np.ndarray) -> np.ndarray:
+    """``bins`` from one sample to the next (``Oscilloscope._bins``), cut at ``ages``
+    before the sample as well, or after it where they are negative."""
+    back = np.append(0.0, np.cumsum(np.append(bins[:1], bins[:0:-1])))
+    dt, least = back[-1], 1e-3 * bins.min()
+    ages = np.where(ages < 0, dt + ages, ages)
+    ages = np.unique(ages[(ages > least) & (ages < dt - least)])
+    ages = ages[np.append(True, np.diff(ages) > least)[: ages.size]]
+    after = np.searchsorted(back, ages)
+    ages = ages[np.minimum(back[after] - ages, ages - back[after - 1]) > least]
+    if not ages.size:
+        return bins
+    widths = np.diff(np.sort(np.append(back, ages)))
+    return np.append(widths[:1], widths[:0:-1])
+
+
+def _clicks(net, d, fields: dict, t: np.ndarray, dts, rng, window=math.inf):
+    """The click output of ``d`` in the bins ``dts`` wide from ``t`` on, with ``fields``
+    in them. It may look at the light in parts of them again
+    (``SinglePhotonDetector.signal``), which has to be the same light."""
+
+    def look(i, after, width) -> dict:
+        return synthesize(net, {d}, t[i] + after, width, rng, restart=False)[d]
+
+    return d.signal(fields, dts, rng, t.size, look, window)
 
 
 def _sync_laser(net: Network, dets, name: str) -> Laser | None:
@@ -559,6 +590,15 @@ class Oscilloscope(Component):
         widths = np.diff(np.minimum(back, dt))
         return np.append(widths[:1], widths[:0:-1])
 
+    def _click_bins(self, inputs, bins, n: int, dt: float) -> np.ndarray:
+        """``bins`` (:meth:`_bins`), cut shorter where the clicks of a single-photon
+        detector need it."""
+        window = min(1 / self.bandwidth, dt)  # what the front end averages over
+        for d in dict.fromkeys(d for d, _ in inputs.values()):
+            if isinstance(d, SinglePhotonDetector):
+                bins = _cut(bins, d.cuts(window, max(1, CLICK_GRID // n)))
+        return bins
+
     def _simulate(
         self, net, inputs, dets, t0, total, dt, bins, warm, rng, restart=True
     ) -> dict:
@@ -584,7 +624,7 @@ class Oscilloscope(Component):
             elif isinstance(d, Photodiode):
                 raw = d.detect(fields[d], dts, rng, t_sim.size)
             elif isinstance(d, SinglePhotonDetector):
-                raw = d.signal(fields[d], dts, rng, t_sim.size)
+                raw = _clicks(net, d, fields[d], t_sim, dts, rng, 1 / self.bandwidth)
             else:  # a generator or supply output viewed directly
                 if restart and d not in started:
                     d.start(rng)
@@ -605,7 +645,7 @@ class Oscilloscope(Component):
         dets = self._detectors(inputs)
         fs, n, dt = self.record()
         tb = self.timebase
-        bins = self._bins(inputs, n, dt)
+        bins = self._click_bins(inputs, self._bins(inputs, n, dt), n, dt)
         k = bins.size  # simulated points per sample
         edge = self.trigger == "edge"
         # an edge-triggered record starts lead samples from its trigger sample: half the
@@ -1940,7 +1980,7 @@ class SpectrumAnalyzer(Component):
                 # current → volts
                 x = d.detect(fields[d], dts, rng, t.size) * self.input_impedance
             else:
-                x = d.signal(fields[d], dts, rng, t.size)
+                x = _clicks(net, d, fields[d], t, dts, rng)
         else:  # a generator or supply output straight into the analyzer
             d.start(rng)
             x = np.asarray(d.voltage(port, t), dtype=float)

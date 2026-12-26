@@ -25,6 +25,23 @@ from .units import (
     w_to_dbm,
 )
 
+RARE = 0.05
+"""So few detections in a bin that a second one hardly matters."""
+
+BRIGHT = 0.3
+"""Detections in a bin from which on it matters where in the bin the light is."""
+
+LOOKS = 1_000_000
+"""In how many places at most a record looks at a single-photon detector's light again
+(``SinglePhotonDetector.signal``). More follow a saturated detector better and take
+longer: 4 million cure most of what docs/engine.md, section 10, says about it."""
+
+
+def _repeat(parts: np.ndarray, bins: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Each of ``bins`` as often as it has ``parts``, and which of its parts it is."""
+    n = parts[bins]
+    return np.repeat(bins, n), np.arange(n.sum()) - np.repeat(np.cumsum(n) - n, n)
+
 
 class _Detector(FiberConnectors, Component):
     category = "detector"
@@ -752,71 +769,205 @@ class SinglePhotonDetector(_Detector):
             v = np.convolve(v, g / g.sum(), mode="same")
         return v
 
-    def signal(self, fields, dt: float, rng, n: int) -> np.ndarray:
-        """The click output's voltage on ``n`` bins of ``dt``: the clicks of
-        :meth:`detect` as pulses, each at its own jittered time. Bins of different widths
-        (an array ``dt``) hold the clicks of :meth:`click_times` instead."""
-        if np.ndim(dt):
-            return self.voltage(self.click_times(fields, dt, rng), dt)
-        clicks = self.detect(fields, dt, rng, n)
+    def signal(
+        self, fields, dt, rng, n: int, look=None, window: float = math.inf
+    ) -> np.ndarray:
+        """The click output's voltage on ``n`` bins of the width ``dt`` (one number, or
+        one per bin), averaged over each.
+
+        On equal bins far shorter than ``span`` that rarely see a detection, it is the
+        clicks of :meth:`detect` as pulses. On others each click comes at a time of its
+        own (:meth:`click_times`), but bins that hold many show their average
+        (:meth:`many_clicks`). ``look(i, after, width)`` gives the fields in parts of
+        the bins ``i``, ``after`` their starts and ``width`` long: with it the clicks
+        come where in a bin the light is. Without it, it is even within each bin.
+        ``window`` is what the instrument averages over before each of its samples: of
+        longer bins only the last clicks may matter.
+
+        A detector with click statistics or a pulse shape of its own needs its own
+        :meth:`click_times`, :meth:`many_clicks` and :meth:`voltage`, too."""
+        powers = {wl: np.vdot(E, E).real / n for wl, E in fields.items()}
+        fine = not np.ndim(dt) and dt <= self.span / 20
+        if fine and self.detections(powers) * dt <= RARE:
+            clicks = self.detect(fields, dt, rng, n)
+            if self.timing_jitter > 0:
+                off = self.click_offsets(fields, clicks, dt, side_stream(rng))
+                return self.waveform(clicks, dt, offsets=off)
+            return self.waveform(clicks, dt)
+
+        def mean_seen(fields, dt) -> np.ndarray:
+            """Mean detections in each bin with the detector live."""
+            seen = self.photons(fields, dt, np.size(dt), weighted=True)
+            return self.efficiency * seen + self.dark_count_rate * dt
+
+        dt = np.broadcast_to(np.asarray(dt, dtype=float), n)
+        bins = np.cumsum(dt) - dt, dt, mean_seen(fields, dt), np.zeros(n, dtype=bool)
+        if look is not None:
+            closer = lambda *part: mean_seen(look(*part), part[2])  # noqa: E731
+            bins = self._split(*bins[:3], closer, window, rng)
+        begin, width, seen, patchy = bins
+        # bins longer than ``span`` hold many clicks, whose average is all that counts,
+        # unless their light is patchy or so dim that a second click is rare
+        long = (width > self.span * (1 + 1e-6)) & (seen > RARE * (1 + 1e-6))
+        many = long & ~patchy
+        at = self.click_times(begin, width, seen, patchy, many, rng)
         if self.timing_jitter > 0:
-            off = self.click_offsets(fields, clicks, dt, side_stream(rng))
-            return self.waveform(clicks, dt, offsets=off)
-        return self.waveform(clicks, dt)
+            jitter = self.timing_jitter / GAUSS_FWHM * rng.standard_normal(at.size)
+            # An average keeps its clicks, so it takes none either: a click that would
+            # move there stays. In even light as many move one way as the other.
+            to = np.maximum(np.searchsorted(begin, at + jitter, "right") - 1, 0)
+            at = np.sort(np.where(many[to], at, at + jitter))
+        held = np.zeros(width.size)
+        held[many] = self.many_clicks(seen[many], width[many], rng) * width[many]
+        return self.voltage(at, dt, begin, held)
+
+    @property
+    def span(self) -> float:
+        """How long a click shows [s]: by its pulse, or by the dead time after it."""
+        return max(self.dead_time, self.pulse_width)
 
     def detail(self, port: str, age: float) -> float:
-        """A click shows for as long as its pulse lasts. The dead time after it lasts
-        longer, but needs no bins of its own (:meth:`click_times`)."""
+        """A click shows for as long as its pulse lasts. :meth:`cuts` adds what else its
+        time depends on."""
         return self.pulse_width / 4 if age < self.pulse_width else math.inf
 
-    def click_times(self, fields, dt: np.ndarray, rng) -> np.ndarray:
-        """The clicks on bins of the widths ``dt``, as times from the first bin's start
-        [s], each moved by the timing jitter.
+    def cuts(self, window: float, most: int) -> np.ndarray:
+        """Where bins have to end for the clicks at an oscilloscope's sample to come out
+        right: times back from the sample [s], negative after it. ``window`` is what the
+        front end averages over, ``most`` about how many bins this may take.
 
-        A bin clicks at its first detection with the detector live, and at most once. In
-        one longer than the dead time and the output pulse, only the last click matters
-        to what follows: it is drawn as the light would leave it after many clicks."""
-        n, dead = dt.size, self.dead_time
-        seen = self.efficiency * self.photons(fields, dt, n, weighted=True)
-        seen = seen + self.dark_count_rate * dt  # mean detections in each bin
-        end = np.cumsum(dt)
-        start = end - dt
+        Bins are no longer than ``span`` as far back as a click can matter: through the
+        window, the pulse, and two dead times, in which the detector may still be blind.
+        Jitter and rise time bring pulses in from further away, and from after the
+        sample: they are followed over up to two ``span``."""
+        spread = self.timing_jitter / GAUSS_FWHM + self.rise_time / GAUSS_RISE
+        smear = min(4 * spread, 2 * self.span)
+        back = window + self.pulse_width + smear + 2 * self.dead_time
+        short = max(self.span, back / most)
+        ahead = np.append(short * np.arange(1, smear / short), smear)
+        return np.append(short * np.arange(1, back / short + 1), -ahead)
+
+    def detections(self, powers: dict[float, float]) -> float:
+        """Mean detections per second with the detector live, for optical ``powers`` [W]
+        by wavelength: light and dark counts."""
+        return self.dark_count_rate + sum(
+            self.efficiency_at(wl) * P / photon_energy(wl) for wl, P in powers.items()
+        )
+
+    def _split(self, start, width, seen, look, window, rng) -> tuple:
+        """The start and width of bins, the mean detections in them and whether their
+        light is patchy, for a click comes where the light is. Where that differs within
+        a bin, parts take its place: 4 for each detection, but 4 or more. It matters in
+        bins that are not dim (BRIGHT, or RARE for more than one click), unless they are
+        far shorter than a pulse. Bins that LOOKS leaves out are taken to be patchy if
+        most of the others are."""
+        bright = seen > np.where(width > self.span, RARE, BRIGHT)
+        # longer ones hold what no sample depends on any more (``cuts``)
+        apart = width.sum() / max(seen.sum(), 1e-300)  # mean time between detections
+        longest = max(window, 16 * self.span, RARE * apart)
+        fits = (width > self.pulse_width / 16) & (width <= longest)
+        k = ask = np.flatnonzero(bright & fits)
+        patchy, parts = np.zeros(width.size, dtype=bool), np.ones(width.size, dtype=int)
+        if not ask.size:
+            return start, width, seen, patchy
+        if 4 * ask.size > LOOKS:
+            k = np.sort(rng.choice(ask, LOOKS // 4, replace=False, shuffle=False))
+        parts[k] = np.clip(4 * seen[k], 4, LOOKS // k.size)
+        i, nth = _repeat(parts, k)
+        w = width[i] / parts[i]
+        light = look(i, nth * w, w)
+        first = np.flatnonzero(nth == 0)
+        whole = np.add.reduceat(light, first)
+        uneven = np.maximum.reduceat(light, first) * parts[k] > 1.6 * whole
+        share = light / np.repeat(np.where(whole > 0, whole, 1.0), parts[k])
+        share = share[np.repeat(uneven, parts[k])]
+        patchy[ask], patchy[k] = np.mean(uneven) > 0.5, uneven
+        parts[k[~uneven]] = 1
+        i, nth = _repeat(parts, np.arange(width.size))
+        width, seen, patchy = width[i] / parts[i], seen[i], patchy[i]
+        seen[parts[i] > 1] *= share
+        return start[i] + nth * width, width, seen, patchy
+
+    def click_times(self, start, width, seen, patchy, many, rng) -> np.ndarray:
+        """The times [s] of the clicks in bins that ``start`` one after another, of any
+        ``width``, with ``seen`` mean detections in each.
+
+        A bin clicks at its first detection with the detector live, and one longer than
+        the dead time at its last one too, unless its light is ``patchy`` and all comes
+        at once. The clicks of a bin that holds ``many`` are left out: it only leaves
+        the detector blind at its end, as often and as long as in a steady state."""
+        dead = self.dead_time
         with np.errstate(divide="ignore"):
-            wait = dt * rng.standard_exponential(n) / seen  # until its first one
-        long = np.flatnonzero(dt > max(dead, self.pulse_width))
-        if dead > 0 and long.size:
-            busy = seen[long] * dead / dt[long]
-            hit = rng.random(long.size) < busy / (1 + busy)
-            start[long] = end[long] - dead * rng.random(long.size)
-            wait[long] = np.where(hit, 0.0, np.inf)
-        keep, live = [], 0.0
-        for i in np.flatnonzero(wait < dt).tolist():
-            t = max(start[i], live) + wait[i]
-            if t < end[i]:
-                keep.append(t)
+            mean = width / seen  # time to a detection
+        wait = mean * rng.standard_exponential(width.size)
+        far = np.flatnonzero(many)
+        if far.size:
+            blind = rng.random(far.size) * (mean[far] + dead) < dead
+            age = dead + mean[far] * rng.standard_exponential(far.size)
+            age = np.where(blind, dead * rng.random(far.size), age)
+            start, width = start.copy(), width.copy()
+            start[far] += width[far] - age
+            width[far], wait[far] = age, np.where(age < dead, 0.0, np.inf)
+        hit = np.flatnonzero(wait < width)
+        last = np.full(hit.size, -np.inf)
+        again = np.flatnonzero((width[hit] > dead) & ~many[hit] & ~patchy[hit])
+        k = hit[again]
+        last[again] = start[k] + width[k] - mean[k] * rng.standard_exponential(k.size)
+        at, live = [], 0.0
+        bins = (x[hit].tolist() for x in (start, start + width, wait, many))
+        for z, a, b, w, no_pulse in zip(last.tolist(), *bins, strict=True):
+            t = max(a, live) + w
+            if t < b:
                 live = t + dead
-        jitter = self.timing_jitter / GAUSS_FWHM
-        return np.sort(np.array(keep) + jitter * rng.standard_normal(len(keep)))
+                if not no_pulse:
+                    at.append(t)
+                if z > live:
+                    at.append(z)
+                    live = z + dead
+        return np.array(at)
 
-    def voltage(self, at: np.ndarray, dt: np.ndarray) -> np.ndarray:
+    def many_clicks(self, seen: np.ndarray, dt: np.ndarray, rng) -> np.ndarray:
+        """The click output's average over bins longer than ``span``, for light that is
+        even within each, by renewal theory: its exact mean, and noise as strong as that
+        of the clicks below a frequency of 1/``span``."""
+        dead, width = self.dead_time, self.pulse_width
+        rate = seen / dt
+        cycle = 1 + rate * dead  # from one click to the next, times the rate
+        x = rate * max(width - dead, 0.0)  # pulses that run into one another
+        q = np.exp(-x)
+        high = rate * width / cycle if width <= dead else 1 - q / cycle
+        spread = 1 - 2 * x * q - q**2 + high**2 - 2 * high * (1 - (1 + x) * q)
+        noise = spread / (rate * cycle)  # its power density at 0 Hz
+        # a beta distribution stays between 0 and 1 V, whatever its mean and variance
+        high = np.clip(high, 1e-9, 1 - 1e-9)
+        least = np.maximum(noise / dt, 1e-12)
+        narrow = np.maximum(high * (1 - high) / least - 1, 1e-3)
+        return rng.beta(high * narrow, (1 - high) * narrow)
+
+    def voltage(self, at, dt, start, held) -> np.ndarray:
         """The click output averaged over bins of the widths ``dt``, for clicks at the
-        times ``at`` (:meth:`click_times`): 1 V for ``pulse_width`` from each, with the
-        output's rise time on both edges."""
-        if not at.size:
-            return np.zeros(dt.size)
-        off = np.minimum(at + self.pulse_width, np.append(at[1:], np.inf))
-        # how long the output has been high at each edge of the pulses: its rise over a
-        # bin is the bin's average
-        edges = np.column_stack((at, off)).ravel()
-        high = np.repeat(np.append(0.0, np.cumsum(off - at)), 2)[1:-1]
+        times ``at`` (:meth:`click_times`): 1 V for ``pulse_width`` from each, and
+        ``held`` [V s] in each of the bins from ``start`` on (:meth:`many_clicks`), with
+        the output's rise time on all of it."""
         t = np.append(0.0, np.cumsum(dt))
+        # what the output has added up to at each edge of the pulses: its rise over a
+        # bin is the bin's average
+        curves = []
+        if at.size:
+            off = np.minimum(at + self.pulse_width, np.append(at[1:], np.inf))
+            high = np.repeat(np.append(0.0, np.cumsum(off - at)), 2)[1:-1]
+            curves.append((np.column_stack((at, off)).ravel(), high))
+        if np.any(held):  # a pulse comes after its click, by half its width on average
+            edges = np.append(start, t[-1]) + self.pulse_width / 2
+            curves.append((edges, np.append(0.0, np.cumsum(held))))
         # the rise time spreads every edge by a Gaussian: averaged over 9 points of it
         x, w = np.polynomial.hermite.hermgauss(9 if self.rise_time > 0 else 1)
         shifts = x * math.sqrt(2) * self.rise_time / GAUSS_RISE
-        v = sum(
-            b * np.interp(t - a, edges, high) for a, b in zip(shifts, w, strict=True)
-        )
-        return np.diff(v) / (math.sqrt(math.pi) * dt)
+        v = np.zeros(t.size)
+        for edges, total in curves:
+            for a, b in zip(shifts, w / math.sqrt(math.pi), strict=True):
+                v += b * np.interp(t - a, edges, total)
+        return np.clip(np.diff(v) / dt, 0.0, 1.0)
 
 
 class PowerMeter(_Detector):

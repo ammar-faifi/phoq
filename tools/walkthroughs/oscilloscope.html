@@ -257,7 +257,7 @@ const S = [
     p: `record() returns the rate the n points actually give, n / window, and the sample interval dt = window / n = 200 ps.`,
     rows: [["fs", "5 GS/s", "n / window"], ["n", "500", ""], ["dt", "200 ps", "window / n", 1]] },
   { m: "acquire", a: 12, b: 13, sc: "grid", t: "Simulate finer than you sample",
-    p: `The front end averages over a stretch of signal before each sample, so the analog signal is simulated in bins shorter than the sample interval. _bins() says how wide each one is, from one sample to the next; k is how many there are.`,
+    p: `The front end averages over a stretch of signal before each sample, so the analog signal is simulated in bins shorter than the sample interval. _bins() says how wide each one is, from one sample to the next; k is how many there are. _click_bins() cuts them shorter for the clicks of a single-photon detector and leaves a photodiode's alone.`,
     c: [["k", "2"], ["bins", "100 ps"], ["sim rate", "10 GS/s"]] },
   { m: "_bins", a: 11, b: 11, sc: "grid", t: "Six bins or more per 1/bandwidth",
     p: `To resolve the 1 GHz front end: k = ceil(6 × 1 GHz × 200 ps) = 2 equal bins of 100 ps from each sample to the next. most is how many there may be before the whole record takes more than FULL_GRID = ${grp(N.full_grid)} bins: ${N.full_grid / N.n} for these ${N.n} samples.`,
