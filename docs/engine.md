@@ -15,6 +15,7 @@ the modulator, oscilloscope and spectrum-analyzer physics in more depth.
 | `sources.py` | `Laser`: the bin-averaged envelope and the phase noise |
 | `passive.py`, `modulators.py` | `scatter()` of every optical part; modulators' time-dependent factors |
 | `generators.py` | arbitrary waveform generator and DC supply: the voltages that drive modulators |
+| `labtime.py` | `LabTimes`: times on the lab clock, without the `float64` rounding of large numbers |
 | `detectors.py` | photodiode, single-photon detector, power meter |
 | `instruments.py` | oscilloscope, photon counter (time tagger), RF spectrum analyzer |
 | `runner.py` | `Runner`: acquire, run, sweep, average spectra |
@@ -52,6 +53,10 @@ different lengths, by the power meter for single moments (section 8). A part has
 out from the time alone, never from the sample before; `tests/test_power_meter.py` asks phoq's own
 parts that way. What a source draws in `start()` it has to keep in attributes: another instrument may
 start it in the middle of a record, and the record then puts them back (section 5).
+
+The times a part is asked for are `LabTimes`. Your code can treat them as a NumPy array of times on
+the lab clock, in seconds. Section 5 says how far such numbers are rounded late on the clock, and how
+to avoid it.
 
 A `Transfer(port, amp, delay, mod)` says: light that entered through one port leaves through
 `port`, multiplied by the complex amplitude `amp`, after `delay` seconds, and, if `mod` is set,
@@ -263,7 +268,7 @@ pulse sources.
 **Intensity noise.** `rin_db_hz` is the laser's relative intensity noise above the shot noise
 limit, the one-sided PSD $S$ of $\delta P/\bar P$, white. `intensity_factor(t, dt, rng)`
 multiplies the field by
-$\sqrt{1+\delta}$, where $\delta$ is drawn per bin of an absolute grid of `dt`, with variance
+$\sqrt{1+\delta}$, where $\delta$ is drawn per bin of one grid of `dt`, with variance
 $S/2\Delta t$ (the PSD over the bin's bandwidth $1/2\Delta t$). Every path that leaves in the same
 bin reads the same $\delta$, as with the phase walk, so the noise is common to all of them and a
 balanced detector can cancel it. Shot noise is not part of it: it is drawn at detection (section 6),
@@ -292,6 +297,37 @@ the grid itself, or groups of its sub-bins. Each instrument chooses its grid fro
 | RF spectrum analyzer | $`1/(4 f_s) = 1/(10.24\,f_\mathrm{stop})`$ | 78 ps for a stop frequency of 1.25 GHz, 0.98 ns for 100 MHz |
 | Photon counter | a bin, one period of `bin_rate` or of the laser feeding its detectors, or a sub-bin of it with `oversample` | COW vacuum's 0.5 ns bins of 2 sub-bins: 0.25 ns |
 | Power meter | none: one look of 1 ps at a random moment of every time bin (section 8) | 1 µs by default |
+
+**Precision of times.** Python and NumPy store a time as an IEEE 754 double-precision number, called
+`float` in Python and `float64` in NumPy. It has 53 significant bits, about 16 decimal digits. So the
+larger a time is, the farther apart are the numbers it is rounded to:
+
+| Time on the lab clock | Spacing of `float64` numbers there |
+| --- | --- |
+| 1 ms | $2\cdot10^{-19}$ s |
+| 1 s | $2\cdot10^{-16}$ s |
+| 1 hour | 0.5 ps |
+| 1 day | 15 ps: 1.5 periods of a 100 GHz beat |
+
+A record therefore keeps its start as a fraction of two whole numbers (Python's `Fraction`), which is
+never rounded, and in `float64` only how long after the start each sample is. Those are small numbers,
+at the top of the table. The two together are `LabTimes`. phoq's parts ask them for `t.periods(f)`:
+how many periods of the frequency $f$ were over at the start, and the times counted from the end of the
+last one. That makes pulse, symbol and edge numbers and the phase of a detuning right at any lab time,
+so a bench reads the same at $10^5$ s as at 0.
+
+A part of your own can use `t` like any NumPy array (`np.asarray(t)` makes it one, for compiled code).
+It then computes with absolute times in `float64`, rounded as in the table. For example, a laser of
+your own whose `envelope()` averages over bins of 0.1 ns is off by 0.1 % rms in each bin after an hour,
+and by 5 % after a day. `periods()` avoids that:
+
+```python
+from phoq.labtime import LabTimes
+
+def voltage(self, channel, t_mod, t_emit=None):
+    _, t = LabTimes.of(t_mod).periods(self.freq)      # from the end of the last period on
+    return np.sin(2 * np.pi * self.freq * t)
+```
 
 **Slow time bases.** At 1 ms/div the scope's samples are 500 ns apart. A grid fine enough for its
 1 GHz front end would take 3 000 bins from each sample to the next, 60 million for the record. But
@@ -558,7 +594,9 @@ acquisitions are independent records, not consecutive pieces of one record.
   `synthesize`), and `compensate_delay` uses the earliest time stamp, path delay plus channel
   delay. All channels are still synthesized in one call, so they share the phase walk.
 - **Continuous clock.** The instrument keeps a running bin index, so `timestamps()` keep counting
-  across acquisitions; a protocol sets `start` explicitly per block.
+  across acquisitions; a protocol sets `start` explicitly per block. In `float64` such times are
+  rounded to the nearest 15 ps after a day (section 5). `timestamps(ch, since=batch.t0)` counts from
+  the batch's start instead: small numbers, whose rounding is negligible.
 - **Sub-bins.** With `oversample` = $m$ the light is synthesized on $m$ sub-bins per bin and their
   photons are added before the click is drawn. A single bin averages each path's envelope over the
   whole bin, so two pulses that miss each other inside it (a delay-line interferometer set δ off)

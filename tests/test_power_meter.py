@@ -563,7 +563,7 @@ def test_intensity_noise_does_not_move_the_mean(rin):
 
 
 def test_a_lab_that_has_run_for_a_week():
-    """A double holds that time to 0.1 ns only."""
+    """``float64`` rounds a time that late to the nearest 0.1 ns."""
     im = IntensityModulator("IM")
     s = straight(laser(mode="pulsed", rep_rate=RATE, pulse_width=20e-12), im)
     drive(s, im.rf, ch1_freq=RATE, ch1_vpp=2 * im.v_pi)

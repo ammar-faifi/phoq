@@ -8,6 +8,7 @@ import numpy as np
 from scipy.special import erf
 
 from .core import Component, FiberConnectors, Param
+from .labtime import LabTimes
 from .units import COMMON_WAVELENGTHS, dbm_to_w, fmt_si, photon_energy, seq125
 
 MODES = ("cw", "pulsed", "sine", "ook")
@@ -211,8 +212,9 @@ class Laser(FiberConnectors, Component):
         interval."""
         P = self.power
         if P <= 0:
-            return np.zeros_like(t, dtype=float)
+            return np.zeros(np.shape(t))
         f, mode = self.rep_rate, self.mode
+        _, t = LabTimes.of(t).periods(f)  # every period is alike
         if mode == "cw":
             avg = np.full_like(t, P, dtype=float)
         elif mode == "sine":
@@ -297,16 +299,17 @@ class Laser(FiberConnectors, Component):
         intensity noise.
 
         δ is white with one-sided PSD S = 10^(rin_db_hz/10): its average over a bin of
-        ``dt`` has variance S/(2·dt). The bins sit on one absolute grid of ``dt``, so
-        every path of this laser that leaves in the same bin carries the same δ, as the
-        phase walk is shared. Bins of different widths (an array ``dt``) share no such
-        grid: each reads the running integral of one noise at both its ends."""
+        ``dt`` has variance S/(2·dt). The bins sit on one grid of ``dt``, so every path
+        of this laser that leaves in the same bin carries the same δ, as the phase walk
+        is shared. Bins of different widths (an array ``dt``) share no such grid: each
+        reads the running integral of one noise at both its ends."""
         if self.rin_db_hz <= RIN_OFF:
             return None
+        t = LabTimes.of(t).after
         if np.ndim(dt):
             ends = _walk(np.stack((t, t + dt)), 10 ** (self.rin_db_hz / 10) / 2, rng)
             return np.sqrt(np.clip(1.0 + (ends[1] - ends[0]) / dt, 0.0, None))
-        k = np.floor(np.asarray(t, dtype=float) / dt).astype(np.int64)
+        k = np.floor(t / dt).astype(np.int64)
         if k.size == 0:
             return np.ones(k.shape)
         k0 = int(k.min())
@@ -318,14 +321,15 @@ class Laser(FiberConnectors, Component):
     def phase(self, t: np.ndarray, rng: np.random.Generator) -> np.ndarray:
         """One joint phase realization evaluated at arbitrary (possibly repeated)
         times."""
-        flat = np.asarray(t, dtype=float).ravel()
-        phi = np.full(flat.shape, rng.uniform(0, 2 * np.pi))
-        if self.linewidth > 0 and flat.size:
-            phi += _walk(flat, 2 * np.pi * self.linewidth, rng)
+        t = LabTimes.of(t)
+        phi = np.full(t.shape, rng.uniform(0, 2 * np.pi))
+        if self.linewidth > 0 and t.size:
+            phi += _walk(t.after, 2 * np.pi * self.linewidth, rng)
         if self.detuning:
-            phi += 2 * np.pi * self.detuning * flat
+            _, x = t.periods(self.detuning)
+            phi += 2 * np.pi * self.detuning * x
         if self.phase_randomized and self.mode == "pulsed":
-            slot = np.rint(flat * self.rep_rate).astype(np.int64)
-            uniq, inv = np.unique(slot, return_inverse=True)
-            phi += rng.uniform(0, 2 * np.pi, uniq.size)[inv]
-        return phi.reshape(np.shape(t))
+            _, x = t.periods(self.rep_rate)
+            uniq, pulse = np.unique(np.rint(x * self.rep_rate), return_inverse=True)
+            phi += rng.uniform(0, 2 * np.pi, uniq.size)[pulse.reshape(t.shape)]
+        return phi

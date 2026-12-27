@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import math
 from dataclasses import dataclass, field
+from fractions import Fraction
 
 import numpy as np
 from scipy.signal import resample_poly
@@ -21,6 +22,7 @@ from .detectors import (
 )
 from .engine import Network, run_on, synthesize
 from .generators import ArbitraryWaveformGenerator, DCPowerSupply
+from .labtime import LabTimes
 from .sources import Laser
 from .units import fmt_si, seq125, side_stream
 
@@ -69,6 +71,12 @@ def _ceil125(x: float, table=SCALES) -> float:
     return next((v for v in table if v >= x), table[-1])
 
 
+def _start(rng, period: float | None = None):
+    """When a record starts [s]: with one of the first 1000 pulses of a laser with that
+    ``period``, or anywhere in the first millisecond."""
+    return rng.integers(0, 1000) * period if period else rng.uniform(0, 1e-3)
+
+
 def _warm_up(settle: float, dts: float, fine: int = WARM_UP) -> np.ndarray:
     """Widths of the bins ahead of a record in which every filter settles, oldest first:
     ``fine`` of the record's own width ``dts`` at most, and up to WARM_UP wider ones
@@ -80,9 +88,7 @@ def _warm_up(settle: float, dts: float, fine: int = WARM_UP) -> np.ndarray:
     return np.append(np.full(m, (settle - fine * dts) / m), np.full(fine, dts))
 
 
-def _time_grid(
-    t0: float, total: int, dt: float, bins: np.ndarray, warm: np.ndarray
-) -> tuple:
+def _time_grid(t0, total: int, dt: float, bins: np.ndarray, warm: np.ndarray) -> tuple:
     """The time grid for ``total`` samples ``dt`` apart from ``t0`` on: the starts of
     its bins, their width (one number if they are all equal, else one each), and which
     bins the samples are taken in. ``warm`` holds the widths ahead of the first sample,
@@ -118,6 +124,8 @@ def _clicks(net, spds, t0, n, k, dt, rng, seen, carry, beside=()):
     outputs = {d: ClickOutput(d, dt, rng) for d in spds}
     samples = {d: [] for d in spds}
     starts, widths, light = beside or (np.zeros(0), np.zeros(0), {})
+    t0 = LabTimes.of(t0)
+    starts = LabTimes.of(starts).since(t0.start)
     done, size = 0, max(1, PIECE // k)
     for a in range(0, n, size):
         if a:
@@ -127,9 +135,10 @@ def _clicks(net, spds, t0, n, k, dt, rng, seen, carry, beside=()):
         bins, width = t.size, dt
         if light:
             # the others' bins up to the end of this piece, or all that are left
-            end = np.searchsorted(starts, t0 + b * k * dt) if b < n else starts.size
+            upto = t0.after + b * k * dt
+            end = np.searchsorted(starts, upto) if b < n else starts.size
             others = slice(done, max(done, int(end)))
-            t = np.append(t, starts[others])
+            t = LabTimes(t0.start, np.append(t.after, starts[others]))
             width, done = np.append(np.full(bins, dt), widths[others]), others.stop
         fields = synthesize(net, {*spds, *light}, t, width, rng, carry=carry)
         for d, whole in light.items():
@@ -776,11 +785,11 @@ class Oscilloscope(Component):
         if self.trigger == "sync":
             laser = _sync_laser(net, dets, self.trigger_source)
             T = laser.period if laser else None
-            t_trig = rng.integers(0, 1000) * T if T else rng.uniform(0, 1e-3)
+            t_trig = _start(rng, T)
             t0 = t_trig + self.h_position - PRE_DIV * tb
             triggered = bool(T)
         else:
-            t_trig = t0 = rng.uniform(0, 1e-3) + self.h_position
+            t_trig = t0 = _start(rng) + self.h_position
             triggered = False
         settle = [
             d.settle_time
@@ -804,7 +813,7 @@ class Oscilloscope(Component):
                 hits = np.flatnonzero(rising[before : before + span - 1])
                 if hits.size:
                     trig, triggered = before + int(hits[0]) + 1, True
-                    start, t_trig = trig + lead, t_s[trig]
+                    start, t_trig = trig + lead, t0 + trig * dt
                     break
                 # no edge yet: the scope waits on, through fresh signal from where
                 # this search stopped, twice as long each time, up to EDGE_SEARCH
@@ -958,8 +967,11 @@ class CounterResult:
 
     ``start`` is the index of the first bin in the instrument's continuous time base, so
     :meth:`timestamps` and :meth:`events` give absolute times that run on from batch to
-    batch. ``fine`` holds, for a channel whose detector jitters or whose bins are split
-    into sub-bins, each click's time from the center of its bin.
+    batch. In ``float64`` (IEEE 754 double precision) they keep about 16 digits, so
+    after a day they are rounded to the nearest 15 ps. Counted ``since`` the batch's
+    ``t0``, or any other time near it, they are small numbers, whose rounding is
+    negligible. ``fine`` holds, for a channel whose detector jitters or whose bins are
+    split into sub-bins, each click's time from the center of its bin.
     """
 
     instrument: str
@@ -988,19 +1000,21 @@ class CounterResult:
         """Absolute time of the first bin [s]."""
         return self.start / self.rate
 
-    def timestamps(self, channel: str) -> np.ndarray:
-        """Absolute click times [s] on a channel (bin k is centered on t = k / rate)."""
-        t = (self.start + np.flatnonzero(self.clicks[channel])) / self.rate
+    def timestamps(self, channel: str, since: float = 0.0) -> np.ndarray:
+        """Click times [s] on a channel, absolute or counted from the time ``since``
+        (bin k is centered on t = k / rate)."""
+        first, part = divmod(self.start - Fraction(since) * Fraction(self.rate), 1)
+        t = (first + np.flatnonzero(self.clicks[channel]) + float(part)) / self.rate
         return t + self.fine[channel] if channel in self.fine else t
 
-    def events(self) -> np.ndarray:
-        """Every click as a time-ordered structured array with fields ``t`` [s] and
-        ``ch`` (1-based)."""
+    def events(self, since: float = 0.0) -> np.ndarray:
+        """Every click as a time-ordered structured array with fields ``t`` [s], as
+        :meth:`timestamps` counts it, and ``ch`` (1-based)."""
         parts = []
         for ch, rec in self.clicks.items():
             idx = np.flatnonzero(rec)
             ev = np.empty(idx.size, dtype=[("t", "f8"), ("ch", "i2")])
-            ev["t"], ev["ch"] = self.timestamps(ch), int(ch[2:])
+            ev["t"], ev["ch"] = self.timestamps(ch, since), int(ch[2:])
             parts.append(ev)
         out = (
             np.concatenate(parts)
@@ -1174,7 +1188,7 @@ class PhotonCounter(Component):
             peer = self.ports[f"ch{i}"].peer
             if peer is not None and isinstance(peer.component, SinglePhotonDetector):
                 inputs[f"ch{i}"] = peer.component
-        first = self.position if start is None else start
+        first = int(self.position if start is None else start)
         self.position = first + self.slots
         laser = _sync_laser(net, list(inputs.values()), self.sync_source)
         rate = self.bin_rate or (laser.rep_rate if laser else 1e6)
@@ -1206,9 +1220,10 @@ class PhotonCounter(Component):
         for a in range(0, self.slots, step):
             b = min(self.slots, a + step)
             # bins centered on the pulses
-            t = shift + (first + np.arange(a, b)) * dt - dt / 2
+            t = shift + np.arange(a, b) * dt - dt / 2
             if m > 1:
                 t = (t[:, None] + np.arange(m) * (dt / m)).ravel()
+            t = LabTimes(Fraction(first) / Fraction(rate), t)  # from the first bin on
             fields = synthesize(
                 net, set(inputs.values()), t, dt / m, rng, offsets, carry=carry
             )
@@ -2121,11 +2136,12 @@ class SpectrumAnalyzer(Component):
         )
         warm = _warm_up(settle, dts, fine=50_000)
         n = (total + 2 * pad) * DECIMATE
-        t, dts, at = _time_grid(rng.uniform(0, 1e-3), n, dts, np.array([dts]), warm)
+        t0 = _start(rng)
+        t, dts, at = _time_grid(t0, n, dts, np.array([dts]), warm)
         if isinstance(d, SinglePhotonDetector):
             k, width = self._click_bins()
             mean = lambda d, v: v.reshape(-1, k).mean(axis=1)  # noqa: E731
-            x = (yield from _clicks(net, [d], t[0], n, k, width, rng, mean, {}))[d]
+            x = (yield from _clicks(net, [d], t0, n, k, width, rng, mean, {}))[d]
         elif isinstance(d, (Photodiode, BalancedPhotodetector)):
             fields = synthesize(net, {d}, t, dts, rng)
             # a voltage source behind its output impedance

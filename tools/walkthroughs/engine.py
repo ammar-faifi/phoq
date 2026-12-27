@@ -317,7 +317,7 @@ def capture() -> dict:
     # the slide against the resolution of the emission times themselves
     still = t[None, :] - delays[:, None]
     moved_emits = int(np.count_nonzero(emit != still))
-    # in units of a double's resolution there
+    # in units of the spacing of float64 numbers there
     moved_ulps = float(np.max(np.abs(emit - still) / np.spacing(np.abs(still))))
     assert moved_emits > 0, "the page says the slide moves emission times"
 

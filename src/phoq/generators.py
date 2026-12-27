@@ -10,6 +10,7 @@ import numpy as np
 from scipy.special import ndtr, ndtri
 
 from .core import Component, Param
+from .labtime import LabTimes
 from .units import GAUSS_RISE, fmt_si, seq125, side_stream
 
 CHANNELS = ("ch1", "ch2")
@@ -25,7 +26,8 @@ TRIGGERS = ("aligned", "laser", "free")
 def _edge_noise(key: int, edge: np.ndarray) -> np.ndarray:
     """A standard normal number per edge index, the same however often an edge is asked
     for (a hash, splitmix64): every sample near an edge sees it at one place."""
-    z = (edge.astype(np.uint64) + np.uint64(key)) * np.uint64(0x9E3779B97F4A7C15)
+    key = np.uint64(key % 2**64)
+    z = (edge.astype(np.uint64) + key) * np.uint64(0x9E3779B97F4A7C15)
     z = (z ^ (z >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
     z = (z ^ (z >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
     z = z ^ (z >> np.uint64(31))
@@ -255,7 +257,7 @@ class ArbitraryWaveformGenerator(Component):
         """
         ch = self._check(channel)
         base = t_emit if (self.trigger == "aligned" and t_emit is not None) else t_mod
-        tau = np.asarray(base, dtype=float) - getattr(self, f"{ch}_delay") - self._epoch
+        tau = LabTimes.of(base) - getattr(self, f"{ch}_delay") - self._epoch
         return self._shape(ch, tau)
 
     def waveform(self, channel: str, n: int = 512) -> np.ndarray:
@@ -269,12 +271,12 @@ class ArbitraryWaveformGenerator(Component):
             tau = np.arange(n) / (n * f)
         return self._shape(ch, tau)
 
-    def _shape(self, ch: str, tau: np.ndarray) -> np.ndarray:
+    def _shape(self, ch: str, tau) -> np.ndarray:
         g = lambda key: getattr(self, f"{ch}_{key}")  # noqa: E731
-        tau = np.asarray(tau, dtype=float)
+        shape, offset, amp, f = g("shape"), g("offset"), 0.5 * g("vpp"), g("freq")
+        n, tau = LabTimes.of(tau).periods(f)  # from symbol or cycle n on
         if not g("enabled"):
             return np.zeros(tau.shape)
-        shape, offset, amp, f = g("shape"), g("offset"), 0.5 * g("vpp"), g("freq")
         if shape == "dc":
             return np.full(tau.shape, offset)
         if shape == "pattern":
@@ -282,8 +284,9 @@ class ArbitraryWaveformGenerator(Component):
             if pat is None:
                 return np.full(tau.shape, offset)
             if self.rise_time > 0 or self.jitter > 0:
-                return offset + amp * self._pattern_edges(ch, pat, tau * f, f)
-            return offset + amp * pat[np.rint(tau * f).astype(np.int64) % pat.size]
+                return offset + amp * self._pattern_edges(ch, pat, n, tau * f, f)
+            k = n % pat.size + np.rint(tau * f).astype(np.int64)
+            return offset + amp * pat[k % pat.size]
         cycles = tau * f + g("phase") / 360.0
         if shape == "pulse":  # pulse k centered on k / f, as symbol k of a pattern
             cycles = cycles + 0.5 * g("duty")
@@ -292,53 +295,59 @@ class ArbitraryWaveformGenerator(Component):
             return offset + amp * np.sin(2 * np.pi * cycles)
         if shape in ("square", "pulse"):
             if self.rise_time > 0 or self.jitter > 0:
-                return offset + amp * self._square_edges(ch, cycles, g("duty"), f)
+                return offset + amp * self._square_edges(ch, n, cycles, g("duty"), f)
             return offset + amp * np.where(frac < g("duty"), 1.0, -1.0)
         if shape == "triangle":
             return offset + amp * (1.0 - 4.0 * np.abs(frac - 0.5))
         return offset + amp * (2.0 * frac - 1.0)  # ramp
 
     # ---- the output's edges: rise time and jitter ------------------------------------
-    def _switched(self, u: np.ndarray, edge: np.ndarray, f: float) -> np.ndarray:
+    def _switched(self, u: np.ndarray, key: int, edge, f: float) -> np.ndarray:
         """How far an edge has switched ``u`` symbols (or cycles) after its nominal
         time: 0 well before it, 1 well after. An error-function step with the rise time,
         around the edge's own jittered time; ``edge`` numbers the edges, each with its
-        own time error."""
+        own time error drawn by the ``key`` (:meth:`_edge_key`)."""
         if self.jitter > 0:
-            u = u - self.jitter * f * _edge_noise(self._jitter_key, edge)
+            u = u - self.jitter * f * _edge_noise(key, edge)
         if self.rise_time > 0:
             return ndtr(u * (GAUSS_RISE / (self.rise_time * f)))
         return (u >= 0).astype(float)
+
+    def _edge_key(self, ch: str, n: int) -> int:
+        """The key to the time errors of a channel's edges, numbered from edge ``n`` on.
+        The two outputs' edges jitter independently."""
+        return self._jitter_key + (CHANNELS.index(ch) << 44) + n
 
     def _reach(self, f: float) -> int:
         """Edges on either side of a symbol that can still be felt in it."""
         sigma = (self.rise_time / GAUSS_RISE + self.jitter) * f  # [symbols]
         return min(16, max(1, math.ceil(0.5 + 4 * sigma)))
 
-    def _pattern_edges(self, ch: str, pat: np.ndarray, x, f: float) -> np.ndarray:
-        """The normalized pattern at ``x`` symbols with the output's edges: the symbol's
-        own level, less what the edges before it have still to switch, plus what the
-        edges after it have switched already."""
+    def _pattern_edges(self, ch: str, pat: np.ndarray, n: int, x, f: float):
+        """The normalized pattern ``x`` symbols after symbol ``n`` with the output's
+        edges: the symbol's own level, less what the edges before it have still to
+        switch, plus what the edges after it have switched already."""
         k = np.rint(x).astype(np.int64)
-        salt = CHANNELS.index(ch) << 44  # the two outputs' edges jitter independently
-        v = pat[k % pat.size].astype(float)
+        key, at = self._edge_key(ch, n), n % pat.size
+        v = pat[(at + k) % pat.size].astype(float)
         for i in range(-self._reach(f), self._reach(f)):
             j = k + i  # the edge between symbols j and j + 1, at j + ½
-            step = pat[(j + 1) % pat.size] - pat[j % pat.size]
-            s = self._switched(x - (j + 0.5), j + salt, f)
+            step = pat[(at + j + 1) % pat.size] - pat[(at + j) % pat.size]
+            s = self._switched(x - (j + 0.5), key, j, f)
             v += step * (s if i >= 0 else s - 1.0)
         return v
 
-    def _square_edges(self, ch: str, cycles, duty: float, f: float) -> np.ndarray:
-        """The square wave (±1) at ``cycles`` with the output's edges: cycle n rises at n
-        and falls at n + duty. A pulse is the same wave, half a duty cycle earlier."""
-        n = np.floor(cycles).astype(np.int64)
-        salt = CHANNELS.index(ch) << 44
+    def _square_edges(self, ch: str, n: int, cycles, duty: float, f: float):
+        """The square wave (±1) ``cycles`` after cycle ``n`` with the output's edges:
+        cycle j rises at j and falls at j + duty. A pulse is the same wave, half a duty
+        cycle earlier."""
+        k = np.floor(cycles).astype(np.int64)
+        key = self._edge_key(ch, 2 * n)
         v = np.full(np.shape(cycles), -1.0)
         for i in range(-self._reach(f), self._reach(f) + 1):
-            j = n + i
-            up = self._switched(cycles - j, 2 * j + salt, f)
-            down = self._switched(cycles - j - duty, 2 * j + 1 + salt, f)
+            j = k + i
+            up = self._switched(cycles - j, key, 2 * j, f)
+            down = self._switched(cycles - j - duty, key, 2 * j + 1, f)
             v += 2.0 * (up - down)
         return v
 

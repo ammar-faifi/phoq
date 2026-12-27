@@ -86,7 +86,7 @@ $`S(f) = (2/\bar P^2)\int\langle\delta P(t)\,\delta P(t+\tau)\rangle e^{i2\pi f\
 rms value over a band is $`\sqrt{\int S\,df}`$. It is the "simple approach" of Seimetz (2009),
 Eq. (2.8): Gaussian statistics with a white spectrum. `Laser.intensity_factor` multiplies the
 field by $\sqrt{1+\delta}$. δ is averaged over each time bin of width Δt, so its variance is
-$S/2\Delta t$, which is $S$ over the bin's bandwidth $1/2\Delta t$. δ is drawn on one absolute
+$S/2\Delta t$, which is $S$ over the bin's bandwidth $1/2\Delta t$. δ is drawn on one
 grid of bins, so two paths leaving in the same bin carry the same δ. The noise is therefore common
 to everything the laser lights, and a balanced detector can cancel it. The default,
 −200 dBc/Hz, draws nothing at all.

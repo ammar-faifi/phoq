@@ -378,9 +378,11 @@ phoq run examples/mpqkd --analysis my_analysis.py --batches 20   # headless
 `@task("TAGGER", party="CHARLIE")` puts a task's console on that party's laptop. A batch is a
 `CounterResult`: `clicks[ch]` (one flag per bin), `timestamps(ch)`, `events()`
 (time-ordered `(t, ch)` records), `counts`, `rates`, `coincidences(a, b)`, `t0`, `seq`. Bins run
-on from one batch to the next, so time stamps are absolute. From Python, `Session(setup).run(10)`
-does the same, and a script can run itself with `analysis.main("setup.py")` under
-`if __name__ == "__main__":`.
+on from one batch to the next, so time stamps are absolute. As `float64` numbers (IEEE 754 double
+precision) they keep about 16 digits, so a day after t = 0 they are rounded to the nearest 15 ps.
+`timestamps(ch, since=batch.t0)` counts from the batch's start instead: small numbers, whose
+rounding is negligible. From Python, `Session(setup).run(10)` does the same, and a script can run
+itself with `analysis.main("setup.py")` under `if __name__ == "__main__":`.
 
 [`examples/analysis_tasks.py`](../examples/analysis_tasks.py) is the one to start from: three short
 tasks (click rates, g²(0) and the dead time) with a small bench to run them on.

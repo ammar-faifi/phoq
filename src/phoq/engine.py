@@ -17,6 +17,7 @@ import math
 import time
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
+from fractions import Fraction
 from functools import cached_property
 
 import numpy as np
@@ -31,6 +32,7 @@ from .detectors import (
 )
 from .environment import FAST_DRIVE, ROOM_RANGE
 from .generators import ArbitraryWaveformGenerator
+from .labtime import LabTimes
 from .modulators import _Modulator, waveform_of
 from .passive import Isolator, OpticalDelayLine
 from .sources import Laser
@@ -197,7 +199,7 @@ class Network:
 
 LOOK = 2.0**-40
 """How long a power meter's look at the light lasts [s], 0.9 ps: shorter than anything
-the light does. A power of two, which adds to a time without rounding."""
+the light does. A power of two, which ``float64`` adds to a time without rounding."""
 
 WORK = 1 << 13
 """How many looks it takes at a time, summed over the paths: a millisecond or two of
@@ -220,8 +222,11 @@ class Averager:
         self.changes = changes
         """How often the setup had changed when it began."""
 
-        self.clock = self.at = 0.0
-        """The lab clock at the last reading, and up to when it has looked [s]."""
+        self.clock = 0.0
+        """The lab clock at the last reading [s]."""
+
+        self.at = Fraction(0)
+        """Up to when it has looked [s]."""
 
         self.rng = np.random.default_rng(0)
         """Its own: a reading repeats, and the instruments keep their random numbers."""
@@ -247,21 +252,18 @@ class Averager:
         looks = min(max(256, WORK // paths), math.ceil(bins / 16))
         stretch = looks * math.ceil(bins / looks / 1000)  # 1000 of them are enough
         self.clock, end = setup.clock, setup.clock + setup.averaging_time
-        self.at = max(self.at, self.clock)
+        self.at = max(self.at, Fraction(self.clock))
         stop = time.perf_counter() + net.wait
         while self.at < end - setup.time_bin / 2:
-            # the clock's last 1024 s: later, a double can't hold a time to a picosecond
             t = np.arange(looks) + self.rng.random(looks)
-            t = self.at % 1024 + t * setup.time_bin
-            carry = {"start": (0.0, self.at - self.at % 1024)}  # t = 0 in lab time
             light = synthesize(
                 net,
                 detectors,
-                t,
+                LabTimes(self.at, t * setup.time_bin),
                 np.full(looks, LOOK),
                 self.rng,
                 noise_bin=looks * setup.time_bin,
-                carry=carry,
+                carry={"start": (LabTimes(self.at, 0.0), float(self.at))},
             )
             for d, fields in light.items():
                 for key, field_ in fields.items():
@@ -273,7 +275,7 @@ class Averager:
                     seen[-1] += power, np.count_nonzero(field_), looks
                     if len(seen) > math.ceil(bins / stretch):
                         seen.popleft()
-            self.at += looks * setup.time_bin
+            self.at += Fraction(looks * setup.time_bin)
             if time.perf_counter() > stop:
                 break
         for gen, state in as_found:  # looking at a meter does not touch a generator
@@ -450,7 +452,7 @@ def _room_motion(net: Network, detectors, t: np.ndarray, carry: dict):
     setup = next(iter(detectors)).setup if detectors else None
     if setup is None or setup.room is None or not setup.room.moving():
         return None
-    first, clock = carry.setdefault("start", (t[0], setup.clock))
+    first, clock = carry.setdefault("start", (t[:1], setup.clock))
     return setup.room.temperatures_at(clock + (t - first)) - net.room
 
 
@@ -504,6 +506,8 @@ def synthesize(
     """Complex fields [√W] per wavelength at each detector, bin-averaged over [t, t+dt);
     for a detector with several optical inputs (a balanced detector) keyed by
     (input port, wavelength). ``dt`` is the bins' width: one number, or one per bin.
+    ``t`` is an ordinary ``float64`` array of times or, to avoid its rounding late on
+    the lab clock, :class:`~phoq.labtime.LabTimes`.
 
     ``offsets`` shifts a detector's bins to [t + offset, t + offset + dt)
     (a time tagger's channel delay). All detectors still share one phase walk per laser,
@@ -522,6 +526,7 @@ def synthesize(
     its ``delay_per_kelvin`` times how far the room is above the temperature it was
     traced at, and its phase by 2πν times that.
     """
+    t = LabTimes.of(t)
     out = {d: {} for d in detectors}
     by_source = defaultdict(list)
     for d in detectors:
@@ -567,20 +572,22 @@ def synthesize(
     return out
 
 
-def _phase(src, t: np.ndarray, rng, carry: dict) -> np.ndarray:
+def _phase(src, t: LabTimes, rng, carry: dict) -> np.ndarray:
     """The phase of ``src`` at the times ``t``. In a record that takes several calls it
     goes on from where the last one left it."""
     phase = np.broadcast_to(src.phase(t, rng), t.shape)
     if src in carry:
-        left, was = carry[src]
-        near = np.argmin(np.abs(t - left))
+        end, was = carry[src]
+        left = end.since(t.start)
+        near = np.argmin(np.abs(t.after - left))
         # The step from there to here has a random stream of its own, seeded by the old
         # phase, so that it changes nothing where no two lasers interfere.
         own = np.random.default_rng(int(np.float64(was).view(np.uint64)))
-        then, now = np.broadcast_to(src.phase(np.array([left, t.flat[near]]), own), 2)
+        both = LabTimes(t.start, [left, t.after.flat[near]])
+        then, now = np.broadcast_to(src.phase(both, own), 2)
         phase = phase + (was + now - then - phase.flat[near])
-    last = np.argmax(t)
-    carry[src] = t.flat[last], phase.flat[last]
+    last = np.argmax(t.after)
+    carry[src] = LabTimes(t.start, t.after.flat[last]), phase.flat[last]
     return phase
 
 

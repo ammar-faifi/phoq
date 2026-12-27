@@ -286,7 +286,7 @@ const S = [
   { m: "sweep", a: 48, b: 51, sc: "buffer", t: "Simulate a stretch of signal",
     p: `sweep() hands the simulation to _simulate(): each wired channel's samples for one stretch of signal, total = 1000 of them from t0 on. An edge trigger that finds no edge in this stretch calls it again for the next one, further down. carry keeps what has to run on from stretch to stretch: generators, laser phases and the room. yield from lets a long record of a single-photon detector pause between its pieces; a photodiode's comes in one go.`,
     c: [["total", "1000 samples"], ["from", "t0"]] },
-  { m: "_time_grid", a: 7, b: 9, sc: "grid", t: "When each bin starts",
+  { m: "_time_grid", a: 5, b: 7, sc: "grid", t: "When each bin starts",
     p: `_simulate() first asks _time_grid() for the time grid. The warm-up's bins and the record's are all 100 ps wide, so one number gives their width, and they start every 100 ps from 10 bins before t0. at picks the samples' own bins: every 2nd one after the warm-up. On a slow time base the lines below return a width for each bin instead.`,
     c: [["t_sim", "2010 bins"], ["width", "100 ps"], ["at", "slice(10, None, 2)"]] },
   { m: "_simulate", a: 18, b: 19, sc: "optical", t: "Light at the photodiode",

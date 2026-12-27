@@ -5,12 +5,14 @@ The replay is checked against acquire() itself. The run is cut into two chunks, 
 seed puts a click inside the dead time carried across the cut."""
 
 import math
+from fractions import Fraction
 
 import numpy as np
 
 from phoq import Attenuator, Coupler, Laser, PhotonCounter, Setup, SinglePhotonDetector
 from phoq import instruments as I
 from phoq.engine import synthesize, trace
+from phoq.labtime import LabTimes
 from phoq.units import photon_energy, side_stream
 
 SEED = 18
@@ -80,7 +82,8 @@ def capture() -> dict:
     blind_log, carry = [], {}
     for a in range(0, cnt.slots, step):
         b = min(cnt.slots, a + step)
-        t = shift + (first + np.arange(a, b)) * dt - dt / 2
+        t = shift + np.arange(a, b) * dt - dt / 2
+        t = LabTimes(Fraction(first) / Fraction(rate), t)
         fields = synthesize(
             net, set(inputs.values()), t, dt / m, rng, offsets, carry=carry
         )
