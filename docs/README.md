@@ -27,7 +27,7 @@ and the examples, the QKD protocols among them, in [examples/README.md](../examp
 | **Component** | A piece of equipment. Settings are `Param` class attributes, so `laser.wavelength = 1310e-9` is validated against the type, range and choices, and is observable. |
 | **Port** | `laser.out`, `pd.inp`, `pd.rf`, … Each is `optical` or `electrical`. |
 | **Setup** | Owns named components and port connections. `add(part)`, or `setup << part`, puts a part on it. `connect(a, b)`, or `a >> b`, joins two ports (see [Wiring](#wiring)). Two bulkhead optical ports automatically get a 1 m `Fiber` patch cord between them. `chain(...)` wires items one after another. |
-| **Runner** | `setup.run()` acquires every instrument. `Runner(setup).sweep(comp, "param", values, measure)` sweeps a parameter. |
+| **Runner** | `setup.run()` acquires every instrument, and repeats with a seed. `Runner(setup)` goes on in time from one acquisition to the next (see [The lab clock](#the-lab-clock)); its `sweep(comp, "param", values, measure)` sweeps a parameter. |
 | **Instruments** | `Oscilloscope` (traces + measurements; selectable analog `bandwidth`, `sample_rate` and record memory `max_points`; `Runner.single(osc)` waits for the first trigger and holds that sweep), `PhotonCounter` (click record per pulse), `PowerMeter`. |
 
 Units are SI throughout: meters, seconds, hertz and watts. Powers use `power_dbm` and losses `*_db`.
@@ -166,6 +166,72 @@ A preset sets a component up as a specific product, with every number traced to 
 as in `IntensityModulator("IM-1", preset="exail/mx-ln-10")`.
 [src/phoq/presets/README.md](../src/phoq/presets/README.md) lists the shipped presets and
 explains the file format and where phoq looks for your own.
+
+### The lab clock
+
+> Nothing in phoq moves by itself. Time is set by a higher authority, everything obeys, and everyone
+> is where they should be.
+>
+> The laser shines because it is time. The room gets colder because it is time. Neither was asked,
+> and neither knows. Stop the clock and the whole bench stops with it, mid-photon, without
+> complaint. An hour later, nobody asks where it went.
+>
+> The instruments believe they are watching. They are only being shown, and only what time has got
+> to.
+>
+> A real bench gets each moment once and wastes most of them. Here you may have them back. They will
+> not have improved. Time does not take corrections.
+
+The bench has one time, the lab time, and `setup.clock` [s] says what it is now. Every record is a
+stretch of it. An instrument's next record starts at the lab clock or, if that is later, where its
+last one ended, so its records follow one another. Which pulse the laser sends at a time t, which
+symbol an AWG is at and how warm the room is depend on t alone. Noise, clicks, a laser's phase and the
+start of a free-running AWG are drawn anew for every record. A result says when it was taken:
+`lab_time` is the time of a scope's trigger or of the start of an analyzer's sweep, and `t0` that of a
+tagger's first bin.
+
+```python
+runner = Runner(setup, seed=1)
+runner.acquire("OSC-1")    # at 20 ns/div the first 200 ns
+runner.acquire("OSC-1")    # what comes after them
+setup.clock = 10.0
+runner.acquire("OSC-1")    # ten seconds later
+setup.rewind()             # and back to 0
+```
+
+Where the clock comes from:
+
+| Run | Lab clock |
+| --- | --- |
+| A protocol (`phoq run --protocol …`, or `phoq serve --protocol …`) | the time taggers' stream: block k starts k blocks in (k × slots × bin time), so 100 blocks of 200 µs are 20 ms of lab time. With a block period (`--block-period`, `Experiment(block_period=…)`), block k starts k periods in instead, the dead time between records included |
+| `phoq serve` without a protocol | the wall clock since the session started, read with every frame, at most 15 times a second: a drift plays out in real time, and an instrument whose record lasts 10 s takes one every 10 s |
+| A script | whatever it sets `setup.clock` to; 0 until it does |
+
+**Going back.** `setup.rewind(t)` goes back to the lab time t, 0 by default, to look at the same
+stretch again. The clock reads t, every instrument's next record starts there, and a spectrum
+analyzer's averaged trace starts anew. It only goes back; `setup.clock = t` goes forward, and set to
+an earlier time it takes the instruments back too. `setup.run()` rewinds to the lab clock before it
+starts, so with a seed it gives the same results every time. `run()` and `acquire()` of a `Runner`
+never do, and their random numbers run on as well: to repeat a record, noise and all, rewind and
+take a new `Runner` with the same seed. While a protocol runs, nobody can rewind.
+
+The lab's top bar shows two times. The clock face stands for the **wall clock**: real time, the
+computer's, since the session started. The flask stands for the **lab time**: what the lab clock
+reads, the same for every part. Its tooltip says where it comes from (`setup.clock_source`), for
+example `100 blocks × 50 ms block period`, `3 blocks × 10 µs, CNT-1's stream` or `wall clock`.
+Without a protocol the two agree. In a protocol run they part: a block of 320 µs takes the lab half
+a second or more, so the lab time falls far behind. The controller alone runs ahead of the lab
+clock, by its time lapse, and its inspector shows this **room time**: at 10⁶×, 2.56 ms of lab time
+are `00:42:40 · 1,000,000 × lab time`. The drive is read at the room time, `room.time` in Python.
+`report()["room"]` has all of them: `clock`, `clock_source` and `time`.
+
+Without a block period the clock steps by the longest record. A time tagger with a shorter one starts
+with every block too, and leaves out the rest of it. A block period has to be a whole number of
+records: an AWG's pattern repeats with every record, so a block that began in the middle of one would
+meet the wrong symbols. Any other period is refused up front, with the two nearest that fit. If an
+edit in the lab changes the record during the run so that the period no longer fits it, the clock
+steps by the record instead, and `report()` warns. With `echo`, a run whose room an AWG drives ends
+by printing the lab time at its last block, where it comes from, and the room time.
 
 ## Command line
 
@@ -377,9 +443,10 @@ phoq run examples/mpqkd --analysis my_analysis.py --batches 20   # headless
 
 `@task("TAGGER", party="CHARLIE")` puts a task's console on that party's laptop. A batch is a
 `CounterResult`: `clicks[ch]` (one flag per bin), `timestamps(ch)`, `events()`
-(time-ordered `(t, ch)` records), `counts`, `rates`, `coincidences(a, b)`, `t0`, `seq`. Bins run
-on from one batch to the next, so time stamps are absolute. As `float64` numbers (IEEE 754 double
-precision) they keep about 16 digits, so a day after t = 0 they are rounded to the nearest 15 ps.
+(time-ordered `(t, ch)` records), `counts`, `rates`, `coincidences(a, b)`, `t0`, `seq`. The time
+stamps are lab times: a batch starts at the lab clock or, if that is later, where the last one ended.
+As `float64` numbers (IEEE 754 double precision) they keep about 16 digits, so a day after t = 0
+they are rounded to the nearest 15 ps.
 `timestamps(ch, since=batch.t0)` counts from the batch's start instead: small numbers, whose
 rounding is negligible. From Python, `Session(setup).run(10)` does the same, and a script can run
 itself with `analysis.main("setup.py")` under `if __name__ == "__main__":`.
@@ -448,8 +515,8 @@ that defines a `Party` subclass (an eavesdropper on the switch, for instance). A
 many blocks as it was asked, however long that takes. It gives up only when no block has come for
 120 s (`Experiment.run(timeout=…)`), a party being stuck, or no time tagger has recorded for 5 s,
 and then prints how many blocks it ran and why it stopped. `--block-period SECONDS` gives the time
-from one block's start to the next, dead time included, for a room that drifts through the run (see
-[Room temperature](#room-temperature)). In the virtual lab
+from one block's start to the next, dead time included: a whole number of the time taggers' records
+(see [The lab clock](#the-lab-clock)). In the virtual lab
 every party gets a table of its own for its station, with its name on the front, and a laptop on
 that table's shelf showing its console, read-outs and TCP port, wired with an Ethernet cable to a
 (purely visual) layer-3 switch whose port LEDs blink with the traffic; clicking a laptop opens its
@@ -875,37 +942,10 @@ channel frequencies go down to 1 µHz, and the lab's list starts at 1 mHz. A `DC
 offsets it. The room stops at −20 °C and 60 °C, the setpoint's range, and `report()` warns when it
 does.
 
-**The lab clock.** A record's own time grid starts again near t = 0 at every acquisition, and a
-time tagger's blocks follow one another without gaps. Neither says when, in the lab, a record is
-taken, and that is what a drift needs. `setup.clock` [s] is that time: the moment a record's
-first sample is taken. Every sample after it sees the room at its own time, clock + (t − t₀),
-sped up by the time lapse. The room is therefore not held still within a record: each path's
-delay and phase follow it sample by sample, by the path's delay per kelvin (`delay_per_kelvin`
-on each traced path). How a stream is cut into records changes nothing. Where the clock comes
-from:
-
-| Run | Lab clock |
-| --- | --- |
-| A protocol (`phoq run --protocol …`, or `phoq serve --protocol …`) | the time taggers' stream: block k starts k blocks in (k × slots × bin time), so 100 blocks of 200 µs are 20 ms of the room's drive at 1×. With a block period (`--block-period`, `Experiment(block_period=…)`), block k starts k periods in instead, the dead time between records included |
-| `phoq serve` without a protocol | the wall clock since the session started, read with every frame, at most 15 times a second: a drift plays out in real time |
-| A script | whatever it sets `setup.clock` to; 0 until it does |
-
-The lab's top bar shows two times. The clock face stands for the **wall clock**: real time, the
-computer's, since the session started. The flask stands for the **lab time**: what the lab clock
-reads, the same for every part. Its tooltip says where it comes from (`setup.clock_source`), for
-example `100 blocks × 50 ms block period`, `3 blocks × 10 µs, CNT-1's stream` or `wall clock`.
-Without a protocol the two agree. In a protocol run they part: a block of 320 µs takes the lab half
-a second or more, so the lab time falls far behind. The controller alone runs ahead of the lab
-clock, by its time lapse, and its inspector shows this **room time**: at 10⁶×, 2.56 ms of lab time
-are `00:42:40 · 1,000,000 × lab time`. The drive is read at the room time, `room.time` in Python.
-`report()["room"]` has all of them: `clock`, `clock_source` and `time`.
-
-Without a block period the clock follows the longest record. Time taggers that record different
-lengths per block part from one another block by block, so `report()` then warns with each one's
-length. A block period shorter than the longest record is refused up front, since the blocks would
-then overlap in time. A record that outgrows it during the run, an edit in the lab, sets the step
-instead, and `report()` warns. With `echo`, a run whose room an AWG drives ends by printing the lab
-time at its last block, where it comes from, and the room time.
+**The drift within a record.** The room follows the [lab clock](#the-lab-clock), sped up by the time
+lapse. Every sample of a record sees it at its own time, so it is not held still within a record:
+each path's delay and phase follow it sample by sample, by the path's delay per kelvin
+(`delay_per_kelvin` on each traced path). How a stream is cut into records changes nothing.
 
 At 1× a short run shows a real room's drift as it is: barely any in 20 ms of stream. Two settings
 show more. A block period spaces the blocks as the bench does: for a bench that starts a block
@@ -1208,31 +1248,33 @@ noise bandwidth; the scope's front end then narrows it, so the displayed noise R
 roughly as $\sqrt{f_\mathrm{BW}}$ when the bandwidth is reduced — the usual reason to switch a
 20 MHz limit in. It is the same on every time base, since each sample is an instantaneous value.
 
-**Triggering.** The trigger instant, $t = 0$, sits mid-screen: five divisions of pre-trigger show.
-*sync* places it on a laser pulse, *edge* on the first rising crossing of the level on the source
-channel after a random instant, and *free* starts anywhere. The edge trigger first searches a
-window twice the record; with no crossing there, it simulates fresh signal from where the search
-stopped, twice as long each time, so edges further apart than the screen is wide still trigger
-every sweep, whatever the source. The wait is capped at `EDGE_SEARCH` = $2^{18}$ simulated points,
-which bounds the time a sweep takes. Each stretch also holds a record's worth of signal around its
-search, so the signal searched depends on the settings: 15 to 26 µs at the default 1 GHz, 5 GS/s,
-by time base, but as little as 2 µs at 8 GHz or 4 µs at 50 GS/s; a long record at a high bandwidth
-spends the whole cap on its first window and does not wait at all. A rarer edge, such as a
-detector clicking a few thousand times a second, leaves the sweep untriggered and the status reads
-Auto. **H-pos** (`h_position`) moves
-the record from the trigger instant, for *sync* and *edge* alike: the screen shows H-pos − 5 div
-to H-pos + 5 div after the trigger instant (free run, with no trigger instant, ignores it). For
-*edge*, every stretch searched also holds the record wherever H-pos puts it, so the record and
-the edge that triggered are one stretch of signal: a beat note keeps its phase from sweep to
-sweep, and a single-photon detector stays dead after the click that triggered. That holds as far
+**Triggering.** The trigger instant, $t = 0$, sits mid-screen: five divisions of pre-trigger show. A
+sweep looks at the bench from the [lab clock](#the-lab-clock) on or, if that is later, from where
+the last one ended. As on a real scope, the screen up to the trigger fills first. Then *sync* takes
+the laser's next pulse and *edge* the next rising crossing of the level on the source channel;
+*free* waits for nothing. The edge trigger first searches a window as long as the record; with no
+crossing there, it simulates fresh signal from where the search stopped, twice as long each time, so
+edges further apart than the screen is wide still trigger every sweep, whatever the source. The wait
+is capped at `EDGE_SEARCH` = $2^{18}$ simulated points, which bounds the time a sweep takes. Each
+stretch also holds a record's worth of signal around its search, so the signal searched depends on
+the settings: 15 to 26 µs at the default 1 GHz, 5 GS/s, by time base, but as little as 2 µs at 8 GHz
+or 4 µs at 50 GS/s; a long record at a high bandwidth spends the whole cap on its first window and
+does not wait at all. A rarer edge, such as a detector clicking a few thousand times a second,
+leaves the sweep untriggered and the status reads Auto. The next sweep goes on searching where this
+one stopped or, if the lab clock is past that, as it is in the lab, at the clock. **H-pos**
+(`h_position`) moves the record from the trigger instant, for *sync* and *edge* alike: the screen
+shows H-pos − 5 div to H-pos + 5 div after the trigger instant (free run, with no trigger instant,
+ignores it). For *edge*, every stretch searched also holds the record wherever H-pos puts it, so the
+record and the edge that triggered are one stretch of signal: a beat note keeps its phase from sweep
+to sweep, and a single-photon detector stays dead after the click that triggered. That holds as far
 from the edge as `EDGE_SEARCH` again reaches, 26 µs at the default settings up to 400 ns/div but
 about 5 µs at 8 GHz and 50 GS/s, and can make a sweep take up to about twice as long as an
-untriggered one at H-pos 0. Further out, the record is simulated on its own, from H-pos after
-the trigger instant: a pulse train, an AWG's pattern or a beat note still sits where it should, but
+untriggered one at H-pos 0. Further out, the record is simulated on its own, from H-pos after the
+trigger instant: a pulse train, an AWG's pattern or a beat note still sits where it should, but
 noise is drawn anew, and a detector's dead time does not carry over from the click that triggered.
-The display marks the trigger instant with a triangle at the top and, for edge
-mode, the level with a "T" arrow on the right edge. **Single shot** (`arm()`, `single()`, the
-SINGLE button) waits for the first trigger, keeps that one record and stops.
+The display marks the trigger instant with a triangle at the top and, for edge mode, the level with
+a "T" arrow on the right edge. **Single shot** (`arm()`, `single()`, the SINGLE button) waits for
+the first trigger, keeps that one record and stops.
 
 **Measurements.** Mean, min, max, peak-to-peak and RMS come from the full record. Frequency is
 measured from hysteretic mid-level crossings (±20 % of the swing) when the signal is clean and

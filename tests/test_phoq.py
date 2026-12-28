@@ -24,8 +24,8 @@ from phoq import (
     Oscilloscope,
     PhaseModulator,
     PhaseShifter,
-    PhotonCounter,
     Photodiode,
+    PhotonCounter,
     PowerMeter,
     Runner,
     Setup,
@@ -859,7 +859,7 @@ def test_counter_batches_are_continuous_in_time():
     )
     assert (
         runner.acquire("CNT-1", net=None).start == 40_000
-        and s["CNT-1"].acquire(trace(s), runner.rng, start=5).start == 5
+        and s["CNT-1"].acquire(trace(s), runner.rng, at=50e-9).start == 5
     )
     assert a.to_json()["t0"] == 0.0 and "seq" in a.to_json()
 
@@ -906,7 +906,7 @@ def test_stations_read_from_their_stamps_what_the_bins_hold():
         runner = Runner(setup, seed=2)
         for block in range(2):
             batch = runner.acquire("TAGGER")
-            read = proto.read_tagger(batch, block, proto.params)
+            read = proto.read_tagger(batch, proto.params)
             assert read.keys() == batch.clicks.keys()
             assert sum(int(s.sum()) for s in read.values()) > 200
             for ch, s in read.items():
@@ -914,8 +914,8 @@ def test_stations_read_from_their_stamps_what_the_bins_hold():
 
 
 def test_a_second_reference_run_on_one_setup_reads_its_clicks():
-    """The tagger's clock runs on from one run to the next. Each run's session starts
-    where it stands, so a second run on the same setup reads as many clicks."""
+    """Each run is a session of its own from lab time 0 on, whatever the tagger has
+    recorded before, so a second run on the same setup reads as many clicks."""
     bb84, mpqkd = (load_protocol(EXAMPLES / n) for n in ("bb84", "mpqkd"))
     setup = bb84.build(pulses=60_000, eve=False)
     first, second = (
@@ -997,6 +997,7 @@ def test_echo_lines_pads_the_names_to_one_width():
 
 def test_api_lists_and_controls_tasks(tmp_path):
     from fastapi.testclient import TestClient
+
     from phoq.analysis import load_tasks
     from phoq.server import create_app
 
@@ -1590,6 +1591,7 @@ def test_functiongenerator_is_the_old_name_of_arbitrarywaveformgenerator():
 # ---- API -----------------------------------------------------------------------------
 def test_api_edits_the_python_objects():
     from fastapi.testclient import TestClient
+
     from phoq.server import create_app
 
     s = Setup.from_chain(Laser(), Photodiode(), Oscilloscope(), name="api test")

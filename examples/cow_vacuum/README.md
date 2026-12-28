@@ -181,7 +181,7 @@ up to a slot, then in whole pairs, so that a click in either slot drops the same
 own pair stays, since its hold-off begins inside it, although that detector is blind for the rest
 of the pair. So whether a pair is kept depends only on clicks before it, never on what Alice sent
 in it. A session's first 20,001 pairs are dropped too, since Bob cannot see a click from before the
-session.
+session, and with a block period those of every block, since he records nothing between the blocks.
 
 Bob announces the pairs he dropped, as runs, and Alice divides each state's events by the pairs of
 that state he kept. In a kept pair all three detectors are open, so the gains are those of a bench

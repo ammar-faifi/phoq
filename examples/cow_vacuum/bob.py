@@ -26,7 +26,6 @@ from .common import (
     read_tagger,
     readouts,
     spans_of,
-    veto_pairs,
     with_best,
     without,
 )
@@ -54,9 +53,9 @@ class Bob(Party):
         self.blocks: dict[int, dict] = {}
         self.tally = Tally()
         self.key: list[np.ndarray] = []
-        self.until = max(veto_pairs(self.params))
-        """The pair, counted from the session's start, up to which his clicks so far
-        drop pairs (``blind_pairs``)."""
+        self.seen = None
+        """Where his last record ended, and up to which pair its clicks drop pairs
+        (``blind_pairs``)."""
         print(
             f"receiver up · data line t_B={self.params.t_b:g}"
             + (" (best_tap)" if tapped else "")
@@ -69,8 +68,8 @@ class Bob(Party):
 
     # ---- physical layer --------------------------------------------------------------
     def measure(self, batch) -> None:
-        clicked = read_tagger(batch, batch.seq, self.params)
-        blind, self.until = blind_pairs(batch, batch.seq, self.params, self.until)
+        clicked = read_tagger(batch, self.params)
+        blind, self.seen = blind_pairs(batch, self.params, self.seen)
         event, multi = events(without(clicked, blind), self.rng)
         idx, bits, mon, det = announcements(event)
         edge0, edge1 = boundary_clicks(clicked, event)

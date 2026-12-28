@@ -334,17 +334,18 @@ def test_several_clicks_give_one_at_random():
 
 
 class Stamps:
-    """A tagger's batch as Bob reads it: its duration and each channel's stamps."""
+    """A tagger's batch as Bob reads it: when its record starts, how long it lasts and
+    each channel's stamps."""
 
-    def __init__(self, slots, tau, **stamps):
-        self.duration = slots * tau
-        """One block [s]."""
+    def __init__(self, slots, tau, first=0, **stamps):
+        self.t0, self.duration = first * tau, slots * tau
+        """One block [s], from slot ``first`` on."""
 
         self.stamps = stamps
-        """Time stamps [s] per channel, slot n's pulse centered on n·τ."""
+        """Time stamps [s] per channel, slot n's pulse centered on n·τ from t0 on."""
 
-    def timestamps(self, ch):
-        return np.asarray(self.stamps.get(ch, ()), dtype=float)
+    def timestamps(self, ch, since=0.0):
+        return np.asarray(self.stamps.get(ch, ()), dtype=float) + (self.t0 - since)
 
 
 def test_all_open_drops_the_pairs_a_blind_detector_would_miss():
@@ -368,9 +369,10 @@ def test_all_open_drops_the_pairs_a_blind_detector_would_miss():
             cv.DM1: [21.5 * tau],
         },
     )
-    blind, until = cv.blind_pairs(stamps, 0, p, 0)
+    open_ = (0, 0)  # his last record ended at pair 0, with every detector open
+    blind, seen = cv.blind_pairs(stamps, p, open_)
     assert np.flatnonzero(blind).tolist() == [2, 3, 4, 5, 7, 8, 9, 11, 12, 13, 14]
-    assert until == 23  # the last click's pairs run on into the next block
+    assert seen == (20, 23)  # the last click's pairs run on into the next block
     clicked = {
         ch: cv.slot_clicks(stamps.timestamps(ch), 0.0, 40, tau)
         for ch in (cv.DT, cv.DM0, cv.DM1)
@@ -395,22 +397,29 @@ def test_all_open_drops_the_pairs_a_blind_detector_would_miss():
     after_bit = Stamps(40, tau, **{cv.DT: [12 * tau], cv.DM0: [14 * tau]})
     alone = Stamps(40, tau, **{cv.DT: [12 * tau]})
     for told in (after_bit, alone):
-        flags = cv.blind_pairs(told, 0, p, 0)[0]
+        flags = cv.blind_pairs(told, p, open_)[0]
         assert cv.spans_of(flags).tolist() == [[7, 10]]
-    # the next block begins with the pairs that last click drops, and so does a
-    # session, since Bob cannot see a click from before it
-    quiet = Stamps(40, tau)
-    assert np.flatnonzero(cv.blind_pairs(quiet, 1, p, until)[0]).tolist() == [0, 1, 2]
-    start = max(cv.veto_pairs(p))
-    assert np.flatnonzero(cv.blind_pairs(quiet, 0, p, start)[0]).tolist() == [0, 1, 2]
+    # the next block begins with the pairs that last click drops; a session, and a block
+    # after a gap, with the most that a click can drop, since Bob has not seen one
+    after_monitor = (20, 22)
+    for first, before, dropped in (
+        (40, seen, [0, 1, 2]),
+        (40, after_monitor, [0, 1]),
+        (40, (20, 0), []),
+        (120, (20, 0), [0, 1, 2]),
+        (0, None, [0, 1, 2]),
+    ):
+        flags, now = cv.blind_pairs(Stamps(40, tau, first), p, before)
+        assert np.flatnonzero(flags).tolist() == dropped
+        assert now[0] == first // 2 + 20
     # off, or with no hold-off, nothing is dropped
     for q in (
         bench(dead_time=3 * tau),
         bench(dead_time=0.0, all_open=True),
     ):
         assert cv.veto_pairs(q) == (0, 0)
-        flags, carried = cv.blind_pairs(stamps, 0, q, 7)
-        assert flags.size == 20 and not flags.any() and carried == 7
+        flags, carried = cv.blind_pairs(stamps, q, seen)
+        assert flags.size == 20 and not flags.any() and carried == seen
         assert cv.spans_of(flags).size == 0
     assert cv.without(clicked, np.zeros(20, dtype=bool)) is clicked
 
@@ -895,7 +904,7 @@ def test_a_phase_break_between_pairs_shows_only_at_the_boundaries():
         phase = runner.rng.uniform(0, 2 * math.pi, kind.size)
         # four symbols of the AWG per pair
         awg.set_pattern("ch2", np.repeat(pm.voltage_for(phase), 4), 2 * p.rate)
-        clicked = cv.read_tagger(runner.acquire("TAGGER"), block, p)
+        clicked = cv.read_tagger(runner.acquire("TAGGER"), p)
         event, _ = cv.events(clicked, runner.rng)
         _, _, mon, det = cv.announcements(event)
         tally.monitor += cv.monitor_table(kind, mon, det)
@@ -928,7 +937,7 @@ def test_the_hold_off_counts_as_expected():
         batch = runner.acquire("TAGGER")
         # every click, read or not
         clicks += [batch.timestamps(ch).size for ch in (cv.DT, cv.DM0, cv.DM1)]
-        clicked = cv.read_tagger(batch, block, p)
+        clicked = cv.read_tagger(batch, p)
         _, _, mon, det = cv.announcements(cv.events(clicked, runner.rng)[0])
         monitor += cv.monitor_table(kind, mon, det)
     slots = blocks * tagger.slots / 2
@@ -987,7 +996,7 @@ def test_bob_announces_no_pair_a_blind_detector_would_miss():
     bob.params = p
     bob.setup()
     im, awg, tagger = setup["ALICE-IM"], setup["ALICE-AWG"], setup["TAGGER"]
-    until = max(cv.veto_pairs(p))
+    seen = None
     for block in range(3):
         kind = cv.draw(runner.rng, tagger.slots // cv.BINS_PER_PAIR, p)
         awg.set_pattern(
@@ -995,13 +1004,13 @@ def test_bob_announces_no_pair_a_blind_detector_would_miss():
         )
         batch = runner.acquire("TAGGER")
         batch.seq = block
-        blind, until = cv.blind_pairs(batch, block, p, until)
+        blind, seen = cv.blind_pairs(batch, p, seen)
         bob.measure(batch)
         announced = np.concatenate([sent[-1]["idx"], sent[-1]["mon"]])
         assert announced.size and not blind[announced].any()
         assert 0 < np.count_nonzero(blind) < blind.size
         assert np.array_equal(cv.flags_of(sent[-1]["dropped"], blind.size), blind)
-        assert bob.until == until
+        assert bob.seen == seen
         if block == 0:
             assert blind[: max(cv.veto_pairs(p))].all()
 

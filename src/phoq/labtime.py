@@ -84,6 +84,9 @@ class LabTimes(np.lib.mixins.NDArrayOperatorsMixin):
             return LabTimes(self.start, after)
         return after + float(self.start)
 
+    def __float__(self) -> float:
+        return float(self.since(0))
+
     def __len__(self) -> int:
         return len(self.after)
 

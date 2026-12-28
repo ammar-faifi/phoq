@@ -42,9 +42,9 @@ base.
   ```
 
   centered on pulse $k$ after its time of flight.
-- **A running clock.** The counter keeps a running bin index, so the next acquisition starts where
-  this one ended, like a free-running tagger whose clock never stops. A time stamp is that absolute
-  index divided by the bin rate. As a `float64` number (IEEE 754 double precision) it keeps about 16
+- **Lab time.** Bins are numbered from the lab clock's zero. An acquisition starts at the lab clock
+  (`setup.clock`) or, if that is later, where the last one ended. A time stamp is a bin's number
+  divided by the bin rate. As a `float64` number (IEEE 754 double precision) it keeps about 16
   digits, so a day after t = 0 it is rounded to the nearest 15 ps. `timestamps(ch, since=batch.t0)`
   counts from the record's start instead: small numbers, whose rounding is negligible.
 - **Channel delays.** A channel's input delay is not added afterward. It shifts the grid on which

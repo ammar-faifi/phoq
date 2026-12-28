@@ -55,7 +55,7 @@ class Bob(Party):
         st = self.blocks.get(batch.seq)
         if st is None:
             return
-        clicked = read_tagger(batch, batch.seq, self.params)
+        clicked = read_tagger(batch, self.params)
         c0, c1 = clicked["ch1"], clicked["ch2"]
         idx = np.flatnonzero(c0 | c1)
         both = c0[idx] & c1[idx]

@@ -35,7 +35,7 @@ from pydantic import BaseModel, Field
 
 from . import presets
 from .analysis import TaskWorker, load_tasks
-from .core import Component, Setup, _ensure_registry
+from .core import Component, Recorder, Setup, _ensure_registry
 from .engine import Network, report, trace
 from .instruments import Oscilloscope, PhotonCounter, SpectrumAnalyzer
 from .parties import Experiment
@@ -193,6 +193,11 @@ class LabSession:
     def _changed(self, event, component, param) -> None:
         if not (isinstance(component, Oscilloscope) and param in component.late_params):
             self._start_sweeps_again(event, component)
+        for inst in self.setup.of_type(Recorder):
+            # A change shows at once, not when a long record is over. A protocol's time
+            # taggers go by its blocks.
+            if self.experiment is None or not isinstance(inst, PhotonCounter):
+                inst.recorded_until = None
         self.version += 1
         self.state_dirty = True
         if self.save_path is not None:
@@ -282,10 +287,18 @@ class LabSession:
                 }
             )
 
+    def is_over(self, inst) -> bool:
+        """Whether the lab clock has reached the end of an instrument's last record: a
+        record of 10 s takes 10 s, as on a bench. A protocol's blocks take the lab far
+        longer than they last, so there the instruments do not wait."""
+        return self.experiment is not None or inst.next_start() <= self.setup.clock
+
     def sweep(self, inst, net: Network):
         """An instrument's next result, or None while its sweep goes on in the next
-        frame."""
+        frame or its last one is not over yet."""
         if inst.name not in self.sweeps:
+            if not self.is_over(inst):
+                return None
             self.sweeps[inst.name] = inst.sweep(net, self.rng)
         sweep = self.sweeps[inst.name]
         until = time.monotonic() + SWEEPING / len(self.sweeps)
@@ -309,12 +322,10 @@ class LabSession:
         msgs = []
         elapsed = time.monotonic() - self.started
         with self.lock:
-            # the lab clock runs with the wall clock, so a room temperature that an AWG
-            # drives drifts in real time; a protocol run steps it block by block
-            # instead (Experiment._clock)
+            # the lab clock runs with the wall clock; a protocol run steps it block by
+            # block instead (Experiment._clock)
             if self.experiment is None:
-                self.setup.clock = elapsed
-                self.setup.clock_source = "wall clock"
+                self.setup.set_clock(elapsed, "wall clock")
             lab = {"clock": self.setup.clock, "clock_source": self.setup.clock_source}
             net = self.network()
             rep = report(self.setup, net)
@@ -351,7 +362,8 @@ class LabSession:
                         msgs.append({"type": "frame", "frame": res.to_json()})
             if self.experiment is None and with_counters:
                 for inst in self.setup.of_type(PhotonCounter):
-                    if inst.running and any(p.peer for p in inst.ports.values()):
+                    wired = any(p.peer for p in inst.ports.values())
+                    if inst.running and wired and self.is_over(inst):
                         res = inst.acquire(net, self.rng)
                         res.seq = self.batch_seq
                         msgs.append({"type": "counter", "counter": res.to_json()})

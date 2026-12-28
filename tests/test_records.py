@@ -16,8 +16,8 @@ from phoq import (
     Laser,
     Oscilloscope,
     PhaseModulator,
-    PhotonCounter,
     Photodiode,
+    PhotonCounter,
     PowerMeter,
     RoomTemperatureController,
     Setup,
@@ -113,7 +113,9 @@ def power(s: Setup, t, carry=None, seed: int = 1, between=None) -> np.ndarray:
 def test_a_record_in_several_calls_is_one_record(light, source):
     """The light is the same as in one call, whatever happens in between: another
     instrument starts the generator for a record of its own, and the lab clock moves
-    on. Without a ``carry`` every call is a record of its own."""
+    on. Without a ``carry`` every call is a record of its own: a free-running generator
+    starts anew, and so do the phases of two lasers. The room is what it is at that
+    time, whoever asks."""
     s, c = bench(light, 1e3, source=source)
     photodiode(s, c.b1)
     t = 5e-4 + np.arange(400) * 5e-6  # 2 ms
@@ -128,7 +130,10 @@ def test_a_record_in_several_calls_is_one_record(light, source):
     assert np.allclose(parts, whole, rtol=1e-6)
     s.clock = 0.0
     alone = [power(s, part, seed=k) for k, part in enumerate(np.split(t, 4))]
-    assert not np.allclose(np.concatenate(alone), whole, rtol=0.1)
+    alike = np.allclose(
+        np.concatenate(alone), whole, rtol=1e-6 if light == "room" else 0.1
+    )
+    assert alike == (light == "room")
 
 
 def test_a_lasers_phase_steps_over_the_end_of_a_call_as_within_it():
@@ -186,7 +191,7 @@ def test_a_time_tagger_reads_the_same_in_chunks(light):
     def clicks(chunk: int) -> np.ndarray:
         """Clicks per bin in every 0.1 ms."""
         tagger.chunk = chunk
-        res = tagger.acquire(trace(s), np.random.default_rng(1), start=0)
+        res = tagger.acquire(trace(s), np.random.default_rng(1), at=0)
         return res.clicks["ch1"].reshape(40, -1).mean(axis=1)
 
     whole, parts = clicks(10**6), clicks(1_000)

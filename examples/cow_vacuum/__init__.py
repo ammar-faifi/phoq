@@ -269,18 +269,16 @@ def run(
     p = p or COWParams()
     setup = setup or build(p, slots)
     p = with_best(p, setup)
+    setup.rewind()  # a session of its own, from lab time 0 on
     runner = Runner(setup, seed=seed)
     im, awg, tagger = setup["ALICE-IM"], setup["ALICE-AWG"], setup["TAGGER"]
-    tally, alice_key, bob_key, dropped = Tally(), [], [], 0
-    # the run is the session: Alice's first pulse is where the tagger's clock stands
-    t0 = tagger.position / tagger.bin_rate
-    until = max(veto_pairs(p))
-    for block in range(blocks):
+    tally, alice_key, bob_key, dropped, seen = Tally(), [], [], 0, None
+    for _ in range(blocks):
         kind = draw(runner.rng, tagger.slots // BINS_PER_PAIR, p)
         awg.set_pattern("ch1", im.voltage_for(carving(occupied(kind))), 2 * p.rate)
         batch = runner.acquire("TAGGER")
-        clicked = read_tagger(batch, block, p, t0)
-        blind, until = blind_pairs(batch, block, p, until, t0)
+        clicked = read_tagger(batch, p)
+        blind, seen = blind_pairs(batch, p, seen)
         dropped += int(np.count_nonzero(blind))
         event, multi = events(without(clicked, blind), runner.rng)
         idx, bits, mon, det = announcements(event)

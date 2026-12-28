@@ -159,17 +159,15 @@ def middle_slot(
     return clicked_slots(stamps, start, 1 / p.rep_rate, pulses, window)
 
 
-def read_tagger(batch, block: int, p: BB84Params, t0: float = 0.0) -> dict:
-    """A station's reading of block ``block`` from its tagger's time stamps: per
-    channel, which of the block's pulses clicked in the middle time slot. ``t0`` is
-    where the tagger stamps the early slot of the session's first pulse. Its delay
-    compensation puts that at zero, which stands in for the sync a bench runs once per
-    session."""
-    pulses = round(batch.duration * p.rep_rate)
-    start = t0 + MIDDLE * p.slot + block * pulses / p.rep_rate
-    return {
-        ch: middle_slot(batch.timestamps(ch), start, pulses, p) for ch in batch.sources
-    }
+def read_tagger(batch, p: BB84Params, t0: float = 0.0) -> dict:
+    """A station's reading of a block from its tagger's time stamps: per channel, which
+    of the block's pulses clicked in the middle time slot. The stamps are counted from
+    the start of the record, which is the block's. ``t0`` is where the tagger stamps the
+    early slot of the block's first pulse. Its delay compensation puts that at zero,
+    which stands in for the sync a bench runs once per session."""
+    pulses, middle = round(batch.duration * p.rep_rate), t0 + MIDDLE * p.slot
+    stamps = {ch: batch.timestamps(ch, since=batch.t0) for ch in batch.sources}
+    return {ch: middle_slot(t, middle, pulses, p) for ch, t in stamps.items()}
 
 
 # ---- the hardware (physical layer) ---------------------------------------------------

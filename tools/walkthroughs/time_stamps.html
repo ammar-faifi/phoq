@@ -159,7 +159,7 @@ TAGGER: 0.5 ns bins (2 GHz) of 2 sub-bins, delay compensation on; blocks of 20,0
       </div>
     </div>
   </div>
-  <footer>Keys: ← and → step, Space plays or pauses. Data: phoq's COW-vacuum bench from <code>examples/cow_vacuum</code> with the tests' bright settings, μ = 0.5 and no hold-off, so that a 20 µs block holds about four hundred clicks. The walk reads block 1 so that the block's offset shows in <code>start</code>. The bench is COW vacuum's own, so its stamps carry the PDM-IR's 200 ps of timing jitter. They are still partly the simulator's: the tagger adds no jitter of its own, and the delay compensation puts the session's first pulse at t₀ = 0, so Bob does not have to find t₀.</footer>
+  <footer>Keys: ← and → step, Space plays or pauses. Data: phoq's COW-vacuum bench from <code>examples/cow_vacuum</code> with the tests' bright settings, μ = 0.5 and no hold-off, so that a 20 µs block holds about four hundred clicks. The walk reads block 1, whose record starts 20 µs after lab time 0. The bench is COW vacuum's own, so its stamps carry the PDM-IR's 200 ps of timing jitter. They are still partly the simulator's: the tagger adds no jitter of its own, and the delay compensation puts the session's first pulse at t₀ = 0, so Bob does not have to find t₀.</footer>
 </div>
 
 <script id="data" type="application/json">/*DATA*/</script>
@@ -208,7 +208,7 @@ function hl(line, st) {
 }
 const LABELS = {
   measure: "Bob.measure(self, batch)",
-  read_tagger: "read_tagger(batch, block, p, t0=0.0)",
+  read_tagger: "read_tagger(batch, p, t0=0.0)",
   timestamps: "CounterResult.timestamps(self, channel, since=0.0)",
   slot_clicks: "slot_clicks(stamps, start, slots, tau, click_window=True)",
   clicked_slots: "phoq.timing.clicked_slots(t, t0, period, slots, window=None)",
@@ -262,7 +262,7 @@ const stateOf = (pair) => ST.kind[pair - ST.first];
 const occ = (state, second) => second ? state === "bit 0" || state === "decoy 1" : state === "bit 1" || state === "decoy 1";
 const pulseIn = (j) => occ(stateOf(Math.floor(j / 2)), j % 2 === 1);
 const slotWords = (j) => pulseIn(j) ? "(pulse, dark)" : "(dark, dark)";
-const xOf = (k) => ((N.batch_start + k) / N.bin_rate - N.fold_t0) / N.tau;
+const xOf = (k) => (k / N.bin_rate - N.fold_t0) / N.tau;
 const FLAG = {};
 for (const ch of ALL) {
   const s = new Set();
@@ -278,26 +278,26 @@ const announced = K.bit !== null;
 /* ---------- the steps ---------- */
 const S = [
   { m: "measure", a: 1, b: 1, sc: "batch", t: "One block from the tagger",
-    p: `The lab hands Bob's station one batch per block: the tagger's record of ${fmt(N.bins)} bins of 0.5 ns, ${us(N.duration, 0)} µs. The session numbers it by its block, batch.seq = ${N.block}, and the tagger's clock runs on from block 0, so this batch starts at bin ${fmt(N.batch_start)}. Bob hands it to read_tagger.`,
+    p: `The lab hands Bob's station one batch per block: the tagger's record of ${fmt(N.bins)} bins of 0.5 ns, ${us(N.duration, 0)} µs. The session numbers it by its block, batch.seq = ${N.block}. The record starts with its block, ${us(N.began, 0)} µs after lab time 0, at bin ${fmt(N.batch_start)}. Bob hands it to read_tagger.`,
     c: [["block", N.block], ["bins", fmt(N.bins)], ["first bin", fmt(N.batch_start)], ["clicks", total]] },
-  { m: "read_tagger", a: 5, b: 5, sc: "table", t: "Slots in the block",
+  { m: "read_tagger", a: 6, b: 6, sc: "table", t: "Slots in the block",
     p: `A COW slot is τ = 1/rate = 1 ns, two tagger bins. The block's ${us(N.duration, 0)} µs hold ${fmt(N.slots)} slots, ${fmt(N.pairs)} pairs.`,
     rows: [["duration", `${us(N.duration, 0)} µs`, "batch.duration"], ["p.slot", "1 ns", "τ = 1 / rate"], ["slots", fmt(N.slots), "round(duration / τ)", 1]] },
-  { m: "read_tagger", a: 6, b: 6, sc: "clock", t: "Where the block's first pulse sits",
-    p: `t0 is where the tagger stamps the center of the session's first pulse. The tagger's delay compensation puts it at 0, which stands in for the sync a bench runs once per session. Block ${N.block}'s first pulse is then at start = t0 + block·slots·τ = ${us(N.start, 0)} µs.`,
-    c: [["t0", "0"], ["start", `${us(N.start, 0)} µs`]] },
-  { m: "read_tagger", a: 7, b: 10, sc: "table", t: "Each channel on its own",
+  { m: "read_tagger", a: 7, b: 7, sc: "clock", t: "Stamps count from the block's start",
+    p: `A record starts with its block, so Bob counts the stamps from there: since batch.t0, ${us(N.began, 0)} µs. t0 is where the tagger then stamps the center of the block's first pulse. The tagger's delay compensation puts it at 0, which stands in for the sync a bench runs once per session.`,
+    c: [["batch.t0", `${us(N.began, 0)} µs`], ["t0", "0"]] },
+  { m: "read_tagger", a: 8, b: 11, sc: "table", t: "Each channel on its own",
     p: `Each channel goes through slot_clicks with its own stamps: D_T on the data line, D_M0 and D_M1 on the two ports of the delay-line interferometer. The walk follows D_T.`,
     rows: [["ch1", "D_T", `${CHS.ch1.k.length} stamps, data line`, 1], ["ch2", "D_M0", `${CHS.ch2.k.length} stamps, constructive port`], ["ch3", "D_M1", `${CHS.ch3.k.length} stamps, destructive port`]] },
   { m: "timestamps", a: 1, b: 5, sc: "stamps", t: "From bins to time stamps",
-    p: `The simulator keeps a click flag per bin. A real tagger gives only a time per click, and timestamps() turns the flags into those times: bin k's center, k/rate, plus the click's own time in its bin (fine). Counted since 0, the lab clock's zero, first is the batch's first bin and part is 0. The tagger's ${N.sub_bins} sub-bins put the photon where in the bin it arrived, and the detectors' ${jitterPs} ps of jitter blurs that. ${firstWords}, in bin ${fmt(K.bin)}: ${signed(K.fine)} ps from its center, stamped at ${us(K.t, 6)} µs.`,
+    p: `The simulator keeps a click flag per bin. A real tagger gives only a time per click, and timestamps() turns the flags into those times: bin k's center, k/rate, plus the click's own time in its bin (fine). Counted since the batch's start, its first bin is bin 0. The tagger's ${N.sub_bins} sub-bins put the photon where in the bin it arrived, and the detectors' ${jitterPs} ps of jitter blurs that. ${firstWords}, in bin ${fmt(K.bin)}: ${signed(K.fine)} ps from its center, stamped at ${us(K.t, 6)} µs.`,
     c: [["bin", fmt(K.bin)], ["fine", `${signed(K.fine)} ps`], ["t", `${us(K.t, 6)} µs`]] },
   { m: "slot_clicks", a: 7, b: 7, sc: "slot", t: "The click window",
     p: `A slot is two symbols of Alice's modulator, the pulse (or vacuum) and then dark. Bob keeps the half with the pulse: in fold's frame, with φ measured from the slot's center, that is −τ/2 ≤ φ < 0. The window drops half of the dark counts and of the modulator's leak. The photons of a pulse arrive anywhere in its half, and the detectors' ${jitterPs} ps of jitter stamps a few of them beyond its edges, out of the window.`,
     c: [["window", `${minus(WIN[0])} ≤ φ < ${minus(WIN[1])} ps`], ["jitter", `${jitterPs} ps FWHM`]] },
   { m: "slot_clicks", a: 8, b: 8, sc: "refs", t: "Slot 0's center is start + τ/4",
     p: `start is the center of the block's first pulse, and the pulse fills the first half of its slot. The slot runs from τ/4 before start to 3τ/4 after it, so its center is a quarter slot after start. Measured from the slot's leading edge, the same point is τ/2: the three axes measure one slot from three places.`,
-    c: [["start", `${us(N.start, 0)} µs`], ["start + τ/4", `${us(N.fold_t0, 5)} µs`]] },
+    c: [["start", "0"], ["start + τ/4", `${(N.fold_t0 * 1e9).toFixed(2)} ns`]] },
   { m: "carving", a: 4, b: 5, sc: "carve", t: "Alice's side: the pulse comes first",
     p: `Alice's modulator runs at twice the pulse rate, and carving() writes each slot as (pulse or dark, dark). Pair ${K.pair} is ${K.sent}, so slot ${2 * K.pair} is ${slotWords(2 * K.pair)} and slot ${2 * K.pair + 1} is ${slotWords(2 * K.pair + 1)}.`,
     c: [["symbols", "2 per slot"], ["AWG", `${N.awg_rate / 1e9} GS/s`]] },
@@ -306,7 +306,7 @@ const S = [
     c: [["symbol k", "k/f ± 1/(2f)"], ["bin k", "k/rate ± 1/(2 rate)"]] },
   { m: "clicked_slots", a: 7, b: 7, sc: "table", t: "Fold onto the slots",
     p: `clicked_slots folds the stamps onto slots centered on t0 + n·period, with t0 = start + τ/4 and a period of one slot.`,
-    rows: [["t0", `${us(N.fold_t0, 5)} µs`, "start + τ/4", 1], ["period", "1 ns", "τ"], ["slots", `0 … ${fmt(N.slots - 1)}`, "this block"], ["window", `(${minus(WIN[0])}, ${minus(WIN[1])}) ps`, "lo ≤ φ < hi"]] },
+    rows: [["t0", `${(N.fold_t0 * 1e9).toFixed(2)} ns`, "start + τ/4", 1], ["period", "1 ns", "τ"], ["slots", `0 … ${fmt(N.slots - 1)}`, "this block"], ["window", `(${minus(WIN[0])}, ${minus(WIN[1])}) ps`, "lo ≤ φ < hi"]] },
   { m: "fold", a: 3, b: 3, sc: "xaxis", t: "Count slots from slot 0's center",
     p: `x = (t − t0)/τ puts slot n's center at x = n. For the D_T stamp the walk follows, x = (${us(K.t, 6)} − ${us(N.fold_t0, 5)}) µs / 1 ns = ${K.x.toFixed(2)}.`,
     c: [["t", `${us(K.t, 6)} µs`], ["x", K.x.toFixed(2)]] },
@@ -416,7 +416,7 @@ const scenes = {
     });
   },
   batch(t) {
-    const s0 = N.start * 1e6, s1 = s0 + N.duration * 1e6;
+    const s0 = N.began * 1e6, s1 = s0 + N.duration * 1e6;
     const f = frame({ x: [0, s1], y: [0, 4], nx: 8, ny: 4, xt: ticks([0, s1 / 4, s1 / 2, 3 * s1 / 4, s1], (v) => `${v}`), title: "THE TAGGER'S CLOCK [µs]", right: `bins ${fmt(N.batch_start)}–${fmt(N.batch_start + N.bins - 1)}` });
     const e = ease(t), col = CHC();
     band(f, 0, s0, rgba(C.c4, 0.10));
@@ -430,21 +430,20 @@ const scenes = {
     });
   },
   clock(t) {
-    const s0 = N.start * 1e6, s1 = s0 + N.duration * 1e6;
+    const s0 = N.began * 1e6, s1 = s0 + N.duration * 1e6;
     const f = frame({ x: [-2, s1 + 2], y: [0, 3], nx: 11, ny: 3, xt: ticks([0, s0, s1], (v) => `${v}`), title: "THE TAGGER'S CLOCK [µs]", right: "" });
     const e = ease(t);
     band(f, 0, s0, rgba(C.c4, 0.10), 0.2, 1.2); label("block 0", f.X(s0 / 2), f.Y(0.7), C.c4, "center");
     band(f, s0, s1, rgba(C.tr, 0.18), 0.2, 1.2); label(`block ${N.block}`, f.X((s0 + s1) / 2), f.Y(0.7), C.strong, "center", sz(), 600);
-    vline(f, 0, C.c3, [5, 4], "t0 = 0");
+    vline(f, 0, C.c3, [5, 4], "lab time 0");
     if (e > 0.02) arrow(f, 0, s0 * e, 2.0, C.c5);
-    label(`${N.block} × ${fmt(N.slots)} × 1 ns`, f.X(s0 / 2), f.Y(2.4), C.c5, "center");
-    if (e > 0.9) vline(f, s0, C.tr, [], "start");
+    label(`batch.t0 = ${us(N.began, 0)} µs`, f.X(s0 / 2), f.Y(2.4), C.c5, "center");
+    if (e > 0.9) vline(f, s0, C.tr, [], "t0 = 0");
   },
   stamps(t) {
-    const bs = N.batch_start, kb = K.bin;
-    const ns = (b) => (b - bs) / N.bin_rate * 1e9;  // ns after start
-    const f = frame({ x: [ns(kb - 4.5), ns(kb + 5.5)], y: [0, 4], nx: 10, ny: 4, xt: ticks([kb - 4, kb - 2, kb, kb + 2, kb + 4].map(ns), (v) => v.toFixed(1)), title: "D_T BINS [ns after start]", right: "t = k / 2 GHz" });
-    const e = ease(t), hits = new Set(CHS.ch1.k.map((k) => k + bs));
+    const kb = K.bin, ns = (b) => b / N.bin_rate * 1e9;  // ns after the block's start
+    const f = frame({ x: [ns(kb - 4.5), ns(kb + 5.5)], y: [0, 4], nx: 10, ny: 4, xt: ticks([kb - 4, kb - 2, kb, kb + 2, kb + 4].map(ns), (v) => v.toFixed(1)), title: "D_T BINS [ns after the block's start]", right: "t = k / 2 GHz" });
+    const e = ease(t), hits = new Set(CHS.ch1.k);
     for (let b = kb - 4; b <= kb + 5; b++) {
       band(f, ns(b - 0.5), ns(b + 0.5), rgba(b % 2 ? C.c2 : C.c5, 0.07), 2.4, 3.6);
       label(hits.has(b) ? "1" : "0", f.X(ns(b)), f.Y(3.0), hits.has(b) ? C.tr : C.c4, "center", sz() + 1, 600);
@@ -553,7 +552,7 @@ const scenes = {
     const e = ease(t), col = CHC();
     for (let n = lo + 1; n < hi; n++) tick(f, n, 1.25, 1.75, C.c4, 2);
     label("centers", f.L - 7, f.Y(1.5), C.text, "right");
-    for (const ch of ALL) CHS[ch].k.forEach((k) => { const x = xOf(k); if (x > lo && x < hi && !(ch === "ch1" && k + N.batch_start === K.bin)) tick(f, x, 0.9, 2.3, rgba(col[ch], 0.5), 2); });
+    for (const ch of ALL) CHS[ch].k.forEach((k) => { const x = xOf(k); if (x > lo && x < hi && !(ch === "ch1" && k === K.bin)) tick(f, x, 0.9, 2.3, rgba(col[ch], 0.5), 2); });
     const xs = hi - (hi - K.x) * e;
     tick(f, xs, 0.9, 2.3, C.tr, 3);
     label(`D_T: x = ${K.x.toFixed(2)}`, f.X(xs), f.Y(2.6), C.tr, "center", sz(), 600);

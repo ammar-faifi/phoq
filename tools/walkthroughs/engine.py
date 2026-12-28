@@ -15,6 +15,7 @@ import cmath
 import importlib
 import inspect
 import math
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
@@ -23,6 +24,7 @@ from scipy.signal import lfilter
 from phoq import engine as E
 from phoq import instruments as I
 from phoq.environment import ROOM_RANGE
+from phoq.labtime import LabTimes
 from phoq.loading import import_source
 from phoq.passive import _span
 from phoq.runner import instruments_of
@@ -263,10 +265,11 @@ def capture() -> dict:
     bins = osc._bins(inputs, n, dt)
     k, dts = bins.size, bins[0]
     assert np.all(bins == dts), "the page says equal bins"
-    # sync, but CW light has no clock: a random start, untriggered
-    assert osc.trigger == "sync" and ld.period is None
-    t_trig = rng.uniform(0, 1e-3)
-    t0 = t_trig + osc.h_position - I.PRE_DIV * osc.timebase
+    # sync, but CW light has no clock: the sweep starts at the lab clock, untriggered
+    assert osc.trigger == "sync" and ld.period is None and not osc.h_position
+    half = I.PRE_DIV * osc.timebase
+    t0 = LabTimes(osc.next_start() + Fraction(half), 0.0) - half
+    assert float(t0) == clock
     settle = [pd.settle_time, 6 / (2 * math.pi * osc.bandwidth)]
     ahead = I._warm_up(max(settle), dts)
     warm = ahead.size
@@ -277,9 +280,9 @@ def capture() -> dict:
     gens = E.driving_generators(net, [pd])
     for gen in gens:
         gen.start(rng)
-    # _room_motion(): the record's first sample at the lab clock
-    warming = room.temperatures_at(setup.clock + (t - t[0])) - net.room
-    assert np.array_equal(warming, E._room_motion(net, [pd], t, {}))
+    # _room_motion(): the grid's times are lab times
+    warming = room.temperatures_at(t) - net.room
+    assert np.array_equal(warming, E._room_motion(net, [pd], t))
     assert warming[-1] > 0, "the page's text wants the room warming over the record"
     slide = np.array([path.delay_per_kelvin])[:, None] * warming
     delays = np.array([path.delay])
@@ -314,11 +317,12 @@ def capture() -> dict:
         ref[pd][ld.wavelength], field
     ), "replay differs from synthesize()"
     fields = {ld.wavelength: field}
-    # the slide against the resolution of the emission times themselves
-    still = t[None, :] - delays[:, None]
-    moved_emits = int(np.count_nonzero(emit != still))
+    # the slide against the rounding of the emission times, which LabTimes counts from
+    # the middle of the screen
+    still = (t[None, :] - delays[:, None]).after
+    moved_emits = int(np.count_nonzero(emit.after != still))
     # in units of the spacing of float64 numbers there
-    moved_ulps = float(np.max(np.abs(emit - still) / np.spacing(np.abs(still))))
+    moved_ulps = float(np.max(np.abs(emit.after - still) / np.spacing(np.abs(still))))
     assert moved_emits > 0, "the page says the slide moves emission times"
 
     # Photodiode.detect(fields, dts, rng, t.size)
@@ -445,7 +449,7 @@ def capture() -> dict:
             "dts": dts,
             "warm": warm,
             "nsim": nsim,
-            "t0": t0,
+            "t0": float(t0),
             "timebase": osc.timebase,
             "scope_bw": osc.bandwidth,
             "envelope": float(env[0, 0]),
@@ -518,7 +522,7 @@ def capture() -> dict:
             "mod_per_k": slope_im,
             "record": span_t,
             "motion_end": float(warming[-1]),
-            "rate": float(warming[-1]) / span_t,
+            "rate": float(warming[-1] - warming[0]) / span_t,
             "slide_max": float(np.max(np.abs(slide))),
             "carrier_max": float(
                 2 * math.pi * (C0 / ld.wavelength) * np.max(np.abs(slide))
@@ -530,7 +534,8 @@ def capture() -> dict:
             "periods": periods,
             "behind": behind,
             "fit_err": fit_err,
-            "t_step": float(np.spacing(np.min(np.abs(emit)))),
+            "t_step": float(np.spacing(np.min(np.abs(emit.after)))),
+            "clock_step": float(np.spacing(clock)),
         },
         "route": [
             {"port": c["port"], "w": c["w"], "delay": c["delay"], "mods": c["mods"]}

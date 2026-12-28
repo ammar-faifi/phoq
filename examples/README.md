@@ -39,10 +39,11 @@ protocol's `read_tagger` marks the slots holding a stamp whose phase φ falls in
 window (`phoq.timing.clicked_slots`). The stamps are still partly the simulator's. BB84, COW and
 MP-QKD leave their detectors' `timing_jitter` at 0, so a click is stamped at the center of its bin,
 or, where the tagger has sub-bins as COW's does, at the place in the bin where its photon arrived.
-COW with vacuum decoys uses the PDM-IR preset, whose 200 ps FWHM of jitter blurs each stamp. And the
-delay compensation puts Alice's first pulse at t₀ = 0 on the tagger's clock, so no station has to
-find t₀, which a bench does once per session from its clicks or a sync channel. The lab's Help (?)
-window walks through COW vacuum's reading line by line, under "Time stamps".
+COW with vacuum decoys uses the PDM-IR preset, whose 200 ps FWHM of jitter blurs each stamp. A
+tagger's record starts with its block, so a station counts the stamps from there, and the delay
+compensation puts the block's first pulse at t₀ = 0. So no station has to find t₀, which a bench
+does once per session from its clicks or a sync channel. The lab's Help (?) window walks through COW
+vacuum's reading line by line, under "Time stamps".
 
 ## Other examples
 

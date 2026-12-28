@@ -11,6 +11,7 @@ from scipy.signal import lfilter
 from phoq import Laser, Oscilloscope, Photodiode, Setup
 from phoq import instruments as I
 from phoq.engine import synthesize, trace
+from phoq.labtime import LabTimes
 
 SEED = 11
 REFS = {
@@ -91,7 +92,9 @@ def capture() -> dict:
     after = max(0, lead + n) if near else n - pre
     span = max(n, extra) if near else n
     total = before + span + after  # edge trigger
-    t0 = rng.uniform(0, 1e-3) + osc.h_position
+    began = osc.next_start()
+    assert began == 0 and near, "the page says the sweep starts at 0"
+    t0 = LabTimes(began, 0.0)
     settle = [d.settle_time for d in dets] + [6 / (2 * math.pi * osc.bandwidth)]
     ahead = I._warm_up(max(settle), dts)
     warm = ahead.size
@@ -110,7 +113,8 @@ def capture() -> dict:
     # what EDGE_SEARCH would still allow, had this stretch held no edge
     room = (I.EDGE_SEARCH - spent - warm) // k - n
     trig = before + int(hits[0]) + 1
-    start, t_trig = trig + lead, t_s[trig]
+    start, t_trig = trig + lead, t0 + trig * dt
+    ends = t0 + (start + n) * dt
     tt = t_s[start : start + n] - t_trig
     data_an = sig[start : start + n]
     data = osc._digitize(data_an, osc.ch1_scale, osc.ch1_offset)
@@ -144,6 +148,7 @@ def capture() -> dict:
     res = s2["OSC-1"].acquire(trace(s2), np.random.default_rng(SEED))
     assert res.triggered
     assert np.array_equal(res["ch1"].data, data), "replay differs from acquire()"
+    assert float(s2["OSC-1"].recorded_until) == float(ends)
     assert np.allclose(res.t, tt, rtol=0, atol=1e-18)
     assert res["ch1"].meas == meas
 
@@ -168,7 +173,8 @@ def capture() -> dict:
             "bandwidth": osc.bandwidth,
             "settle": settle,
             "warm": warm,
-            "t0": t0,
+            "t0": float(t0),
+            "ends": float(ends),
             "nsim": int(t_sim.size),
             "pre": pre,
             "lead": lead,

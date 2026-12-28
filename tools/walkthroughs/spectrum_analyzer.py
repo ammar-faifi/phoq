@@ -12,6 +12,7 @@ from scipy.signal import resample_poly
 
 from phoq import instruments as I
 from phoq.engine import synthesize, trace
+from phoq.labtime import LabTimes
 
 ROOT = Path(__file__).resolve().parents[2]
 SEED = 7
@@ -57,7 +58,9 @@ def capture() -> dict:
     dts = 1.0 / (fs * I.DECIMATE)
     settle = d.settle_time
     ahead = I._warm_up(settle, dts, fine=50_000)
-    warm, t0 = ahead.size, rng.uniform(0, 1e-3)
+    began, warm = esa.next_start(), ahead.size
+    assert began == 0, "the page says the sweep starts at 0"
+    t0 = LabTimes(began, -pad / fs)
     grid = (total + 2 * pad) * I.DECIMATE, dts, np.array([dts]), ahead
     t, width, _ = I._time_grid(t0, *grid)
     assert width == dts, "the page says one width for all"
@@ -134,7 +137,7 @@ def capture() -> dict:
             "decimate": I.DECIMATE,
             "settle": settle,
             "warm": warm,
-            "t0": t0,
+            "t0": float(t0),
             "nfine": int(t.size),
             "dc": dc,
             "danl_dbm_hz": esa.noise_floor,

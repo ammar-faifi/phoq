@@ -11,7 +11,7 @@ from fractions import Fraction
 import numpy as np
 from scipy.signal import resample_poly
 
-from .core import Component, Param
+from .core import Component, Param, Recorder
 from .detectors import (
     BalancedPhotodetector,
     ClickOutput,
@@ -69,12 +69,6 @@ CH_COLORS = ("#facc15", "#22d3ee", "#f472b6", "#4ade80")
 
 def _ceil125(x: float, table=SCALES) -> float:
     return next((v for v in table if v >= x), table[-1])
-
-
-def _start(rng, period: float | None = None):
-    """When a record starts [s]: with one of the first 1000 pulses of a laser with that
-    ``period``, or anywhere in the first millisecond."""
-    return rng.integers(0, 1000) * period if period else rng.uniform(0, 1e-3)
 
 
 def _warm_up(settle: float, dts: float, fine: int = WARM_UP) -> np.ndarray:
@@ -311,6 +305,9 @@ class ScopeResult:
     adc_bits: int = 0
     """Vertical resolution; 0 = ideal."""
 
+    lab_time: float = 0.0
+    """The lab time that ``t`` counts from [s]: the trigger's, if there was one."""
+
     def __getitem__(self, ch: str) -> Trace:
         return self.channels[ch]
 
@@ -381,6 +378,7 @@ class ScopeResult:
 
         return {
             "instrument": self.instrument,
+            "lab_time": self.lab_time,
             "t0": float(self.t[0]),
             "dt": self.dt,
             "n": int(self.t.size),
@@ -423,7 +421,7 @@ def _for_display(data: np.ndarray, max_pts: int = 2000) -> np.ndarray:
     return out
 
 
-class Oscilloscope(Component):
+class Oscilloscope(Recorder, Component):
     """Four-channel digital oscilloscope. Connect detector outputs
     (``pd.rf``, ``spd.out``) to ch1…ch4."""
 
@@ -758,6 +756,10 @@ class Oscilloscope(Component):
         resolve the front-end bandwidth, ``_bins``), low-passed by the bandwidth, then
         point-sampled at the effective sample rate — so a rate below twice the signal
         bandwidth aliases, as on a real scope.
+
+        The scope looks at the bench from ``next_start()`` on. As on a real one, the
+        part of the screen before the trigger fills first, and only then does it take a
+        trigger.
         """
         inputs = {ch: src for ch, src in self._inputs().items() if src is not None}
         dets = self._detectors(inputs)
@@ -782,15 +784,19 @@ class Oscilloscope(Component):
         after = max(0, lead + n) if near else n - pre
         span = max(n, extra) if near else n
         total = before + span + after if edge else n  # 2n at H-pos 0
+        began, triggered = self.next_start(), False
         if self.trigger == "sync":
+            to_trigger = PRE_DIV * tb - self.h_position  # from the first sample
+            t_trig = began + Fraction(max(0.0, to_trigger))
             laser = _sync_laser(net, dets, self.trigger_source)
-            T = laser.period if laser else None
-            t_trig = _start(rng, T)
-            t0 = t_trig + self.h_position - PRE_DIV * tb
-            triggered = bool(T)
+            if laser and laser.period:  # the first pulse from there on
+                rate, triggered = Fraction(laser.rep_rate), True
+                t_trig = math.ceil(t_trig * rate) / rate
+            t_trig = LabTimes(t_trig, 0.0)
+            t0 = t_trig - to_trigger
         else:
-            t_trig = t0 = _start(rng) + self.h_position
-            triggered = False
+            # a record further before its edge than a stretch reaches fills first
+            t_trig = t0 = LabTimes(began, max(0, -lead - before) * dt if edge else 0.0)
         settle = [
             d.settle_time
             for d in dets
@@ -802,7 +808,7 @@ class Oscilloscope(Component):
             net, inputs, dets, t0, total, dt, bins, warm, rng, carry
         )
         t_s = t0 + np.arange(total) * dt
-        start = 0
+        start, end = 0, n
         if edge:
             src, lv = self.trigger_source or "ch1", self.trigger_level
             # points simulated, H-pos's extra aside
@@ -814,13 +820,15 @@ class Oscilloscope(Component):
                 if hits.size:
                     trig, triggered = before + int(hits[0]) + 1, True
                     start, t_trig = trig + lead, t0 + trig * dt
+                    end = start + n
                     break
-                # no edge yet: the scope waits on, through fresh signal from where
-                # this search stopped, twice as long each time, up to EDGE_SEARCH
+                end = span - 1  # where this search stopped
+                # no edge yet: the scope waits on, through fresh signal from there,
+                # twice as long each time, up to EDGE_SEARCH
                 room = (EDGE_SEARCH - spent - warm.size) // k - n
                 if room < n:
                     break
-                t_trig = t0 = t0 + (span - 1) * dt
+                t_trig = t0 = t0 + end * dt
                 span = min(2 * span, room)
                 total = before + span + after
                 signals = yield from self._simulate(
@@ -831,11 +839,12 @@ class Oscilloscope(Component):
             if triggered and not near:
                 # a stretch of its own, from H-pos after the trigger: noise is new,
                 # and a detector is no longer dead from the click that triggered
-                t0, start = t_trig + lead * dt, 0
+                t0, start, end = t_trig + lead * dt, 0, n
                 signals = yield from self._simulate(
                     net, inputs, dets, t0, n, dt, bins, warm, rng, carry
                 )
                 t_s = t0 + np.arange(n) * dt
+        self.recorded_until = t0.start + Fraction(t0.after + end * dt)
         tt = t_s[start : start + n] - t_trig  # time relative to the trigger
         channels = {}
         for i in range(1, 5):
@@ -877,6 +886,7 @@ class Oscilloscope(Component):
             fs,
             self.bandwidth,
             self.adc_bits,
+            float(t_trig),
         )
 
     # ---- single shot -----------------------------------------------------------------
@@ -965,13 +975,13 @@ class CounterResult:
     """One batch of time-tagger data: a click record per channel, ``slots`` bins at
     ``rate``.
 
-    ``start`` is the index of the first bin in the instrument's continuous time base, so
-    :meth:`timestamps` and :meth:`events` give absolute times that run on from batch to
-    batch. In ``float64`` (IEEE 754 double precision) they keep about 16 digits, so
-    after a day they are rounded to the nearest 15 ps. Counted ``since`` the batch's
-    ``t0``, or any other time near it, they are small numbers, whose rounding is
-    negligible. ``fine`` holds, for a channel whose detector jitters or whose bins are
-    split into sub-bins, each click's time from the center of its bin.
+    Bin k is centered on the lab time k / ``rate``, and ``start`` is the first bin's
+    number. So :meth:`timestamps` and :meth:`events` give lab times, less the delay that
+    the tagger compensates. In ``float64`` (IEEE 754 double precision) they keep about
+    16 digits, so after a day they are rounded to the nearest 15 ps. Counted ``since``
+    the batch's ``t0``, or any other time near it, they are small numbers, whose
+    rounding is negligible. ``fine`` holds, for a channel whose detector jitters or whose
+    bins are split into sub-bins, each click's time from the center of its bin.
     """
 
     instrument: str
@@ -982,7 +992,7 @@ class CounterResult:
 
     sources: dict[str, str | None]
     start: int = 0
-    """First bin index (continuous across batches)."""
+    """The first bin's number, counted from the lab clock's zero."""
 
     seq: int = 0
     """Batch number, set by the session streaming it."""
@@ -997,12 +1007,12 @@ class CounterResult:
 
     @property
     def t0(self) -> float:
-        """Absolute time of the first bin [s]."""
+        """Lab time of the first bin [s]."""
         return self.start / self.rate
 
     def timestamps(self, channel: str, since: float = 0.0) -> np.ndarray:
-        """Click times [s] on a channel, absolute or counted from the time ``since``
-        (bin k is centered on t = k / rate)."""
+        """Click times [s] on a channel: lab times, or counted from the lab time
+        ``since`` (bin k is centered on t = k / rate)."""
         first, part = divmod(self.start - Fraction(since) * Fraction(self.rate), 1)
         t = (first + np.flatnonzero(self.clicks[channel]) + float(part)) / self.rate
         return t + self.fine[channel] if channel in self.fine else t
@@ -1068,7 +1078,7 @@ class CounterResult:
         }
 
 
-class PhotonCounter(Component):
+class PhotonCounter(Recorder, Component):
     """Time tagger / counting module: one time bin per laser pulse, records every click.
 
     ``chN_delay`` is the input delay of channel N, added to its time stamps as in a
@@ -1154,44 +1164,49 @@ class PhotonCounter(Component):
         ]
 
     def __init__(self, name: str | None = None, **params):
-        self.position = 0
-        """Next bin index: acquisitions run on from one
-        another like a tagger's clock."""
-
-        self._blind = (0, {})
-        """(bin where the last record ended, dead bins each channel carries on)."""
+        self._blind = {}
+        """How many bins each channel's detector stayed dead after the last record."""
 
         super().__init__(name, **params)
 
-    def bin_time(self, net: Network) -> float:
-        """How long one bin lasts [s]: 1/``bin_rate``, or the sync laser's period."""
+    def record_time(self, net: Network) -> Fraction:
+        """How long a record of ``slots`` bins lasts [s]. A bin is 1/``bin_rate`` long,
+        or a period of the sync laser."""
         dets = [
             p.peer.component
             for p in self.ports.values()
             if p.peer is not None and isinstance(p.peer.component, SinglePhotonDetector)
         ]
         laser = _sync_laser(net, dets, self.sync_source)
-        return 1.0 / (self.bin_rate or (laser.rep_rate if laser else 1e6))
+        return self.slots / Fraction(
+            self.bin_rate or (laser.rep_rate if laser else 1e6)
+        )
 
     def resume(self, other: PhotonCounter) -> None:
-        """Go on from where ``other``, this time tagger on a copy of the bench, stopped:
-        its next bin and the dead time its detectors carry over."""
-        self.position, self._blind = other.position, other._blind
+        """Go on from where ``other``, this time tagger on a copy of the bench, stopped,
+        with the dead time its detectors carry over."""
+        self.recorded_until, self._blind = other.recorded_until, other._blind
+
+    def rewind(self) -> None:
+        super().rewind()
+        self._blind = {}
 
     def acquire(
-        self, net: Network, rng: np.random.Generator, start: int | None = None
+        self, net: Network, rng: np.random.Generator, at: Fraction | float | None = None
     ) -> CounterResult:
-        """Record ``slots`` bins. By default each call continues where the previous one
-        ended."""
+        """Record ``slots`` bins, the first being the one that the lab time ``at`` [s]
+        falls in, by default ``next_start()``: each call goes on where the last one
+        ended, unless the lab clock is past that."""
         inputs = {}
         for i in range(1, 5):
             peer = self.ports[f"ch{i}"].peer
             if peer is not None and isinstance(peer.component, SinglePhotonDetector):
                 inputs[f"ch{i}"] = peer.component
-        first = int(self.position if start is None else start)
-        self.position = first + self.slots
         laser = _sync_laser(net, list(inputs.values()), self.sync_source)
         rate = self.bin_rate or (laser.rep_rate if laser else 1e6)
+        at = self.next_start() if at is None else Fraction(at)
+        first = round(at * Fraction(rate))
+        began = first / Fraction(rate)
         dt = 1.0 / rate
         delay = {d: getattr(self, f"{ch}_delay") for ch, d in inputs.items()}
         shift = 0.0
@@ -1212,8 +1227,8 @@ class PhotonCounter(Component):
         # a click near the end of a chunk (or of the previous record, when this one
         # continues it) keeps its detector dead into the next: the dead time does not
         # restart at the cut
-        end, carried = self._blind
-        blind = {ch: carried.get(ch, 0) if first == end else 0 for ch in inputs}
+        carried = self._blind if began == self.recorded_until else {}
+        blind = {ch: carried.get(ch, 0) for ch in inputs}
         m = self.oversample
         step = max(1, self.chunk // m)
         carry = {}  # what moves on the bench runs on from chunk to chunk
@@ -1223,7 +1238,7 @@ class PhotonCounter(Component):
             t = shift + np.arange(a, b) * dt - dt / 2
             if m > 1:
                 t = (t[:, None] + np.arange(m) * (dt / m)).ravel()
-            t = LabTimes(Fraction(first) / Fraction(rate), t)  # from the first bin on
+            t = LabTimes(began, t)
             fields = synthesize(
                 net, set(inputs.values()), t, dt / m, rng, offsets, carry=carry
             )
@@ -1235,7 +1250,7 @@ class PhotonCounter(Component):
                     timing = timing or side_stream(rng)
                     fine[ch].append(d.click_offsets(fields[d], c, dt, timing, sub=m))
                 blind[ch] = d.blind_after(c, dt, blind[ch])
-        self._blind = (self.position, blind)
+        self.recorded_until, self._blind = (first + self.slots) / Fraction(rate), blind
         return CounterResult(
             self.name,
             rate,
@@ -1348,6 +1363,9 @@ class SpectrumResult:
 
     sweep_count: int = 1
     """Trace average: where the sweep counter stops."""
+
+    lab_time: float = 0.0
+    """The lab time at which the sweep began [s]; of several, the last one."""
 
     @property
     def averages(self) -> int:
@@ -1622,6 +1640,7 @@ class SpectrumResult:
             sum(r.dc_power for r in results) / k,
             first.units,
             first.attenuation,
+            lab_time=results[-1].lab_time,
         )
 
     def summary(self) -> str:
@@ -1706,6 +1725,7 @@ class SpectrumResult:
             "kind": "spectrum",
             "instrument": self.instrument,
             "source": self.source,
+            "lab_time": self.lab_time,
             "start": self.start,
             "stop": self.stop,
             "rbw": self.rbw,
@@ -1734,7 +1754,7 @@ class SpectrumResult:
         }
 
 
-class SpectrumAnalyzer(Component):
+class SpectrumAnalyzer(Recorder, Component):
     """RF (electrical) spectrum analyzer: the power in the resolution bandwidth against
     frequency, in dBm into an AC-coupled input of ``input_impedance``.
 
@@ -2022,6 +2042,11 @@ class SpectrumAnalyzer(Component):
         """Restart trace averaging and max hold."""
         self._trace, self._sweeps = None, 0
 
+    def rewind(self) -> None:
+        super().rewind()
+        self.clear_trace()
+        self._dc_power = 0.0
+
     def _offset(self, units: str) -> float:
         """dB from dBm in the RBW to ``units``, against the last sweep's DC (1 mW before
         there is one)."""
@@ -2122,9 +2147,10 @@ class SpectrumAnalyzer(Component):
         width = self._click_bins()[1]
         return _long_bins(self, self._spds(), width, "Use a wider RBW")
 
-    def _signal(self, net: Network, rng: np.random.Generator, fs: float, total: int):
-        """``total`` samples at ``fs`` of the input voltage across the analyzer's
-        input. A generator: with a single-photon detector it yields between pieces."""
+    def _signal(self, net: Network, rng: np.random.Generator, fs, total: int, began):
+        """``total`` samples at ``fs`` of the input voltage across the analyzer's input,
+        from the lab time ``began`` on. A generator: with a single-photon detector it
+        yields between pieces."""
         src = self._input()
         if src is None:
             return np.zeros(total)
@@ -2136,7 +2162,7 @@ class SpectrumAnalyzer(Component):
         )
         warm = _warm_up(settle, dts, fine=50_000)
         n = (total + 2 * pad) * DECIMATE
-        t0 = _start(rng)
+        t0 = LabTimes(began, -pad / fs)
         t, dts, at = _time_grid(t0, n, dts, np.array([dts]), warm)
         if isinstance(d, SinglePhotonDetector):
             k, width = self._click_bins()
@@ -2170,7 +2196,9 @@ class SpectrumAnalyzer(Component):
         fs, n, k, rbw = self.record()
         hop, R = n // 2, self.input_impedance
         total = n + (k - 1) * hop
-        v = yield from self._signal(net, rng, fs, total)
+        began = self.next_start()
+        v = yield from self._signal(net, rng, fs, total, began)
+        self.recorded_until = began + Fraction(total / fs)
         dc = float(v.mean())
         v = v - dc  # AC-coupled input: the DC photocurrent is blocked
         self._dc_power = dc**2 / R if dc**2 > v.var() else 0.0  # the dBc/Hz reference
@@ -2236,6 +2264,7 @@ class SpectrumAnalyzer(Component):
             self.input_attenuation(),
             self.trace,
             self.sweep_count,
+            float(began),
         )
 
     def _detect(self, f: np.ndarray, power: np.ndarray, fd: np.ndarray) -> np.ndarray:

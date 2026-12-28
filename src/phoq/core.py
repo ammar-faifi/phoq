@@ -25,6 +25,7 @@ import re
 import runpy
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from fractions import Fraction
 from functools import wraps
 from pathlib import Path
 from typing import Any, ClassVar, NamedTuple
@@ -569,6 +570,28 @@ class FiberConnectors:
     )
 
 
+class Recorder:
+    """Mixin for an instrument that records the bench over a stretch of lab time. Its
+    records follow one another: the next starts at the lab clock or, if that is later,
+    where the last one ended."""
+
+    recorded_until: Fraction | None = None
+    """The lab time at which its last record ended [s]; None before the first one and
+    after a rewind."""
+
+    def next_start(self) -> Fraction:
+        """The lab time at which its next record starts [s]."""
+        clock = Fraction(self.setup.clock if self.setup is not None else 0)
+        last = self.recorded_until
+        return clock if last is None else max(clock, last)
+
+    def rewind(self) -> None:
+        """Forget what it has recorded (:meth:`phoq.Setup.rewind`), so that its next
+        record starts at the lab clock. One that keeps more from record to record drops
+        that as well."""
+        self.recorded_until = None
+
+
 def _free_port(comp: Component, names: tuple[str, ...], kind: str) -> Port | None:
     for n in names:
         p = comp.ports.get(n)
@@ -628,8 +651,11 @@ class Setup:
         lab server's wall clock, or a protocol run's blocks."""
 
         self.clock_warning: str | None = None
-        """Why the lab clock may mislead, when it may: a protocol run whose time taggers
-        record different lengths per block."""
+        """Why the lab clock may mislead, when it may: a protocol run whose block period
+        does not fit its records."""
+
+        self.protocol_runs = False
+        """Whether a protocol run steps the lab clock, which nobody then rewinds."""
 
         self.room: Component | None = None
         """The :class:`~phoq.RoomTemperatureController`, if the setup has one."""
@@ -915,10 +941,12 @@ class Setup:
 
     # ---- running ---------------------------------------------------------------------
     def run(self, *instruments, seed: int | None = None):
-        """Acquire every instrument (or the given ones). Returns
-        :class:`~phoq.Results`."""
+        """Acquire every instrument (or the given ones), each from the lab clock on, also
+        if it has recorded beyond that: a run rewinds the bench first, and with a seed it
+        repeats. Returns :class:`~phoq.Results`."""
         from .runner import Runner
 
+        self.rewind(self.clock)
         return Runner(self, seed=seed if seed is not None else self.seed).run(
             *instruments
         )
@@ -956,19 +984,55 @@ class Setup:
         for fn in list(self._listeners):
             fn(event, component, param)
 
-    # ---- the room --------------------------------------------------------------------
+    # ---- the lab clock ---------------------------------------------------------------
     @property
     def clock(self) -> float:
-        """The lab's time [s]: when a room temperature that an AWG drives is read. A
-        script sets it; the lab server runs it with the wall clock, and a protocol run
-        steps it block by block. Each says so in ``clock_source``."""
+        """The bench's one time [s], the lab time: every record is a stretch of it. An
+        instrument's next record starts here or, if that is later, where its last one
+        ended, and a driven room is as warm as it is at that time. A script sets the
+        clock; the lab server runs it with the wall clock, and a protocol run steps it
+        block by block. Each says so in ``clock_source``. An instrument that has
+        recorded beyond a clock set back goes back with it."""
         return self._clock
 
     @clock.setter
     def clock(self, t: float) -> None:
-        self._clock = float(t)
-        self.clock_source, self.clock_warning = SCRIPT_CLOCK, None
+        self.set_clock(t, SCRIPT_CLOCK)
 
+    def set_clock(self, t: float, source: str, warning: str | None = None) -> None:
+        """Set the lab clock to ``t`` [s] and say where that time comes from
+        (``clock_source``, ``clock_warning``)."""
+        if t < self._clock:
+            self._forget_records()
+        self._clock = float(t)
+        self.clock_source, self.clock_warning = source, warning
+
+    def rewind(self, t: float = 0.0) -> None:
+        """Go back to the lab time ``t`` [s], to look at the same stretch of it again:
+        the lab clock reads ``t``, every instrument's next record starts there, and a
+        spectrum analyzer's averaged trace starts anew. It only goes back;
+        ``setup.clock = t`` goes forward. While a protocol runs, nobody can rewind."""
+        if self.protocol_runs:
+            raise RuntimeError(
+                f"{self.name}: a protocol run steps the lab clock; stop it to rewind"
+            )
+        ends = [c.recorded_until for c in self if isinstance(c, Recorder)]
+        latest = float(max([self._clock, *(end for end in ends if end is not None)]))
+        if t > latest:
+            raise ValueError(
+                f"{self.name} has run until {latest:g} s of lab time, not yet {t:g} s:"
+                " rewind(t) only goes back, setup.clock = t goes forward"
+            )
+        if t != self._clock:
+            self.clock = t
+        self._forget_records()
+
+    def _forget_records(self) -> None:
+        for c in self:
+            if isinstance(c, Recorder):
+                c.rewind()
+
+    # ---- the room --------------------------------------------------------------------
     def room_temperature(self) -> float:
         """The room's temperature [°C] at the lab clock: the
         :class:`~phoq.RoomTemperatureController`'s, or the reference temperature

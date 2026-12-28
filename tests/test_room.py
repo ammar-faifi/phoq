@@ -19,8 +19,8 @@ from phoq import (
     IntensityModulator,
     Laser,
     OpticalDelayLine,
-    PhotonCounter,
     Photodiode,
+    PhotonCounter,
     RoomTemperatureController,
     Runner,
     Setup,
@@ -373,20 +373,6 @@ def test_a_run_ends_with_the_lab_time_and_the_room_time(capsys):
     out = capsys.readouterr().out
     assert "lab time at the last block: 750 ms · 3 blocks × 250 ms block period" in out
     assert "RTC-1's room time: 00:12:30 · 1,000 × lab time" in out
-
-
-def test_taggers_recording_different_lengths_warn():
-    """Their streams part block by block, and the clock follows the longest record."""
-    setup = tagged(1000, 400)
-    with pytest.warns(RuntimeWarning, match="different lengths per block"):
-        record_block(setup, 2)
-    assert setup.clock == pytest.approx(2 * 1000 * 10e-9)
-    assert setup.clock_source == "2 blocks × 10 µs, CNT-1's stream"
-    texts = [w["text"] for w in report(setup)["warnings"]]
-    assert any("CNT-1 10 µs, CNT-2 4 µs" in t and "CNT-1's." in t for t in texts)
-    # with a block period no tagger sets the clock, so nothing to warn about
-    record_block(setup, 2, block_period=1e-3)
-    assert not any("different lengths" in w["text"] for w in report(setup)["warnings"])
 
 
 def test_the_room_stops_at_the_ends_of_its_range():

@@ -201,17 +201,16 @@ def calibrate_mu(setup: Setup, mu: float) -> dict[str, float]:
 
 
 # ---- Charlie's tagger ----------------------------------------------------------------
-def read_tagger(batch, block: int, p: MPQKDParams, t0: float = 0.0) -> dict:
-    """Charlie's reading of block ``block`` from his tagger's time stamps: per channel,
-    which of the block's rounds clicked. ``t0`` is where the tagger stamps the center of
-    the session's first pulses, Alice's and Bob's arriving together. Its delay
-    compensation puts that at zero, which stands in for the sync a bench runs once per
-    session."""
+def read_tagger(batch, p: MPQKDParams, t0: float = 0.0) -> dict:
+    """Charlie's reading of a block from his tagger's time stamps: per channel, which of
+    the block's rounds clicked. The stamps are counted from the start of the record,
+    which is the block's. ``t0`` is where the tagger stamps the center of the block's
+    first pulses, Alice's and Bob's arriving together. Its delay compensation puts that
+    at zero, which stands in for the sync a bench runs once per session."""
     rounds = round(batch.duration * p.rep_rate)
-    start = t0 + block * rounds / p.rep_rate
+    stamps = {ch: batch.timestamps(ch, since=batch.t0) for ch in batch.sources}
     return {
-        ch: clicked_slots(batch.timestamps(ch), start, 1 / p.rep_rate, rounds)
-        for ch in batch.sources
+        ch: clicked_slots(t, t0, 1 / p.rep_rate, rounds) for ch, t in stamps.items()
     }
 
 

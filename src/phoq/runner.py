@@ -55,8 +55,9 @@ class Sweep:
 
 
 class Runner:
-    """Runs a :class:`Setup` headlessly. One random generator per runner
-    (seed for repeatability)."""
+    """Runs a :class:`Setup` headlessly, with one random generator per runner (seed for
+    repeatability). Every acquisition of an instrument goes on where its last one ended,
+    or at the lab clock if that is later: a runner never rewinds the bench."""
 
     def __init__(self, setup: Setup, seed: int | None = None):
         self.setup = setup

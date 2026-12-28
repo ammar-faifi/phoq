@@ -834,6 +834,7 @@ def scope_adc(bits, scale, offset, size):
     Setup("adc") << fg.ch1 >> osc.ch1
     ideal = read(osc)["ch1"].data
     osc.adc_bits = bits
+    osc.setup.rewind()  # to the same stretch of the sine
     r = read(osc)
     bottom, top = (-4 - offset) * scale, (4 - offset) * scale
     step, codes = (top - bottom) / (2**bits - 1), r.codes("ch1")
@@ -1571,7 +1572,7 @@ def tagger_long_run(first_bin):
     """Up to a day into a run of 1 ns bins, time stamps keep their picoseconds."""
     cnt = PhotonCounter(slots=100_000, bin_rate=1e9)
     lit(1e8, timing_jitter=50e-12) >> cnt.ch1
-    r = cnt.acquire(trace(cnt.setup), np.random.default_rng(1), start=first_bin)
+    r = cnt.acquire(trace(cnt.setup), np.random.default_rng(1), at=first_bin / 1e9)
     stamps = r.timestamps("ch1")
     true = np.flatnonzero(r.clicks["ch1"]) / 1e9 + r.fine["ch1"]
     error = np.abs(stamps - stamps[0] - (true - true[0])).max()

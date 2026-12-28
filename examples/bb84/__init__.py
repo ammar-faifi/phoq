@@ -174,11 +174,10 @@ def run(
     p = p or BB84Params()
     setup = setup or build(p, pulses, eve=False)
     setup["TAGGER"].slots = BINS * pulses
+    setup.rewind()  # a session of its own, from lab time 0 on
     runner = Runner(setup, seed=seed)
     states = prepare(setup, p, pulses, runner.rng)
-    # the run is the session: Alice's first pulse is where the tagger's clock stands
-    t0 = setup["TAGGER"].position / setup["TAGGER"].bin_rate
-    clicked = read_tagger(runner.acquire("TAGGER"), 0, p, t0)
+    clicked = read_tagger(runner.acquire("TAGGER"), p)
     c0, c1 = clicked["ch1"], clicked["ch2"]
     idx = np.flatnonzero(c0 | c1)
     both = c0[idx] & c1[idx]

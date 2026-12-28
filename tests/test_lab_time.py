@@ -251,8 +251,8 @@ def test_a_time_tagger_reads_a_day_later_as_at_the_clocks_zero(oversample, chunk
     s.connect(s["SPD"].out, tagger.ch1)
     seen = []
     for day in (0, DAY):
-        rng, net = np.random.default_rng(4), trace(s)
-        runs = [tagger.acquire(net, rng, start=day * 10**9), tagger.acquire(net, rng)]
+        s.clock, rng, net = day, np.random.default_rng(4), trace(s)
+        runs = [tagger.acquire(net, rng) for _ in range(2)]
         assert [r.start for r in runs] == [day * 10**9, day * 10**9 + 30_000]
         seen.append([r.timestamps("ch1", since=day) for r in runs])
         assert np.array_equal(runs[1].events(day)["t"], np.sort(seen[-1][1]))
@@ -271,13 +271,6 @@ def test_time_stamps_count_from_any_time():
         want = [float(t - Fraction(since)) for t in exact]
         got = r.timestamps("ch1", since)
         assert np.allclose(got, want, rtol=1e-15, atol=1e-25)
-
-
-def start_at(monkeypatch, day) -> None:
-    """The scope's and the analyzer's records start ``day`` seconds later."""
-    real = ins._start
-    late = lambda rng, period=None: LabTimes(day, real(rng, period))  # noqa: E731
-    monkeypatch.setattr(ins, "_start", late)
 
 
 @pytest.mark.parametrize(
@@ -305,31 +298,22 @@ def test_a_scope_shows_a_day_later_what_it_shows_at_the_clocks_zero(
     if clicks:
         s.connect(s["SPD"].out, osc.ch2)
     seen = []
-    for day in (None, 0, DAY):
-        with monkeypatch.context() as patch:
-            if day is not None:
-                start_at(patch, day)
-            seen.append(osc.acquire(trace(s), np.random.default_rng(2)))
-    first, *others = seen
-    assert first.triggered == (trigger != "free") and np.ptp(first["ch1"].data) > 0
-    for other in others:
-        assert np.array_equal(first.t, other.t)
-        for ch in ("ch1", "ch3") + (("ch2",) if clicks else ()):
-            assert np.array_equal(first[ch].data, other[ch].data)
+    for s.clock in (0.0, float(DAY)):
+        seen.append(osc.acquire(trace(s), np.random.default_rng(2)))
+    now, then = seen
+    assert now.triggered == (trigger != "free") and np.ptp(now["ch1"].data) > 0
+    assert np.array_equal(now.t, then.t)
+    assert then.lab_time - DAY == pytest.approx(now.lab_time, abs=1e-11)
+    for ch in ("ch1", "ch3") + (("ch2",) if clicks else ()):
+        assert np.array_equal(now[ch].data, then[ch].data)
 
 
 @pytest.mark.parametrize("source", ["PD.rf", "SPD.out", "FG.ch2"])
-def test_an_analyzer_shows_a_day_later_what_it_shows_at_the_clocks_zero(
-    source, monkeypatch
-):
+def test_an_analyzer_shows_a_day_later_what_it_shows_at_the_clocks_zero(source):
     s = bench()
     esa = s.add(SpectrumAnalyzer("ESA", stop_freq=2e9, rbw=5e6))
     s.connect(s[source], esa.inp)
     seen = []
-    for day in (None, 0, DAY):
-        with monkeypatch.context() as patch:
-            if day is not None:
-                start_at(patch, day)
-            seen.append(esa.acquire(trace(s), np.random.default_rng(2)).level)
-    assert np.ptp(seen[0]) > 10
-    assert np.array_equal(seen[0], seen[1]) and np.array_equal(seen[0], seen[2])
+    for s.clock in (0.0, float(DAY)):
+        seen.append(esa.acquire(trace(s), np.random.default_rng(2)).level)
+    assert np.ptp(seen[0]) > 10 and np.array_equal(*seen)

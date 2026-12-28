@@ -46,6 +46,7 @@ import traceback
 import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from fractions import Fraction
 from multiprocessing.connection import Client, Listener
 from pathlib import Path
 from typing import Any, ClassVar
@@ -87,29 +88,47 @@ def running_counters(setup: Setup) -> list[PhotonCounter]:
     ]
 
 
-def _records(setup: Setup, net) -> tuple[dict[str, float], float, str]:
-    """How long each running time tagger records per block [s], the longest record,
-    and the taggers that record it."""
-    records = {c.name: c.slots * c.bin_time(net) for c in running_counters(setup)}
-    length = max(records.values(), default=0.0)
-    longest = _joined([n for n, r in records.items() if math.isclose(r, length)])
-    return records, length, longest
+def _record_length(setup: Setup, net) -> tuple[Fraction, str]:
+    """How long the running time taggers record per block [s], the longest if they
+    differ, and which of them do."""
+    records = {c.name: c.record_time(net) for c in running_counters(setup)}
+    length = max(records.values(), default=Fraction(0))
+    return length, _joined([n for n, r in records.items() if math.isclose(r, length)])
+
+
+def _block_step(period: float, length: Fraction, longest: str) -> tuple[Fraction, str]:
+    """How far apart the blocks start with a block ``period`` [s]: a whole number of
+    records of ``length``, to a thousandth of one. Or 0, and why the period can't be
+    kept."""
+    if not length:
+        return Fraction(period), ""
+    records = period / length
+    if round(records) and abs(records - round(records)) < 1e-3:
+        return round(records) * length, ""
+    record = fmt_si(length, "s")
+    if records < 1:
+        why = (
+            f"is shorter than {longest}'s record of {record}: the blocks would overlap"
+        )
+        return Fraction(0), f"{why} in time"
+    fit = [f"{float(n * length):.9g} s" for n in (int(records), int(records) + 1)]
+    return Fraction(0), (
+        f"is not a whole number of {longest}'s records of {record}. An AWG's pattern"
+        " repeats with every record, so a block would start in the middle of it: take"
+        f" {' or '.join(fit)}"
+    )
 
 
 def check_block_period(setup: Setup, block_period: float | None) -> None:
-    """Refuse a block period that is not a time > 0, or that is shorter than a time
-    tagger's record, since the blocks would then overlap in time."""
+    """Refuse a block period that is not a time > 0 or not a whole number of the time
+    taggers' records."""
     if block_period is None:
         return
     if not block_period > 0:
         raise ValueError(f"a block period is a time > 0 s, not {block_period!r}")
-    _, length, longest = _records(setup, trace(setup))
-    if block_period < length and not math.isclose(block_period, length):
-        raise ValueError(
-            f"a block period of {fmt_si(block_period, 's')} is shorter than"
-            f" {longest}'s record of {fmt_si(length, 's')}: the blocks would overlap"
-            " in time"
-        )
+    why = _block_step(block_period, *_record_length(setup, trace(setup)))[1]
+    if why:
+        raise ValueError(f"a block period of {fmt_si(block_period, 's')} {why}")
 
 
 # ---- messages on the classical channel -----------------------------------------------
@@ -703,10 +722,13 @@ class Experiment:
         check_block_period(setup, block_period)
         self.setup = setup
         self.block_period = block_period
-        """Time from one block's start to the next [s]. The lab clock steps by it, so a
-        room that an AWG drives also drifts through the dead time between records
-        (sifting, processing). None steps by the longest record: the time taggers'
-        stream, without gaps."""
+        """Time from one block's start to the next [s], a whole number of records. The
+        lab clock steps by it, so a room that an AWG drives also drifts through the dead
+        time between records (sifting, processing). None steps by the longest record:
+        the time taggers' stream, without gaps."""
+
+        self.begins = Fraction(0)
+        """The lab time at which the block being recorded starts [s]."""
 
         self.rng = np.random.default_rng(seed if seed is not None else setup.seed)
         self.lock = lock or threading.RLock()
@@ -808,7 +830,11 @@ class Experiment:
 
     # ---- lifecycle -------------------------------------------------------------------
     def start(self, timeout: float = 60.0) -> None:
-        with self.lock:  # the lab clock names its source before the first block
+        with self.lock:
+            if not (self.block or self.setup.protocol_runs):
+                self.setup.rewind()  # it begins at lab time 0, whatever came before
+            self.setup.protocol_runs = True
+            # the lab clock names its source before the first block
             self._set_clock(trace(self.setup))
         for w in self.workers:
             w.start()
@@ -821,6 +847,7 @@ class Experiment:
     def stop(self) -> None:
         for w in self.workers:
             w.stop()
+        self.setup.protocol_runs = False
 
     def counters(self) -> list[PhotonCounter]:
         return running_counters(self.setup)
@@ -962,9 +989,7 @@ class Experiment:
 
     def _acquire(self, net, counters) -> list[CounterResult]:
         """This block, as ``counters`` record it on the bench ``net`` was traced on."""
-        batches = [
-            cnt.acquire(net, self.rng, start=self.block * cnt.slots) for cnt in counters
-        ]
+        batches = [cnt.acquire(net, self.rng, at=self.begins) for cnt in counters]
         for res in batches:
             res.seq = self.block
         return batches
@@ -981,48 +1006,31 @@ class Experiment:
     def _set_clock(self, net) -> bool:
         """Set the lab clock to this block's start and say where it comes from; True
         when it moved."""
-        clock, source, warning = self._clock(net)
-        moved = clock != self.setup.clock
-        self.setup.clock = clock
-        self.setup.clock_source, self.setup.clock_warning = source, warning
+        before, (self.begins, source, warning) = self.setup.clock, self._clock(net)
+        self.setup.set_clock(self.begins, source, warning)
         room = self.setup.room
         if warning and room is not None and room.moving():
             warnings.warn(warning, RuntimeWarning, stacklevel=3)
-        return moved
+        return self.setup.clock != before
 
-    def _clock(self, net) -> tuple[float, str, str | None]:
-        """The lab clock at this block's start [s], where it comes from, and a warning
-        when it may mislead. Block k starts k block periods in or, without a period,
-        where the time taggers' stream left off: k times the longest record. A record
-        that outgrows the period during the run (an edit in the lab) sets the step
-        instead, since the blocks would otherwise overlap in time; so does the longest
-        of several time taggers that disagree on how long a block lasts."""
-        records, length, longest = _records(self.setup, net)
-        blocks = f"{self.block:,} block{'' if self.block == 1 else 's'}"
-        period = self.block_period
-        if period is not None and (period > length or math.isclose(period, length)):
-            source = f"{blocks} × {fmt_si(period, 's')} block period"
-            return self.block * period, source, None
-        if not records:
-            return 0.0, "no time tagger records, so it stays at 0", None
+    def _clock(self, net) -> tuple[Fraction, str, str | None]:
+        """The lab time at which this block starts [s], where it comes from, and a
+        warning when the block period can't be kept. Block k starts k block periods in
+        or, without a period, where the time taggers' stream left off: k times the
+        longest record. That also sets the step when an edit in the lab changes the
+        records so that the period no longer fits them."""
+        length, longest = _record_length(self.setup, net)
+        blocks, warning = f"{self.block:,} block{'' if self.block == 1 else 's'}", None
+        if self.block_period is not None:
+            period = fmt_si(self.block_period, "s")
+            step, why = _block_step(self.block_period, length, longest)
+            if step:
+                return self.block * step, f"{blocks} × {period} block period", None
+            warning = f"The block period of {period} {why}. The lab clock steps by the"
+            warning += " record instead."
+        if not length:
+            return length, "no time tagger records, so it stays at 0", None
         source = f"{blocks} × {fmt_si(length, 's')}, {longest}'s stream"
-        if period is not None:
-            return (
-                self.block * length,
-                source,
-                f"The block period, {fmt_si(period, 's')}, is shorter than {longest}'s"
-                f" record of {fmt_si(length, 's')}. The lab clock, which the room"
-                " drifts on, steps by the record instead, since blocks can't overlap"
-                " in time.",
-            )
-        if all(math.isclose(r, length) for r in records.values()):
-            return self.block * length, source, None
-        each = ", ".join(f"{n} {fmt_si(r, 's')}" for n, r in records.items())
-        warning = (
-            f"The time taggers record different lengths per block ({each}), so their"
-            " streams part block by block. The lab clock, which the room drifts on,"
-            f" follows the longest: {longest}'s."
-        )
         return self.block * length, source, warning
 
     def echo(self, stream=None) -> None:

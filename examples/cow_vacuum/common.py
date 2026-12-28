@@ -406,16 +406,17 @@ def slot_clicks(
     return clicked_slots(stamps, start + tau / 4, tau, slots, window)
 
 
-def read_tagger(batch, block: int, p: COWParams, t0: float = 0.0) -> dict:
-    """Bob's reading of block ``block`` from his tagger's time stamps: per channel, which
-    of the block's slots clicked. ``t0`` is where the tagger stamps the center of the
-    session's first pulse. Its delay compensation puts that at zero, which stands in for
-    the sync a bench runs once per session."""
+def read_tagger(batch, p: COWParams, t0: float = 0.0) -> dict:
+    """Bob's reading of a block from his tagger's time stamps: per channel, which of the
+    block's slots clicked. The stamps are counted from the start of the record, which is
+    the block's. ``t0`` is where the tagger stamps the center of the block's first pulse.
+    Its delay compensation puts that at zero, which stands in for the sync a bench runs
+    once per session."""
     slots = round(batch.duration / p.slot)
-    start = t0 + block * slots * p.slot
+    stamps = {ch: batch.timestamps(ch, since=batch.t0) for ch in (DT, DM0, DM1)}
     return {
-        ch: slot_clicks(batch.timestamps(ch), start, slots, p.slot, p.click_window)
-        for ch in (DT, DM0, DM1)
+        ch: slot_clicks(t, t0, slots, p.slot, p.click_window)
+        for ch, t in stamps.items()
     }
 
 
@@ -436,36 +437,40 @@ def veto_pairs(p: COWParams) -> tuple[int, int]:
 
 
 def blind_pairs(
-    batch, block: int, p: COWParams, until: int, t0: float = 0.0
-) -> tuple[np.ndarray, int]:
-    """Under ``all_open``, the pairs of block ``block`` that begin while one of Bob's
-    detectors may still be in its hold-off. Every click, read or not, drops the
-    ``veto_pairs(p)`` pairs after its own, from all of its time stamps folded as
-    ``read_tagger`` folds them. The click's own pair stays, since its hold-off begins
-    inside it, so a flag depends only on clicks before the pair, never on what Alice
-    sent in it. ``until`` is the pair, counted from the session's start, up to which the
-    blocks before drop pairs; a session starts at ``max(veto_pairs(p))``, because Bob
-    cannot see a click from before it. Returns (one flag per pair, ``until`` for the next
-    block); without the rule, no flag and ``until`` as it came."""
-    slots = round(batch.duration / p.slot)
-    pairs = slots // 2
+    batch, p: COWParams, seen: tuple[int, int] | None = None, t0: float = 0.0
+) -> tuple[np.ndarray, tuple[int, int] | None]:
+    """Under ``all_open``, the pairs of a block that begin while one of Bob's detectors
+    may still be in its hold-off. Every click, read or not, drops the ``veto_pairs(p)``
+    pairs after its own, from all of its time stamps folded as ``read_tagger`` folds
+    them. The click's own pair stays, since its hold-off begins inside it, so a flag
+    depends only on clicks before the pair, never on what Alice sent in it. ``seen`` is
+    what the call for the block before returned: the pair at which its record ended and
+    the one up to which its clicks drop pairs, both counted from lab time 0. A record
+    that does not go on where the last one ended, as a session's first, drops
+    ``max(veto_pairs(p))`` pairs at its start, because Bob cannot see a click from before
+    it. Returns (one flag per pair, ``seen`` for the next block); without the rule, no
+    flag and ``seen`` as it came."""
+    pairs = round(batch.duration / p.slot) // 2
     after_t, after_m = veto_pairs(p)
     if not after_m:
-        return np.zeros(pairs, dtype=bool), until
-    first = block * pairs
-    start = t0 + block * slots * p.slot + p.slot / 4
+        return np.zeros(pairs, dtype=bool), seen
+    first = round(batch.t0 / p.slot) // 2
+    ended, until = seen or (None, 0)
+    if first != ended:
+        until = first + max(after_t, after_m)
     # +1 where a click's run of dropped pairs begins, −1 after it ends
     marks = np.zeros(pairs + 1, dtype=np.int64)
     end = until
     for ch, after in ((DT, after_t), (DM0, after_m), (DM1, after_m)):
-        j = fold(batch.timestamps(ch), start, p.slot)[0] // 2
+        stamps = batch.timestamps(ch, since=batch.t0)
+        j = fold(stamps, t0 + p.slot / 4, p.slot)[0] // 2
         np.add.at(marks, np.clip(j + 1, 0, pairs), 1)
         np.add.at(marks, np.clip(j + 1 + after, 0, pairs), -1)
         if j.size:
             end = max(end, first + int(j.max()) + 1 + after)
     flags = np.cumsum(marks[:-1]) > 0
     flags[: max(0, min(pairs, until - first))] = True
-    return flags, end
+    return flags, (first + pairs, end)
 
 
 def without(clicked: dict, pairs: np.ndarray) -> dict:

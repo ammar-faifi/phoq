@@ -107,22 +107,26 @@ feed many acquisitions. Three callers drive the pipeline:
 - **`Runner`** (headless): `run()` traces once and acquires every instrument on that snapshot,
   together with `report()`; `acquire()`, `sweep()` and `average_spectrum()` build on it. One
   `numpy` generator per runner, seeded by `Setup(seed=…)` or `Runner(seed=…)`, makes runs
-  repeatable.
+  repeatable. `Setup.run()` makes a new one each time, after rewinding the bench (section 7).
 - **The lab server** (`phoq serve`): up to 15 times a second it traces, sends the `report`, and an
   oscilloscope frame per running scope. The frames keep a steady beat of 1/15 s; one that takes
   longer is followed by the next after 10 ms, in which edits get their turn. The lab's top bar shows
   the rate reached. A spectrum analyzer sweeps at most every max(0.2 s, 3 × its last sweep time),
-  and photon counters acquire once a second unless a protocol runs.
+  and photon counters acquire once a second unless a protocol runs. The lab clock runs with the wall
+  clock, and an instrument takes its next record once the clock has reached the end of the last one
+  (`is_over()`): a scope at 1 s/div shows a new sweep every 10 s, as on a bench. Any change to the
+  bench starts it again at once, at the lab clock. Beside a protocol, whose blocks take the lab far
+  longer than they last, nobody waits.
 - **`Experiment`** (protocols): per block of pulses, every party programs its generators
-  (`prepare`), the time tagger records the block with `acquire(start=block·slots)`, and the party
-  owning it receives the batch (`measure`). In the lab the frames go on meanwhile: a block is
-  computed in a thread of its own, on a copy of the bench as it stood when the block began
-  (`Setup.copy()`), so an edit shows in the frames at once and counts from the next block. With a
-  relay station each stage has its own copy, so there an edit counts from the next stage. Of what
-  the block leaves on the copy's parts, the time tagger gets back where its stream stopped and the
-  dead time its detectors carry over (`PhotonCounter.resume()`). A bench with a part that can't be
-  copied waits for its blocks, and a warning in the lab names the part. No block is prepared or
-  recorded while every time tagger on the bench is stopped or without a cable.
+  (`prepare`), the lab clock steps to the block's start, the time tagger records the block from
+  there (`acquire(at=…)`), and the party owning it receives the batch (`measure`). In the lab the
+  frames go on meanwhile: a block is computed in a thread of its own, on a copy of the bench as it
+  stood when the block began (`Setup.copy()`), so an edit shows in the frames at once and counts
+  from the next block. With a relay station each stage has its own copy, so there an edit counts
+  from the next stage. Of what the block leaves on the copy's parts, the time tagger gets back where
+  its stream stopped and the dead time its detectors carry over (`PhotonCounter.resume()`). A bench
+  with a part that can't be copied waits for its blocks, and a warning in the lab names the part. No
+  block is prepared or recorded while every time tagger on the bench is stopped or without a cable.
 
 ## 3. `trace()`: from components to paths
 
@@ -394,12 +398,11 @@ with every call of the record and keeps:
   another instrument has started them since for a record of its own;
 - **the lasers' phases:** each walk goes on from where the last call left it (`_phase()`). The random
   step in between comes from a stream of its own, so the clicks of a record in which no two lasers
-  interfere do not depend on it;
-- **the room:** the record's first sample sits at the lab clock, and the room's time runs from there
-  (`_room_motion()`), even if the lab clock moves on while the record is simulated.
+  interfere do not depend on it.
 
-A call without a `carry` is a record of its own. So is each stretch of a power meter's looks, but it
-says when in lab time it begins (`carry["start"]`), so that a moving room goes on through them.
+The room needs no `carry`. The grid's times are lab times, and the room is what it is then
+(`_room_motion()`), whoever asks. A call without a `carry` is a record of its own, and so is each
+stretch of a power meter's looks.
 
 **Why bin centers.** Phases and modulator voltages are evaluated at the bin center. Pulses and
 pattern symbols are centered on $k/f$; evaluating at bin starts would put many samples exactly on a
@@ -542,8 +545,18 @@ The scope and the analyzer also have `sweep(net, rng)`: the same work as a gener
 between the pieces of a long record and returns the result. `acquire()` runs it to its end, and the
 lab a little in every frame (section 6).
 
-Each acquisition draws fresh randomness: a new phase walk, new noise, new clicks. Two
-acquisitions are independent records, not consecutive pieces of one record.
+**When a record is taken.** The scope, the analyzer and the photon counter are `Recorder`s: a record
+starts at the lab clock (`Setup.clock`) or, if that is later, where that instrument's last record ended
+(`next_start()`, `recorded_until`). Pulses, patterns and the room are where they are at that time, so
+the records of one instrument follow one another, and two instruments that look at the same moment see
+the same pulses. Each result says when it was taken (`lab_time`, or `t0` for the counter).
+`Setup.rewind(t)` goes back to look again. A drive of your own that does something only near t = 0
+does it once, at lab time 0. An instrument of your own becomes a `Recorder` by inheriting from it
+(`phoq.core`) and setting `recorded_until` at the end of its `acquire()`.
+
+**Fresh randomness.** Each acquisition still draws its own: a new phase walk, new noise, new clicks.
+Two acquisitions are therefore independent, even if the second goes on where the first one ended. Only
+a photon counter's dead time carries over.
 
 ### Oscilloscope
 
@@ -564,19 +577,21 @@ acquisitions are independent records, not consecutive pieces of one record.
   8 divisions about the channel's offset; off the screen it reads the end code
   (`ScopeResult.codes`). At 0 the samples are exact.
 - **Trigger.** The trigger instant, $t = 0$, sits mid-screen at `h_position` 0 (`PRE_DIV` = 5
-  divisions of pre-trigger). *sync* puts it on a pulse of the laser feeding the inputs. *edge*
-  simulates twice the record and puts it at the first rising crossing of the level. With no
-  crossing there it waits on: fresh signal from where the search stopped, twice as
-  long each time, until the crossing comes or `EDGE_SEARCH` ($2^{18}$ simulated points: 15 to
-  26 µs of signal at the default settings, less at a higher bandwidth or sample rate) runs out,
-  which leaves the sweep untriggered. *free* starts anywhere. `h_position` moves the record from
-  the trigger instant, with *sync* and *edge*. With *edge*, every stretch searched is simulated as
-  [before | searched | after], long enough to hold the record wherever `h_position` puts it, so
-  the record belongs to the realization that triggered; that extra is left out of the wait's
-  count, and allowed up to another `EDGE_SEARCH` points. Further out, once the edge is found, the
-  record is simulated as a stretch of its own from `h_position` − 5 div after it. The generators, the
-  lasers' phases and the room run on to it (section 5), but its noise and the detectors' state are
-  new. Single shot (`arm()`, `single()`) keeps the first triggered record.
+  divisions of pre-trigger). From `next_start()` on, the screen up to the trigger fills first, as on
+  a real scope. *sync* then takes the next pulse of the laser feeding the inputs, at $k/f$. *edge*
+  simulates twice the record and takes the first rising crossing of the level. With no crossing
+  there it waits on: fresh signal from where the search stopped, twice as long each time, until the
+  crossing comes or `EDGE_SEARCH` ($2^{18}$ simulated points: 15 to 26 µs of signal at the default
+  settings, less at a higher bandwidth or sample rate) runs out, which leaves the sweep untriggered.
+  The next one goes on searching there or, if that is later, at the lab clock. *free* waits for
+  nothing. `h_position` moves the record from the trigger instant, with *sync* and *edge*. With
+  *edge*, every stretch searched is simulated as [before | searched | after], long enough to hold
+  the record wherever `h_position` puts it, so the record belongs to the realization that triggered;
+  that extra is left out of the wait's count, and allowed up to another `EDGE_SEARCH` points.
+  Further out, once the edge is found, the record is simulated as a stretch of its own from
+  `h_position` − 5 div after it. The generators, the lasers' phases and the room run on to it
+  (section 5), but its noise and the detectors' state are new. Single shot (`arm()`, `single()`)
+  keeps the first triggered record.
 - **Measurements.** Mean, extremes, peak-to-peak and RMS on every sample; frequency from hysteretic
   mid-level crossings, or from the FFT peak when the trace is coarsely sampled, if that peak makes
   two or more cycles in the record. A single pulse or edge reads none, as on a real scope; noise
@@ -593,10 +608,12 @@ acquisitions are independent records, not consecutive pieces of one record.
   then holds the light that arrived at its bin time minus `chN_delay` (a grid offset in
   `synthesize`), and `compensate_delay` uses the earliest time stamp, path delay plus channel
   delay. All channels are still synthesized in one call, so they share the phase walk.
-- **Continuous clock.** The instrument keeps a running bin index, so `timestamps()` keep counting
-  across acquisitions; a protocol sets `start` explicitly per block. In `float64` such times are
-  rounded to the nearest 15 ps after a day (section 5). `timestamps(ch, since=batch.t0)` counts from
-  the batch's start instead: small numbers, whose rounding is negligible.
+- **Lab time.** Bins are numbered from the lab clock's zero, bin $k$ at $k$ over the bin rate, and
+  `timestamps()` are lab times, less the delay that `compensate_delay` takes off. A record starts with
+  the bin that `next_start()` falls in, and a protocol's block with the bin of the block's start. In
+  `float64` such times are rounded to the nearest 15 ps after a day (section 5).
+  `timestamps(ch, since=batch.t0)` counts from the batch's start instead: small numbers, whose
+  rounding is negligible.
 - **Sub-bins.** With `oversample` = $m$ the light is synthesized on $m$ sub-bins per bin and their
   photons are added before the click is drawn. A single bin averages each path's envelope over the
   whole bin, so two pulses that miss each other inside it (a delay-line interferometer set δ off)

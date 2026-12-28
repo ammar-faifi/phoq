@@ -199,19 +199,16 @@ def eavesdrop(
     p: COWParams,
     attack: np.ndarray,
     inconclusive: str = "empty",
-    block: int = 0,
-    t0: float = 0.0,
 ) -> dict:
     """One block of Eve's, as ``eve.py`` runs it: switch the attacked bits into her
     detector, record her tagger, re-prepare what she saw and program her transmitter
-    before Bob records. ``block`` and ``t0`` place her record on Alice's slots, as in
-    ``read_tagger``.
+    before Bob records.
     """
     sw, im, awg = setup["EVE-SW"], setup["EVE-TX-IM"], setup["EVE-AWG"]
     awg.set_pattern("ch2", sw.voltage_for(np.repeat(attack, 2)), p.rate)
     # dark while she listens
     awg.set_pattern("ch1", [float(im.voltage_for(0.0))], 2 * p.rate)
-    d = read_tagger(runner.acquire("EVE-TAGGER"), block, p, t0)["ch1"]
+    d = read_tagger(runner.acquire("EVE-TAGGER"), p)["ch1"]
     c0, c1 = d[0::2], d[1::2]
     occ = occupied(intercept(c0, c1, attack, inconclusive))
     clicks = int(np.count_nonzero(c0 & attack) + np.count_nonzero(c1 & attack))
@@ -240,26 +237,19 @@ def run(
     """
     p = p or COWParams()
     setup = setup or build(p, slots, eve=eve is not None)
+    setup.rewind()  # a session of its own, from lab time 0 on
     runner = Runner(setup, seed=seed)
     im, awg, tagger = setup["ALICE-IM"], setup["ALICE-AWG"], setup["TAGGER"]
     tally, alice_key, bob_key = Tally(), [], []
     seen = dict(bits=0, attacked=0, clicks=0)
-    # the run is the session: Alice's first pulse is where each tagger's clock stands
-    t0 = {
-        name: setup[name].position / setup[name].bin_rate
-        for name in ("TAGGER", "EVE-TAGGER")
-        if name in setup
-    }
-    for block in range(blocks):
+    for _ in range(blocks):
         kind = draw(runner.rng, tagger.slots // 2, p)
         awg.set_pattern("ch1", im.voltage_for(carving(occupied(kind))), 2 * p.rate)
         if eve is not None:
             attack = runner.rng.random(kind.size) < eve
-            got = eavesdrop(
-                setup, runner, p, attack, inconclusive, block, t0["EVE-TAGGER"]
-            )
+            got = eavesdrop(setup, runner, p, attack, inconclusive)
             seen = {k: seen[k] + got[k] for k in seen} | dict(mu_e=got["mu_e"])
-        clicked = read_tagger(runner.acquire("TAGGER"), block, p, t0["TAGGER"])
+        clicked = read_tagger(runner.acquire("TAGGER"), p)
         idx, bits, doubles = decode(clicked[DB], runner.rng)
         sent = kind[idx]
         decoy = sent == DECOY

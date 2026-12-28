@@ -18,6 +18,7 @@ import types
 import weakref
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from fractions import Fraction
 from multiprocessing.connection import Client, Listener
 from pathlib import Path
 
@@ -38,6 +39,7 @@ from phoq import (
     Photodiode,
     PhotonCounter,
     RoomTemperatureController,
+    Runner,
     Setup,
     SinglePhotonDetector,
     parties,
@@ -221,12 +223,14 @@ def test_a_copy_keeps_what_the_parts_hold():
     setup.run()
     setup["OSC-1"].held = held = setup.run()["OSC-1"]
     setup.clock = 12.5
+    Runner(setup).acquire("CNT-1")
     twin = check_independent(setup)
     assert (twin.clock, twin.room) == (12.5, twin["RTC-1"])
     assert twin.room_temperature() == setup.room_temperature() == 30.0
     mine, its = awg.patterns["ch1"], twin["AWG-1"].patterns["ch1"]
     assert np.array_equal(mine, its) and mine is not its
-    assert twin["CNT-1"].position == setup["CNT-1"].position == 40_000
+    ends = [s["CNT-1"].recorded_until for s in (setup, twin)]
+    assert ends[0] == ends[1] == Fraction(12.5) + Fraction(20_000, 10**8)
     assert np.array_equal(twin["OSC-1"].held["ch1"].data, held["ch1"].data)
     assert twin["SW-1"].drivers() == [(twin["AWG-1"], "ch1")]
     # the same light, and the same random numbers, give the same record
@@ -287,8 +291,8 @@ def test_a_block_beside_the_lab_is_the_block_of_a_script():
         a, b = (r.poll()["CNT-1"] for r in runs)
         assert a.seq == k and a.fine["ch1"].size > 20 and same(a, b)
         assert script["CNT-1"]._blind == lab["CNT-1"]._blind
-        assert lab["CNT-1"].position == (k + 1) * 20_000
-    assert any(script["CNT-1"]._blind[1].values())
+        assert lab["CNT-1"].recorded_until == Fraction((k + 1) * 20_000, 10**8)
+    assert any(script["CNT-1"]._blind.values())
 
 
 def test_frames_and_edits_go_on_while_a_block_is_computed(monkeypatch):

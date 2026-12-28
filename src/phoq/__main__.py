@@ -19,16 +19,16 @@ BLOCK_PERIOD = {
     "metavar": "SECONDS",
     "help": (
         "time from one protocol block's start to the next, dead time included: the"
-        " lab clock that a room temperature drifts on steps by it (default: the time"
-        " taggers' record)"
+        " lab clock steps by it. It has to be a whole number of the time taggers'"
+        " records (default: one)"
     ),
 }
 """The ``--block-period`` option of ``phoq run`` and ``phoq serve``."""
 
 
 def _check_block_period(args, parties, setup: Setup, cmd: str) -> None:
-    """A --block-period needs parties, and a time no shorter than any time tagger's
-    record; anything else ends here with a one-line message."""
+    """A --block-period needs parties, and a whole number of the time taggers' records;
+    anything else ends here with a one-line message."""
     if args.block_period is None:
         return
     if not parties:

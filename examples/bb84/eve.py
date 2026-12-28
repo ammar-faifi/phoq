@@ -91,7 +91,7 @@ class Eve(Party):
         if st is None:
             return
         attack, basis = st["attack"], st["basis"]
-        clicked = common.read_tagger(batch, batch.seq, self.params)
+        clicked = common.read_tagger(batch, self.params)
         c0, c1 = clicked["ch1"], clicked["ch2"]
         idx = np.flatnonzero((c0 | c1) & attack)
         both = c0[idx] & c1[idx]

@@ -194,11 +194,10 @@ def run(
     p = p or MPQKDParams()
     setup = setup or build(p, rounds)
     setup["TAGGER"].slots = rounds
+    setup.rewind()  # a session of its own, from lab time 0 on
     runner = Runner(setup, seed=seed)
     states = prepare(setup, p, rounds, runner.rng)
-    # the run is the session: Alice's first pulse is where the tagger's clock stands
-    t0 = setup["TAGGER"].position / p.rep_rate
-    clicked = read_tagger(runner.acquire("TAGGER"), 0, p, t0)
+    clicked = read_tagger(runner.acquire("TAGGER"), p)
     left, right = clicked["ch1"], clicked["ch2"]
     C = left ^ right
     detector = np.where(left, DET_L, DET_R)

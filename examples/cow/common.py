@@ -522,17 +522,15 @@ def calibrate_eve(setup: Setup, p: COWParams) -> None:
 
 
 # ---- the data line and the monitoring line -------------------------------------------
-def read_tagger(batch, block: int, p: COWParams, t0: float = 0.0) -> dict:
-    """A station's reading of block ``block`` from its tagger's time stamps: per
-    channel, which of the block's slots clicked. ``t0`` is where the tagger stamps the
-    center of the session's first pulse. Its delay compensation puts that at zero, which
-    stands in for the sync a bench runs once per session."""
+def read_tagger(batch, p: COWParams, t0: float = 0.0) -> dict:
+    """A station's reading of a block from its tagger's time stamps: per channel, which
+    of the block's slots clicked. The stamps are counted from the start of the record,
+    which is the block's. ``t0`` is where the tagger stamps the center of the block's
+    first pulse. Its delay compensation puts that at zero, which stands in for the sync
+    a bench runs once per session."""
     slots = round(batch.duration / p.slot)
-    start = t0 + block * slots * p.slot
-    return {
-        ch: clicked_slots(batch.timestamps(ch), start, p.slot, slots)
-        for ch in batch.sources
-    }
+    stamps = {ch: batch.timestamps(ch, since=batch.t0) for ch in batch.sources}
+    return {ch: clicked_slots(t, t0, p.slot, slots) for ch, t in stamps.items()}
 
 
 def decode(

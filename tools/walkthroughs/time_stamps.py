@@ -45,32 +45,32 @@ def capture() -> dict:
     runner = Runner(setup, seed=SEED)
     im, awg, tagger, det = (setup[n] for n in ("ALICE-IM", "ALICE-AWG", "TAGGER", "DT"))
     # as run() does: Alice draws and sends a block, the tagger records it, Bob reads it
-    until = max(c.veto_pairs(p))
+    seen = None
     for block in range(BLOCK + 1):
         kind = c.draw(runner.rng, tagger.slots // c.BINS_PER_PAIR, p)
         awg.set_pattern("ch1", im.voltage_for(c.carving(c.occupied(kind))), 2 * p.rate)
         batch = runner.acquire("TAGGER")
         batch.seq = block  # the lab's session numbers each batch by its block
-        clicked = c.read_tagger(batch, batch.seq, p)
-        blind, until = c.blind_pairs(batch, batch.seq, p, until)
+        clicked = c.read_tagger(batch, p)
+        blind, seen = c.blind_pairs(batch, p, seen)
         state = copy.deepcopy(runner.rng.bit_generator.state)
         event, multi = c.events(c.without(clicked, blind), runner.rng)
 
     # no hold-off on this bench, so without() hands events() the reading as it is
     assert not blind.any()
 
-    # Bob.measure: read_tagger(batch, batch.seq, self.params), t0 = 0
-    t0 = 0.0
+    # Bob.measure: read_tagger(batch, self.params), t0 = 0
+    start = t0 = 0.0
     slots = round(batch.duration / p.slot)
-    start = t0 + batch.seq * slots * p.slot
     tau = p.slot
     flags, ch_data = {}, {}
     for ch in (c.DT, c.DM0, c.DM1):
-        # CounterResult.timestamps: the bin's center, plus each click's own time in it
+        # CounterResult.timestamps, since the batch's start: the bin's center, plus each
+        # click's own time in it
         k = np.flatnonzero(batch.clicks[ch])
-        t = (batch.start + k) / batch.rate
         fine = batch.fine[ch] if ch in batch.fine else np.zeros(k.size)
-        t = t + fine
+        t = k / batch.rate + fine
+        assert np.allclose(t, batch.timestamps(ch, since=batch.t0), rtol=0, atol=1e-18)
         # slot_clicks
         window = (-tau / 2, 0.0) if p.click_window else None
         t0_fold, period = start + tau / 4, tau
@@ -134,6 +134,7 @@ def capture() -> dict:
             "slots": slots,
             "pairs": int(event.size),
             "t0": t0,
+            "began": batch.t0,
             "start": start,
             "fold_t0": start + tau / 4,
             "window": [window[0], window[1]],
@@ -169,18 +170,15 @@ def capture() -> dict:
         "ch": ch_data,
         "worked": {
             "index": i0,
-            "bin": int(batch.start + first["k"][i0]),
+            "bin": first["k"][i0],
             "fine": first["fine"][i0],
-            "t": float((batch.start + first["k"][i0]) / batch.rate)
-            + first["fine"][i0] * 1e-12,
-            "x": float(
-                (
-                    (batch.start + first["k"][i0]) / batch.rate
-                    + first["fine"][i0] * 1e-12
-                    - (start + tau / 4)
-                )
-                / tau
-            ),
+            "t": first["k"][i0] / batch.rate + first["fine"][i0] * 1e-12,
+            "x": (
+                first["k"][i0] / batch.rate
+                + first["fine"][i0] * 1e-12
+                - (start + tau / 4)
+            )
+            / tau,
             "n": n0,
             "phi": first["phi"][i0],
             "pair": pair,

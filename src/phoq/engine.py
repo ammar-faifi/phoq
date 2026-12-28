@@ -263,7 +263,6 @@ class Averager:
                 np.full(looks, LOOK),
                 self.rng,
                 noise_bin=looks * setup.time_bin,
-                carry={"start": (LabTimes(self.at, 0.0), float(self.at))},
             )
             for d, fields in light.items():
                 for key, field_ in fields.items():
@@ -442,18 +441,15 @@ def _mark_room(setup: Setup, net: Network) -> None:
             )
 
 
-def _room_motion(net: Network, detectors, t: np.ndarray, carry: dict):
-    """How far the room is above the temperature the network was traced at [K], at
-    each time of ``t``: the record's first sample sits at the lab clock. ``carry`` keeps
-    the two together, for the clock may move on before the record's next call. None when
-    the room holds still over the record."""
+def _room_motion(net: Network, detectors, t: LabTimes):
+    """How far the room is above the temperature the network was traced at [K], at each
+    lab time of ``t``. None when the room holds still."""
     if net.room is None:
         return None
     setup = next(iter(detectors)).setup if detectors else None
     if setup is None or setup.room is None or not setup.room.moving():
         return None
-    first, clock = carry.setdefault("start", (t[:1], setup.clock))
-    return setup.room.temperatures_at(clock + (t - first)) - net.room
+    return setup.room.temperatures_at(t) - net.room
 
 
 def _sites(before: tuple | None, here: str, open_port: str | None = None) -> tuple:
@@ -506,18 +502,18 @@ def synthesize(
     """Complex fields [√W] per wavelength at each detector, bin-averaged over [t, t+dt);
     for a detector with several optical inputs (a balanced detector) keyed by
     (input port, wavelength). ``dt`` is the bins' width: one number, or one per bin.
-    ``t`` is an ordinary ``float64`` array of times or, to avoid its rounding late on
-    the lab clock, :class:`~phoq.labtime.LabTimes`.
+    ``t`` holds lab times: an ordinary ``float64`` array or, to avoid its rounding late
+    on the lab clock, :class:`~phoq.labtime.LabTimes`.
 
     ``offsets`` shifts a detector's bins to [t + offset, t + offset + dt)
     (a time tagger's channel delay). All detectors still share one phase walk per laser,
     so their fields stay correlated.
 
     A call is a record of its own: the generators that drive a modulator start, a
-    free-running one at a random point, each laser gets a new phase walk, and a moving
-    room is at the lab clock at ``t[0]``. For a record that takes several calls, pass
-    one ``carry``, a dict that starts empty, to all of them. It keeps what runs on from
-    each to the next: the generators (:func:`run_on`), the phases and the room.
+    free-running one at a random point, and each laser gets a new phase walk. For a
+    record that takes several calls, pass one ``carry``, a dict that starts empty, to
+    all of them. It keeps what runs on from each to the next: the generators
+    (:func:`run_on`) and the phases.
 
     ``noise_bin`` averages the lasers' intensity noise over bins of that length instead
     of ``dt``. White noise has no size without a bin, and clips in very short ones.
@@ -537,7 +533,7 @@ def synthesize(
     for gen in sorted(driving_generators(net, detectors), key=lambda gen: gen.name):
         run_on(gen, rng, carry)
     offsets = offsets or {}
-    warming = _room_motion(net, detectors, t, carry)
+    warming = _room_motion(net, detectors, t)
     for src, items in by_source.items():
         # what the room adds to each path's delay over the record: 0 if it holds still
         slide = (

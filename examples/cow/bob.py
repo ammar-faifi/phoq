@@ -57,7 +57,7 @@ class Bob(Party):
 
     # ---- physical layer --------------------------------------------------------------
     def measure(self, batch) -> None:
-        clicked = read_tagger(batch, batch.seq, self.params)
+        clicked = read_tagger(batch, self.params)
         idx, bits, doubles = decode(clicked[DB], self.rng)
         dm1, dm2 = (np.flatnonzero(clicked[ch]).astype(np.int32) for ch in (DM1, DM2))
         self.blocks[batch.seq] = dict(

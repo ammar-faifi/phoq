@@ -22,7 +22,7 @@ class Charlie(Party):
         print("relay up · announcing every round's click outcome to ALICE and BOB")
 
     def measure(self, batch) -> None:
-        clicked = read_tagger(batch, batch.seq, self.params)
+        clicked = read_tagger(batch, self.params)
         left, right = clicked["ch1"], clicked["ch2"]
         single = np.flatnonzero(left ^ right)  # exactly one detector clicked
         det = np.where(left[single], DET_L, DET_R).astype(np.int8)  # … and which one

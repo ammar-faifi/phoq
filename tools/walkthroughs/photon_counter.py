@@ -63,9 +63,11 @@ def capture() -> dict:
         peer = cnt.ports[f"ch{i}"].peer
         if peer is not None and isinstance(peer.component, SinglePhotonDetector):
             inputs[f"ch{i}"] = peer.component
-    first = cnt.position
     laser = I._sync_laser(net, list(inputs.values()), cnt.sync_source)
     rate = cnt.bin_rate or laser.rep_rate
+    first = round(cnt.next_start() * Fraction(rate))
+    assert first == 0, "the page says it starts at bin 0"
+    began = first / Fraction(rate)
     dt = 1.0 / rate
     delay = {d: getattr(cnt, f"{ch}_delay") for ch, d in inputs.items()}
     shift = min(t + delay[d] for d in inputs.values() for t in net.delays(d, laser))
@@ -83,7 +85,7 @@ def capture() -> dict:
     for a in range(0, cnt.slots, step):
         b = min(cnt.slots, a + step)
         t = shift + np.arange(a, b) * dt - dt / 2
-        t = LabTimes(Fraction(first) / Fraction(rate), t)
+        t = LabTimes(began, t)
         fields = synthesize(
             net, set(inputs.values()), t, dt / m, rng, offsets, carry=carry
         )
