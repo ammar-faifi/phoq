@@ -30,6 +30,7 @@ pass your own script that defines `setup`. To use another server, open the page 
 | `Del` | `setup.remove(...)` |
 | `Space` on a laser | toggles `enabled` |
 | AUTOSET / RUN | `Oscilloscope.autoset()` / the `running` parameter |
+| Trigger mode in the scope window | the `trigger_mode` parameter: Auto draws a sweep without a trigger too, Normal keeps the last triggered one until the next comes. While the scope waits its screen says WAIT, how much signal it has searched and how far it is behind the lab clock. The sweep on the screen follows the knobs all the same; where H-pos or the time base reaches past its record, the screen stays empty |
 | SINGLE | `Oscilloscope.arm()`: the scope waits for the first trigger, shows that one sweep and holds it (RUN resumes) |
 | BW / Sample in the scope window | the `bandwidth` and `sample_rate` parameters; the screen's status line shows the effective rate, bandwidth and record length |
 | Laptops (top bar) | one tab per laptop — a party's (`--protocol` / `--party`) or the lab PC (`--analysis`) — with its processes' output, status, read-outs and network counters, Stop / Restart (re-imports the script) / Clear; "Load script" attaches another file. Drag the drawer's top edge to resize it (remembered in this browser). Laptops sit on the shelf's lower board and open their tab when clicked |

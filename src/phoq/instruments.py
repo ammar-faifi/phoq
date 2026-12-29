@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import math
+import time
 from dataclasses import dataclass, field
 from fractions import Fraction
 
@@ -36,17 +37,17 @@ PRE_DIV = 5
 point sits mid-screen, and H-pos moves the screen from there."""
 
 EDGE_SEARCH = 2**18
-"""Most simulated points an edge-triggered sweep spends waiting for its edge, which
-bounds the time a sweep takes. Each stretch also holds a record's worth of signal around
-its search, so the signal searched depends on the settings: 15 to 26 µs at the default
-1 GHz, 5 GS/s, by time base, but as little as 2 µs at 8 GHz or 4 µs at 50 GS/s. An edge
-rarer than that leaves the sweep untriggered, and the lab's status reads Auto.
+"""Most simulated points that one sweep searches for its edge, some 25 ms of work behind
+a photodiode. Each stretch also holds a record's worth of signal around its search, so
+the signal searched depends on the settings: 15 to 26 µs at the default 1 GHz, 5 GS/s,
+by time base, but as little as 2 µs at 8 GHz or 4 µs at 50 GS/s. With no edge in it,
+Auto mode draws the sweep untriggered, and Normal mode searches on in the next one.
 
 It also bounds how far from its edge H-pos may take the record within one stretch of
 signal: as many simulated points again, 26 µs at the default settings up to 400 ns/div
 but about 5 µs at 8 GHz and 50 GS/s. Every stretch searched then holds that signal too,
-outside the wait's count, so a sweep may take up to about twice as long as an untriggered
-one at H-pos 0. Further out, the record is simulated on its own."""
+outside the search's count, so a sweep may take up to about twice as long as an
+untriggered one at H-pos 0. Further out, the record is simulated on its own."""
 
 FULL_GRID = 200_000
 """Most bins an oscilloscope record is simulated in when all are equally wide. Where that
@@ -105,20 +106,27 @@ def _finish(sweep):
             return end.value
 
 
-def _clicks(net, spds, t0, n, k, dt, rng, seen, carry, beside=()):
+def _clicks(net, spds, t0, n, k, dt, rng, seen, carry, beside=(), outputs=None):
     """``n`` samples of the click outputs of the single-photon detectors ``spds``, each
     of ``k`` time bins ``dt`` long, from ``t0`` on: what ``seen(d, v)`` makes of the
     voltages ``v`` of a detector ``d``. A generator that yields between pieces of PIECE
     bins and returns a dict of the samples. Dead times, pulses and all that moves on the
-    bench (``carry``, :func:`~phoq.engine.synthesize`) run on from piece to piece.
+    bench (``carry``, :func:`~phoq.engine.synthesize`) run on from piece to piece, and
+    from call to call where one dict of ``outputs`` goes to all of them: it keeps each
+    detector's last one.
 
     ``beside`` holds what other detectors of the same sweep need, as they have to see
     the same light: the starts and widths of their bins, and a dict that takes the
     fields of each."""
-    outputs = {d: ClickOutput(d, dt, rng) for d in spds}
-    samples = {d: [] for d in spds}
-    starts, widths, light = beside or (np.zeros(0), np.zeros(0), {})
     t0 = LabTimes.of(t0)
+    outputs = {} if outputs is None else outputs
+    for d in spds:
+        out = ClickOutput(d, dt, rng, t0)
+        if d in outputs:
+            out.go_on(outputs[d])
+        outputs[d] = out
+    samples = {}
+    starts, widths, light = beside or (np.zeros(0), np.zeros(0), {})
     starts = LabTimes.of(starts).since(t0.start)
     done, size = 0, max(1, PIECE // k)
     for a in range(0, n, size):
@@ -140,10 +148,14 @@ def _clicks(net, spds, t0, n, k, dt, rng, seen, carry, beside=()):
                 if key not in whole:
                     whole[key] = np.zeros(starts.size, dtype=complex)
                 whole[key][others] = E[bins:]
-        for d, out in outputs.items():
-            v = out.piece({key: E[:bins] for key, E in fields[d].items()}, bins)
-            samples[d].append(seen(d, v))
-    return {d: np.concatenate(parts) for d, parts in samples.items()}
+        for d in spds:
+            light_in = {key: E[:bins] for key, E in fields[d].items()}
+            part = seen(d, outputs[d].piece(light_in, bins))
+            per = part.size // (b - a)
+            if not a:
+                samples[d] = np.empty(n * per, dtype=part.dtype)
+            samples[d][a * per : b * per] = part
+    return samples
 
 
 def _long_bins(inst, spds, width: float, remedy: str) -> list[str]:
@@ -280,7 +292,7 @@ class ScopeResult:
     """Horizontal scale [s/div]."""
 
     trigger: str
-    """Trigger mode: sync, edge or free."""
+    """Trigger: sync, edge or free."""
 
     triggered: bool
     """False when the scope runs free, an edge trigger found no edge or a sync trigger
@@ -434,7 +446,7 @@ class Oscilloscope(Recorder, Component):
     bom_params = ("bandwidth", "sample_rate", "max_points", "adc_bits")
     bom_if_set = ("adc_bits",)
 
-    late_params = ("trigger_level", "adc_bits") + tuple(
+    late_params = ("adc_bits",) + tuple(
         f"ch{i}_{name}" for i in range(1, 5) for name in ("enabled", "scale", "offset")
     )
     """Settings that a sweep reads only once its record is there: changing one does not
@@ -458,6 +470,15 @@ class Oscilloscope(Recorder, Component):
         doc="sync: laser name (empty = auto); edge: ch1…ch4 (empty = ch1)",
     )
     trigger_level = Param(0.5e-3, label="Edge trigger level", min=-1e3, max=1e3)
+    trigger_mode = Param(
+        "auto",
+        choices=("auto", "normal"),
+        label="Trigger mode",
+        doc=(
+            "What the scope does when no trigger comes soon. Auto draws a sweep without"
+            " it. Normal keeps the last triggered sweep and waits, missing no signal"
+        ),
+    )
     bandwidth = Param(
         1e9,
         unit="Hz",
@@ -541,6 +562,22 @@ class Oscilloscope(Recorder, Component):
         self.held: ScopeResult | None = None
         """The sweep captured by the last single shot."""
 
+        self.screen: ScopeResult | None = None
+        """The sweep on its screen. Normal mode and a single shot leave it there while
+        they wait."""
+
+        self._unseen = 0.0
+        """How far apart the points are at which the edge trigger looked, if its last
+        search was in vain and did not see every sample of the ADC [s]."""
+
+        self._outputs: dict[SinglePhotonDetector, ClickOutput] = {}
+        """Its detectors' click outputs in the last stretch of signal, which go on in
+        the next one."""
+
+        self._carried: dict[int, dict] = {}
+        """What moves on the bench, for the next sweep of a wait: ``carry`` of
+        :func:`~phoq.engine.synthesize`, by the bench's ``changes`` it belongs to."""
+
         super().__init__(name, **params)
 
     def _build(self):
@@ -552,6 +589,9 @@ class Oscilloscope(Recorder, Component):
             self.armed = False
             if self.running:
                 self.held = None
+        if name not in self.late_params:
+            self.waiting_since = None  # it waits for something else from now on
+            self._unseen = 0.0
         super()._param_changed(name)
 
     def ui_fields(self):
@@ -566,6 +606,8 @@ class Oscilloscope(Recorder, Component):
             "trigger",
             "trigger_source",
         ]
+        if self.trigger != "free":
+            f.append("trigger_mode")
         if self._spds():
             f.insert(f.index("adc_bits"), "time_bin")
         if self.trigger == "edge":
@@ -678,18 +720,34 @@ class Oscilloscope(Recorder, Component):
         return k, dt / k
 
     def report_warnings(self, net: Network) -> list[str]:
-        """A warning if the clicks on its inputs are simulated in long time bins."""
+        """Warnings if it waits for a trigger that can't come or may have missed one,
+        and if the clicks on its inputs are simulated in long time bins."""
         width = self._click_bins()[1]
-        return _long_bins(self, self._spds(), width, "Use a faster time base")
+        told = _long_bins(self, self._spds(), width, "Use a faster time base")
+        if self.waits and (why := self.never_triggers(net)):
+            told.append(f"{self.name} waits for a trigger that won't come. {why}.")
+        elif self._unseen:
+            told.append(
+                f"{self.name} found no trigger, but it looked at its input only every"
+                f" {fmt_si(self._unseen, 's')}: shorter pulses may have gone by. Use a"
+                " faster time base or more record memory."
+            )
+        return told
 
-    def _simulate(self, net, inputs, dets, t0, total, dt, bins, warm, rng, carry):
-        """Each wired channel's ``total`` samples from ``t0`` on: the analog signal,
-        simulated in ``bins`` from sample to sample and in those of ``warm`` ahead of
-        the first so that every filter has settled, through the front end, then
-        point-sampled. Each call is a fresh stretch of signal, with new noise. All that
-        moves on the bench runs on in ``carry`` (:func:`~phoq.engine.synthesize`).
-        Single-photon detectors have bins of their own, for which this is a generator
-        (:meth:`_click_samples`)."""
+    def _simulate(
+        self, net, inputs, dets, t0, total, dt, bins, warm, rng, carry, every=False
+    ):
+        """Each wired channel's ``total`` samples from ``t0`` on, and how many points it
+        has per sample, one. That is the analog signal, simulated in ``bins`` from
+        sample to sample and in those of ``warm`` ahead of the first so that every
+        filter has settled, through the front end, then point-sampled. Each call is a
+        fresh stretch of signal, with new noise. All that moves on the bench runs on in
+        ``carry`` (:func:`~phoq.engine.synthesize`). Single-photon detectors have bins
+        of their own, for which this is a generator (:meth:`_click_samples`).
+
+        With ``every`` a channel also keeps what is simulated between its samples, if
+        its bins are equal: ``bins.size`` points per sample, or as many as the clicks
+        have bins."""
         t_sim, dts, at = _time_grid(t0, total, dt, bins, warm)
         spds = self._spds()
         if spds:
@@ -698,10 +756,13 @@ class Oscilloscope(Recorder, Component):
                 (t_sim, np.broadcast_to(dts, t_sim.shape), fields) if fields else ()
             )
             clicks = yield from self._click_samples(
-                net, spds, t0, total, rng, carry, beside
+                net, spds, t0, total, rng, carry, beside, every
             )
         else:
             fields = synthesize(net, set(dets), t_sim, dts, rng, carry=carry)
+        per = bins.size if every and np.all(bins == bins[0]) else 1
+        if per > 1:
+            at = slice(warm.size, None)
         signals, balanced = {}, {}
         for ch, (d, port) in inputs.items():
             # its outputs share one noise realization
@@ -717,12 +778,13 @@ class Oscilloscope(Recorder, Component):
             else:  # a generator or supply output viewed directly
                 run_on(d, rng, carry)
                 raw = d.voltage(port, t_sim)
-            signals[ch] = self._front_end(raw, dts)[at]
+            signals[ch] = self._front_end(raw, dts)[at], per
         return signals
 
-    def _click_samples(self, net, spds, t0, total, rng, carry, beside):
+    def _click_samples(self, net, spds, t0, total, rng, carry, beside, every):
         """The ``total`` samples from ``t0`` on of the single-photon detectors ``spds``,
-        through the front end (:func:`_clicks`)."""
+        through the front end (:func:`_clicks`), or with ``every`` all their bins, and
+        how many points that is per sample."""
         k, width = self._click_bins()
         settle = 6 / (2 * math.pi * self.bandwidth)
         run_up = settle + max(d.reach for d in spds)
@@ -731,26 +793,86 @@ class Oscilloscope(Recorder, Component):
         share = math.ceil(run_up / width / FULL_GRID) if k == 1 else 1
         width *= share
         ahead, memory = math.ceil(run_up / width / k), math.ceil(settle / width)
+        per = k if every else 1
         before = {d: np.zeros(0) for d in spds}
 
         def seen(d, v):
             # with the last voltages, which the front end still remembers
             raw, old = np.append(before[d], v), before[d].size
             before[d] = raw[-memory:].copy()
-            return self._front_end(raw, width)[old::k].copy()
+            v = self._front_end(raw, width)[old :: k // per]
+            return v.astype(np.float32) if every else v.copy()  # millions of points
 
+        # a click just behind the last sample may show on it: its jitter and its rise
+        # can bring it forward
+        early = max(d.reach - d.pulse_width for d in spds)
         t0, n = t0 - ahead * k * width, ahead + math.ceil(total / share)
-        shown = yield from _clicks(net, spds, t0, n, k, width, rng, seen, carry, beside)
-        return {d: np.repeat(v[ahead:], share)[:total] for d, v in shown.items()}
+        n += math.ceil(early / width / k)
+        shown = yield from _clicks(
+            net, spds, t0, n, k, width, rng, seen, carry, beside, self._outputs
+        )
+        shown = {d: v[ahead * per :] for d, v in shown.items()}
+        if share > 1:
+            shown = {d: np.repeat(v, share) for d, v in shown.items()}
+        return {d: (v[: total * per], per) for d, v in shown.items()}
+
+    # ---- when it looks ---------------------------------------------------------------
+    def restart(self) -> None:
+        super().restart()
+        self._outputs = {}
+
+    @property
+    def waits(self) -> bool:
+        """Whether it waits for its trigger however long that takes: in Normal mode, and
+        when armed for a single shot."""
+        return self.trigger != "free" and (self.armed or self.trigger_mode == "normal")
 
     def acquire(self, net: Network, rng: np.random.Generator) -> ScopeResult:
-        """One sweep (:meth:`sweep`)."""
-        return _finish(self.sweep(net, rng))
+        """One sweep (:meth:`sweep`). A scope that waits for its trigger goes from
+        search to search until it comes, for ``net.timeout`` seconds at most
+        (:attr:`phoq.Runner.timeout`). Then it raises a ``TimeoutError``, and another
+        call waits on from there."""
+        began = time.perf_counter()
+        why = self.never_triggers(net) if self.waits else None
+        while not why:
+            res = _finish(self.sweep(net, rng))
+            if self.waiting_since is None:
+                if self.armed:
+                    self.hold(res)
+                return res
+            took = time.perf_counter() - began
+            if took > net.timeout:
+                channel = self.trigger_source or "ch1"
+                unit = self._inputs()[channel][0].signal_unit
+                searched = self.recorded_until - self.waiting_since
+                gap = self._unseen
+                looked = f" It was looked at only every {fmt_si(gap, 's')}." * bool(gap)
+                why = (
+                    f"{channel.upper()} did not rise through"
+                    f" {fmt_si(self.trigger_level, unit)} in {fmt_si(searched, 's')} of"
+                    f" signal, which took {fmt_si(took, 's')} to search.{looked} Check"
+                    f" the level{' and the time base' * bool(gap)}, or wait longer"
+                    " (runner.timeout)"
+                )
+        self.waiting_since = None
+        raise TimeoutError(f"{self.name}: no trigger. {why}")
+
+    def never_triggers(self, net: Network) -> str | None:
+        """Why no trigger can come, however long it waits; None if one can."""
+        inputs, source = self._inputs(), self.trigger_source
+        if self.trigger == "edge" and inputs.get(source or "ch1") is None:
+            return f"{(source or 'ch1').upper()} has no input to trigger on"
+        if self.trigger == "sync":
+            laser = _sync_laser(net, self._detectors(inputs), source)
+            if not (laser and laser.period):
+                return "No pulsed laser lights its inputs, so no sync pulse comes"
+        return None
 
     def sweep(self, net: Network, rng: np.random.Generator):
-        """One sweep, as a generator that returns its result: with a single-photon
-        detector on an input it yields between the pieces of a long record, so that
-        others can work.
+        """One sweep, as a generator that returns its result. It yields between the
+        stretches of a search and, with a single-photon detector on an input, between
+        the pieces of a long record, so that others can work. If it finds no trigger the
+        result says so, and the next sweep of a scope that waits searches on from there.
 
         The analog signal is simulated finer than the sample interval (enough to
         resolve the front-end bandwidth, ``_bins``), low-passed by the bandwidth, then
@@ -780,10 +902,12 @@ class Oscilloscope(Recorder, Component):
         # further out, the record gets a stretch of its own.
         extra = max(lead, -lead - n, 0)
         near = extra * k <= EDGE_SEARCH
-        before = max(0, -lead) if near else pre
+        before = max(0, -lead) if near or lead > 0 else pre
         after = max(0, lead + n) if near else n - pre
         span = max(n, extra) if near else n
         total = before + span + after if edge else n  # 2n at H-pos 0
+        # a record further before its edge than a stretch reaches fills first
+        fill = max(0, -lead - before) * dt if edge else 0.0
         began, triggered = self.next_start(), False
         if self.trigger == "sync":
             to_trigger = PRE_DIV * tb - self.h_position  # from the first sample
@@ -795,62 +919,78 @@ class Oscilloscope(Recorder, Component):
             t_trig = LabTimes(t_trig, 0.0)
             t0 = t_trig - to_trigger
         else:
-            # a record further before its edge than a stretch reaches fills first
-            t_trig = t0 = LabTimes(began, max(0, -lead - before) * dt if edge else 0.0)
+            t_trig = t0 = LabTimes(began, fill)
         settle = [
             d.settle_time
             for d in dets
             if isinstance(d, (Photodiode, BalancedPhotodetector))
         ] + [6 / (2 * math.pi * self.bandwidth)]
         warm = _warm_up(max(settle), bins[0])
-        carry = {}  # what moves on the bench runs on from stretch to stretch
+        # What moves on the bench runs on from stretch to stretch and, while the scope
+        # waits, from sweep to sweep: a free-running generator that started again at
+        # random could pass over its edge. A changed bench starts anew.
+        changes, carry = self.setup.changes, {}
+        if self.waiting_since is not None:
+            carry = self._carried.get(changes, carry)
+        # The trigger sees every sample of the ADC. On slow time bases the memory keeps
+        # fewer, and what lies between them counts as well.
+        every = edge and fs < 0.999 * self.sample_rate
         signals = yield from self._simulate(
-            net, inputs, dets, t0, total, dt, bins, warm, rng, carry
+            net, inputs, dets, t0, total, dt, bins, warm, rng, carry, every
         )
-        t_s = t0 + np.arange(total) * dt
         start, end = 0, n
         if edge:
             src, lv = self.trigger_source or "ch1", self.trigger_level
             # points simulated, H-pos's extra aside
             spent = warm.size + (span + n) * k
             while src in signals:
-                sig = signals[src]
-                rising = (sig[1:] >= lv) & (sig[:-1] < lv)  # from sample i to i + 1
-                hits = np.flatnonzero(rising[before : before + span - 1])
+                sig, per = signals[src]
+                sig = sig[before * per : (before + span - 1) * per + 1]
+                hits = np.flatnonzero((sig[1:] >= lv) & (sig[:-1] < lv))
                 if hits.size:
-                    trig, triggered = before + int(hits[0]) + 1, True
+                    trig, triggered = before + (int(hits[0]) + 1) / per, True
                     start, t_trig = trig + lead, t0 + trig * dt
                     end = start + n
                     break
                 end = span - 1  # where this search stopped
-                # no edge yet: the scope waits on, through fresh signal from there,
-                # twice as long each time, up to EDGE_SEARCH
+                # no edge yet: on through fresh signal from there, twice as long each
+                # time, up to EDGE_SEARCH
                 room = (EDGE_SEARCH - spent - warm.size) // k - n
                 if room < n:
                     break
                 t_trig = t0 = t0 + end * dt
                 span = min(2 * span, room)
                 total = before + span + after
+                yield
                 signals = yield from self._simulate(
-                    net, inputs, dets, t0, total, dt, bins, warm, rng, carry
+                    net, inputs, dets, t0, total, dt, bins, warm, rng, carry, every
                 )
-                t_s = t0 + np.arange(total) * dt
                 spent += warm.size + (span + n) * k
-            if triggered and not near:
-                # a stretch of its own, from H-pos after the trigger: noise is new,
-                # and a detector is no longer dead from the click that triggered
+            self._unseen = 0.0
+            if every and not triggered and src in signals and signals[src][1] == 1:
+                self._unseen = dt
+            # The samples kept sit where one falls on the trigger. That can be between
+            # two of them, where some input may have no point.
+            lacks = any(per == 1 for _, per in signals.values())
+            if triggered and (not near or (trig % 1 and lacks)):
+                # a stretch of its own, from H-pos after the trigger: noise is new
                 t0, start, end = t_trig + lead * dt, 0, n
                 signals = yield from self._simulate(
                     net, inputs, dets, t0, n, dt, bins, warm, rng, carry
                 )
-                t_s = t0 + np.arange(n) * dt
-        self.recorded_until = t0.start + Fraction(t0.after + end * dt)
-        tt = t_s[start : start + n] - t_trig  # time relative to the trigger
+        # after a search in vain, the screen up to the trigger stays full
+        until = t0.after + end * dt - (0.0 if triggered else fill)
+        self.recorded_until = t0.start + Fraction(until)
+        # time relative to the trigger
+        tt = t0 + (start + np.arange(n)) * dt - t_trig
         channels = {}
         for i in range(1, 5):
             ch = f"ch{i}"
             d = inputs[ch][0] if ch in inputs else None
-            data = signals[ch][start : start + n] if ch in signals else None
+            data = None
+            if ch in signals:
+                v, per = signals[ch]
+                data = v[round(start * per) :: per][:n].astype(float)
             if data is not None and self.adc_bits:
                 data = self._digitize(
                     data, getattr(self, f"ch{i}_scale"), getattr(self, f"ch{i}_offset")
@@ -873,7 +1013,7 @@ class Oscilloscope(Recorder, Component):
                 getattr(self, f"ch{i}_enabled"),
                 measure(data, dt) if data is not None else {},
             )
-        return ScopeResult(
+        res = ScopeResult(
             self.name,
             tt,
             dt,
@@ -888,6 +1028,13 @@ class Oscilloscope(Recorder, Component):
             self.adc_bits,
             float(t_trig),
         )
+        if triggered or not self.waits:
+            self.screen, self.waiting_since = res, None
+        else:
+            self._carried = {changes: carry}
+            if self.waiting_since is None:
+                self.waiting_since = began
+        return res
 
     # ---- single shot -----------------------------------------------------------------
     def arm(self) -> None:
@@ -903,33 +1050,18 @@ class Oscilloscope(Recorder, Component):
         self.armed = False
         self._param_changed("armed")
 
-    def single(
-        self, net: Network, rng: np.random.Generator, attempts: int = 100
-    ) -> ScopeResult | None:
-        """Arm, wait for the first trigger and hold that sweep
-        (``running`` stays False).
-
-        Each attempt is one sweep; a sync or free-run trigger fires on the first, an
-        edge trigger whenever its source crosses the level within the sweep's wait
-        (EDGE_SEARCH). Returns None if no trigger came.
-        """
+    def single(self, net: Network, rng: np.random.Generator) -> ScopeResult:
+        """Arm, wait for the first trigger and hold that sweep (``running`` stays
+        False). If none comes within ``net.timeout`` seconds it raises a
+        ``TimeoutError`` and stays armed: another call waits on."""
         if not self.armed:
             self.arm()
-        res = None
-        for _ in range(attempts):
-            res = self.acquire(net, rng)
-            if self.hold(res):
-                return res
-        return None
+        return self.acquire(net, rng)
 
-    def hold(self, res: ScopeResult) -> bool:
-        """Hold the sweep ``res`` of the armed scope if its trigger came: whether it
-        did."""
-        came = res.triggered or self.trigger == "free"
-        if came:
-            self.held, self.armed = res, False
-            self._param_changed("armed")
-        return came
+    def hold(self, res: ScopeResult) -> None:
+        """Hold ``res``, the sweep that an armed scope waited for."""
+        self.held, self.armed = res, False
+        self._param_changed("armed")
 
     @property
     def mode(self) -> str:
@@ -947,6 +1079,7 @@ class Oscilloscope(Recorder, Component):
         laser = _sync_laser(net, self._detectors(self._inputs()), "")
         self.set(
             trigger="sync",
+            trigger_mode="auto",
             trigger_source="",
             h_position=0.0,
             timebase=(

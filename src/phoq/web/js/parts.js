@@ -563,7 +563,7 @@ const BUILDERS = {
     p.box(46, 25, 17, MAT.case, 0, 12.5, 0);
     p.box(44, 23, 0.6, MAT.bezel, 0, 12.5, 8.6);
     p.display = new ScopeDisplay(comp.name);
-    p.onRefresh = (c) => p.display.setParams(c.params);
+    p.onRefresh = (c) => p.display.setState(c);
     p.screenTex = new THREE.CanvasTexture(p.display.canvas);
     p.screenTex.colorSpace = THREE.SRGBColorSpace;
     p.screenTex.anisotropy = 8;

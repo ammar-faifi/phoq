@@ -35,7 +35,8 @@ SLOW = (20e-6, 1e-3, 10e-3)
 
 
 def on_scope(laser: dict, detector, **scope):
-    """Laser → detector → scope, and what CH1 reads at a time base."""
+    """Laser → detector → scope, and what CH1 reads at a time base from the start of the
+    lab clock on: sweep after sweep would go on from the last one's clicks."""
     s = Setup("scope", seed=1)
     s.add(Laser("LD", **laser), detector, Oscilloscope("OSC", **scope))
     s.connect(s["LD"].out, detector.ports["inp"])
@@ -43,6 +44,7 @@ def on_scope(laser: dict, detector, **scope):
     net = trace(s)
 
     def read(timebase: float, seed: int = 3) -> np.ndarray:
+        s.rewind()
         s["OSC"].timebase = timebase
         return s["OSC"].acquire(net, np.random.default_rng(seed))["ch1"].data
 
@@ -778,7 +780,7 @@ def test_what_a_sweep_reads_at_its_end_does_not_start_it_again(lab):
     osc = lab.setup["OSC"]
     assert set(osc.late_params) <= set(osc.param_specs())
     frames(lab, 2)
-    osc.set(ch1_scale=0.5, ch1_offset=-1.0, trigger_level=0.2)
+    osc.set(ch1_scale=0.5, ch1_offset=-1.0, adc_bits=8)
     assert frames(lab, 1) == [False]
     trace = next(m["frame"] for m in lab.tick(False) if m["type"] == "frame")
     assert trace["channels"][0]["scale"] == 0.5

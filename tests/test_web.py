@@ -146,8 +146,10 @@ def test_times_read_the_same_in_python_and_on_the_page():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
-def test_the_pages_clock_and_rate():
-    script = TESTS / "js" / "util.test.mjs"
+@pytest.mark.parametrize("what", ["util", "scope"])
+def test_what_the_page_computes_itself(what):
+    """The clock and the frame rate in the top bar, and the oscilloscope's screen."""
+    script = TESTS / "js" / f"{what}.test.mjs"
     run = subprocess.run(
         ["node", str(script)], capture_output=True, text=True, timeout=60
     )

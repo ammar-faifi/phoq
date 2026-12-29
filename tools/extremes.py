@@ -797,6 +797,44 @@ def scope_edge(shape, rate, periods, level, h_position):
 
 
 @grid(
+    "scope.wait",
+    thin=2,
+    rate=(3.1e3, 41.3e3, 6.7345678e6),
+    timebase=(1e-9, 20e-9, 1e-6, 1e-4),
+    scope=(100e6, 1e9, 8e9),
+    h_position=(0, -1000, 1000),
+)
+def scope_wait(rate, timebase, scope, h_position):
+    """Normal mode on short pulses, most of them rarer than one sweep searches: the
+    scope waits for each and takes the first one after it was ready again."""
+    width = max(timebase, 2 / scope)
+    if width > 0.4 / rate:
+        return
+    later = h_position * timebase
+    osc = Oscilloscope(
+        bandwidth=scope,
+        timebase=timebase,
+        h_position=later,
+        trigger="edge",
+        trigger_level=0.0,
+        trigger_mode="normal",
+    )
+    fg = ArbitraryWaveformGenerator(ch1_shape="pulse", ch1_freq=rate, ch1_vpp=2.0)
+    fg.ch1_duty = max(0.01, width * rate)
+    Setup("wait") << fg.ch1 >> osc.ch1
+    # ready once the last record is over and the screen up to the trigger is full
+    ready = later + 5 * timebase + max(0.0, 5 * timebase - later)
+    due = math.ceil(ready * rate) / rate
+    runner = phoq.Runner(osc.setup, seed=1)
+    runner.timeout = 0.8 * LIMIT
+    first, *others = [runner.acquire(osc) for _ in range(3)]
+    for k, r in enumerate(others, 1):
+        yield absolute(
+            "next trigger", k * due, r.lab_time - first.lab_time, 2.01 * r.dt, "s"
+        )
+
+
+@grid(
     "scope.short_pulses",
     pulse=(1e-9, 5e-9, 50e-9),
     timebase=(1e-7, 1e-6, 1e-5, 1e-4, 1e-3),

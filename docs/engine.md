@@ -512,14 +512,16 @@ fast: of 96 random benches at 100 ms/div, 22 were more than 5 % off, all but one
 79 %. The report warns whenever the limit makes bins longer than you asked for, and whenever they
 are longer than a click pulse or a quarter of the dead time (`report_warnings()`).
 
-Long records are simulated in pieces of 100 000 bins (`PIECE`), so they take little memory. Dead
+Long records are simulated in pieces of 100 000 bins (`PIECE`), so they take little memory, except
+for an edge trigger on a slow time base: it keeps all bins of its search, up to some 300 MB. Dead
 time, pulses and jitter run on from piece to piece (`ClickOutput`), and so do the front end and all
-that moves on the bench (section 5). In the lab, all sweeps together work for 50 ms per frame and go
-on in the next one, so the lab stays responsive while a slow trace is on its way. If you change the
-bench meanwhile, the sweep starts again, for other parts' settings only once: a protocol, which loads
-new patterns with every block, would otherwise never let it finish. Such a trace may show the change
-halfway, as on a real scope. A channel's scale and offset, which matter only at the end, never start
-it again.
+that moves on the bench (section 5). They also run on from stretch to stretch of a search for an
+edge, and bins that two stretches share keep their clicks (`ClickOutput.go_on`). In the lab, all
+sweeps together work for 50 ms per frame and go on in the next one, so the lab stays responsive
+while a slow trace is on its way. If you change the bench meanwhile, the sweep starts again, for
+other parts' settings only once: a protocol, which loads new patterns with every block, would
+otherwise never let it finish. Such a trace may show the change halfway, as on a real scope. A
+channel's scale and offset, which matter only at the end, never start it again.
 
 **A detector of your own** works on every time base. A subclass whose `detect()` adds afterpulsing,
 say, or whose `waveform()` draws another pulse is used as it is. Its `detect()` has to take the same
@@ -542,21 +544,23 @@ and `to_json()` (what the lab draws). An acquisition always:
 4. applies the instrument's own signal chain and measurements.
 
 The scope and the analyzer also have `sweep(net, rng)`: the same work as a generator, which yields
-between the pieces of a long record and returns the result. `acquire()` runs it to its end, and the
-lab a little in every frame (section 6).
+between the pieces of a long record or the stretches of a search for an edge and returns the result.
+`acquire()` runs it to its end, and the lab a little in every frame (section 6).
 
 **When a record is taken.** The scope, the analyzer and the photon counter are `Recorder`s: a record
-starts at the lab clock (`Setup.clock`) or, if that is later, where that instrument's last record ended
-(`next_start()`, `recorded_until`). Pulses, patterns and the room are where they are at that time, so
-the records of one instrument follow one another, and two instruments that look at the same moment see
-the same pulses. Each result says when it was taken (`lab_time`, or `t0` for the counter).
-`Setup.rewind(t)` goes back to look again. A drive of your own that does something only near t = 0
-does it once, at lab time 0. An instrument of your own becomes a `Recorder` by inheriting from it
-(`phoq.core`) and setting `recorded_until` at the end of its `acquire()`.
+starts at the lab clock (`Setup.clock`) or, if that is later, where that instrument's last record
+ended (`next_start()`, `recorded_until`). While it waits for a trigger it goes on at
+`recorded_until`, however far the lab clock is ahead (`waiting_since`). Pulses, patterns and the
+room are where they are at that time, so the records of one instrument follow one another, and two
+instruments that look at the same moment see the same pulses. Each result says when it was taken
+(`lab_time`, or `t0` for the counter). `Setup.rewind(t)` goes back to look again. A drive of your
+own that does something only near t = 0 does it once, at lab time 0. An instrument of your own
+becomes a `Recorder` by inheriting from it (`phoq.core`) and setting `recorded_until` at the end of
+its `acquire()`.
 
 **Fresh randomness.** Each acquisition still draws its own: a new phase walk, new noise, new clicks.
-Two acquisitions are therefore independent, even if the second goes on where the first one ended. Only
-a photon counter's dead time carries over.
+Two acquisitions are therefore independent, even if the second goes on where the first one ended.
+Only a single-photon detector's dead time carries over, on the photon counter and the scope.
 
 ### Oscilloscope
 
@@ -579,19 +583,31 @@ a photon counter's dead time carries over.
 - **Trigger.** The trigger instant, $t = 0$, sits mid-screen at `h_position` 0 (`PRE_DIV` = 5
   divisions of pre-trigger). From `next_start()` on, the screen up to the trigger fills first, as on
   a real scope. *sync* then takes the next pulse of the laser feeding the inputs, at $k/f$. *edge*
-  simulates twice the record and takes the first rising crossing of the level. With no crossing
-  there it waits on: fresh signal from where the search stopped, twice as long each time, until the
-  crossing comes or `EDGE_SEARCH` ($2^{18}$ simulated points: 15 to 26 µs of signal at the default
-  settings, less at a higher bandwidth or sample rate) runs out, which leaves the sweep untriggered.
-  The next one goes on searching there or, if that is later, at the lab clock. *free* waits for
-  nothing. `h_position` moves the record from the trigger instant, with *sync* and *edge*. With
+  simulates twice the record and takes the first rising crossing of the level. Where the memory
+  keeps fewer samples than the ADC takes, it looks at all that is simulated between them too, if the
+  bins are equal: a click's bins always are, those of other inputs up to 3 µs/div at the default
+  settings. The samples kept then sit where one falls on the crossing: they are picked anew from
+  what is simulated or, where an input has only its samples, the record becomes a stretch of its
+  own. With no crossing there it goes on: fresh signal from where the search stopped, twice as long
+  each time, until the crossing comes or `EDGE_SEARCH` ($2^{18}$ simulated points: 15 to 26 µs of
+  signal at the default settings, less at a higher bandwidth or sample rate) runs out, which leaves
+  the sweep untriggered. *free* waits for nothing.
+- **Waiting.** In Auto mode (`trigger_mode`) an untriggered sweep is drawn like any other. In Normal
+  mode, and for a single shot (`arm()`, `single()`), the scope waits: sweep after sweep searches on
+  from where the last one stopped, until one is triggered. `waiting_since` is the lab time at which
+  the wait began, and all signal from there to `recorded_until` has been searched. `acquire()` goes
+  from sweep to sweep for `net.timeout` seconds at most, then it raises a `TimeoutError`. The lab
+  does it for as long as each frame allows (section 6). The generators, the lasers' phases and the
+  detectors' dead times run on from sweep to sweep of a wait as they do from stretch to stretch
+  (sections 5 and 6), so the edge of a slow, free-running AWG comes when it is due. A change of the
+  bench starts the generators and phases anew.
+- **H-pos.** `h_position` moves the record from the trigger instant, with *sync* and *edge*. With
   *edge*, every stretch searched is simulated as [before | searched | after], long enough to hold
   the record wherever `h_position` puts it, so the record belongs to the realization that triggered;
-  that extra is left out of the wait's count, and allowed up to another `EDGE_SEARCH` points.
+  that extra is left out of the search's count, and allowed up to another `EDGE_SEARCH` points.
   Further out, once the edge is found, the record is simulated as a stretch of its own from
   `h_position` − 5 div after it. The generators, the lasers' phases and the room run on to it
-  (section 5), but its noise and the detectors' state are new. Single shot (`arm()`, `single()`)
-  keeps the first triggered record.
+  (section 5), but its noise and clicks are new.
 - **Measurements.** Mean, extremes, peak-to-peak and RMS on every sample; frequency from hysteretic
   mid-level crossings, or from the FFT peak when the trace is coarsely sampled, if that peak makes
   two or more cycles in the record. A single pulse or edge reads none, as on a real scope; noise
@@ -833,27 +849,36 @@ on 150 benches more with free-running generators.
   output only: a beat or modulation that clips shows in the time domain.
 - Single-photon detector: the `timing_jitter` is a Gaussian, without the exponential tail of a
   SPAD's response, and 0 by default; no afterpulsing, no gating or twilight events. Dead time is
-  non-paralyzable. It carries across the photon counter's chunks, and into the next acquisition
-  when that continues the record, so it may be longer than a chunk. The output pulse is 1 V high,
-  whatever the module's NIM or TTL level, and a rectangle whose two edges share one `rise_time`.
-  On the scope and the analyzer its clicks are as good as their time bins are short (section 6).
-  Beyond 2 ms/div, or below an RBW of 75 Hz, the limit of 20 million bins makes them longer, and the
-  report warns that clicks may be missing. Every record starts with the detector live, so a saturated
-  one clicks up to once too often in it.
+  non-paralyzable. It carries across the photon counter's chunks and the stretches of a scope's
+  search, and into the next acquisition when that continues the record, so it may be longer than a
+  chunk. The output pulse is 1 V high, whatever the module's NIM or TTL level, and a rectangle whose
+  two edges share one `rise_time`. On the scope and the analyzer its clicks are as good as their
+  time bins are short (section 6). Beyond 2 ms/div, or below an RBW of 75 Hz, the limit of 20
+  million bins makes them longer, and the report warns that clicks may be missing. A record that
+  does not go on where the last one ended starts with the detector live: in the lab every sweep,
+  except while a scope waits for its trigger. That is wrong for a saturated one. Behind 10 MHz
+  pulses, each of which makes it click, and with a dead time of 10 µs, a free-running scope at
+  20 ns/div shows a click on 74 % of its sweeps instead of 2 %. With *sync* it shows none, because
+  the detector clicks just before each record.
 
 **Instruments**
 
 - Oscilloscope: the ADC quantizes ideally (no non-linearity or interleaving errors); no trigger
-  jitter or holdoff, equivalent-time sampling or probe loading. An edge-triggered record that
-  `h_position` puts more than `EDGE_SEARCH` points from its edge is a stretch of its own: the light
-  runs on, but its noise is new, and a detector is no longer dead from the click that triggered. On
-  slow time bases (section 5), light that changes faster than an output can
-  follow is not averaged in full: a wide bin reads a beat's phase and a modulator's drive at its
-  center only. An output much slower than the light then shows too much ripple. With samples 500 ns
-  apart, a balanced detector's 1 MHz monitor shows a 20 MHz beat as 27 % of its level instead of
-  4 %, and a 1 GBd pattern as 26 % instead of 6 %. The power of a pulsed, sine or OOK laser is
-  averaged exactly, and a faster time base resolves everything. Single-photon detectors have short
-  bins throughout (section 6).
+  jitter or holdoff, equivalent-time sampling or probe loading. Where light and generator voltages
+  are simulated only next to the samples kept (section 5), a pulse shorter than the sample interval
+  triggers only if a sample falls on it, in Normal mode too. The report says so when a search finds
+  nothing. A real scope samples each moment once, but where two stretches of a search overlap, the
+  noise of a photodiode or a balanced detector is drawn anew. Of the sweeps that noise triggers, up
+  to 5 % then show an edge that the search passed over, and up to 16 % with the trigger at the right
+  edge of the screen. An edge-triggered record that `h_position` puts more than `EDGE_SEARCH` points
+  from its edge is a stretch of its own: the light runs on, but its noise and its clicks are new. On
+  slow time bases (section 5), light that changes faster than an output can follow is not averaged
+  in full: a wide bin reads a beat's phase and a modulator's drive at its center only. An output
+  much slower than the light then shows too much ripple. With samples 500 ns apart, a balanced
+  detector's 1 MHz monitor shows a 20 MHz beat as 27 % of its level instead of 4 %, and a 1 GBd
+  pattern as 26 % instead of 6 %. The power of a pulsed, sine or OOK laser is averaged exactly, and
+  a faster time base resolves everything. Single-photon detectors have short bins throughout
+  (section 6).
 - Photon counter: one bin per pulse and no tagger dead time. Each bin averages the light, so two
   pulses inside one bin interfere as if they overlapped, unless `oversample` splits the bin into
   sub-bins shorter than the pulses (a quarter of the width: the overlap is right to 2 %). Channel

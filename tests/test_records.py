@@ -276,8 +276,9 @@ def test_a_sweep_that_pauses_shows_the_same(light, monkeypatch):
     s.connect(pd.rf, other.ch1)
     net, traces = trace(s), []
     for disturbed in (False, True):
+        s.rewind()
         sweep, rng = osc.sweep(net, np.random.default_rng(1)), np.random.default_rng(2)
-        s.clock, pauses = 0.0, 0
+        pauses = 0
         while True:
             try:
                 next(sweep)

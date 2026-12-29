@@ -56,6 +56,7 @@ class Lab {
     this.api.on('state', (s) => this.applyState(s));
     this.api.on('report', (r) => this.applyReport(r));
     this.api.on('frame', (f) => this.parts.get(f.instrument)?.display?.setFrame(f));
+    this.api.on('wait', (w) => this.parts.get(w.instrument)?.display?.setWait(w));
     this.api.on('counter', (c) => { this.counters.set(c.instrument, c); this.parts.get(c.instrument)?.showCounts?.(c); });
     this.api.on('console', (c) => this.onConsole(c));
     this.api.on('time', (t) => this.ui.onFrame(t));

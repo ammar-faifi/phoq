@@ -184,11 +184,12 @@ explains the file format and where phoq looks for your own.
 
 The bench has one time, the lab time, and `setup.clock` [s] says what it is now. Every record is a
 stretch of it. An instrument's next record starts at the lab clock or, if that is later, where its
-last one ended, so its records follow one another. Which pulse the laser sends at a time t, which
-symbol an AWG is at and how warm the room is depend on t alone. Noise, clicks, a laser's phase and the
-start of a free-running AWG are drawn anew for every record. A result says when it was taken:
-`lab_time` is the time of a scope's trigger or of the start of an analyzer's sweep, and `t0` that of a
-tagger's first bin.
+last one ended, so its records follow one another. A scope that waits for its trigger searches on
+from where it stopped, however far the clock has run on ([Triggering](#oscilloscope)). Which pulse
+the laser sends at a time t, which symbol an AWG is at and how warm the room is depend on t alone.
+Noise, clicks, a laser's phase and the start of a free-running AWG are drawn anew for every record.
+A result says when it was taken: `lab_time` is the time of a scope's trigger or of the start of an
+analyzer's sweep, and `t0` that of a tagger's first bin.
 
 ```python
 runner = Runner(setup, seed=1)
@@ -1254,27 +1255,77 @@ the last one ended. As on a real scope, the screen up to the trigger fills first
 the laser's next pulse and *edge* the next rising crossing of the level on the source channel;
 *free* waits for nothing. The edge trigger first searches a window as long as the record; with no
 crossing there, it simulates fresh signal from where the search stopped, twice as long each time, so
-edges further apart than the screen is wide still trigger every sweep, whatever the source. The wait
-is capped at `EDGE_SEARCH` = $2^{18}$ simulated points, which bounds the time a sweep takes. Each
-stretch also holds a record's worth of signal around its search, so the signal searched depends on
-the settings: 15 to 26 µs at the default 1 GHz, 5 GS/s, by time base, but as little as 2 µs at 8 GHz
-or 4 µs at 50 GS/s; a long record at a high bandwidth spends the whole cap on its first window and
-does not wait at all. A rarer edge, such as a detector clicking a few thousand times a second,
-leaves the sweep untriggered and the status reads Auto. The next sweep goes on searching where this
-one stopped or, if the lab clock is past that, as it is in the lab, at the clock. **H-pos**
-(`h_position`) moves the record from the trigger instant, for *sync* and *edge* alike: the screen
-shows H-pos − 5 div to H-pos + 5 div after the trigger instant (free run, with no trigger instant,
-ignores it). For *edge*, every stretch searched also holds the record wherever H-pos puts it, so the
-record and the edge that triggered are one stretch of signal: a beat note keeps its phase from sweep
-to sweep, and a single-photon detector stays dead after the click that triggered. That holds as far
-from the edge as `EDGE_SEARCH` again reaches, 26 µs at the default settings up to 400 ns/div but
-about 5 µs at 8 GHz and 50 GS/s, and can make a sweep take up to about twice as long as an
-untriggered one at H-pos 0. Further out, the record is simulated on its own, from H-pos after the
-trigger instant: a pulse train, an AWG's pattern or a beat note still sits where it should, but
-noise is drawn anew, and a detector's dead time does not carry over from the click that triggered.
+edges further apart than the screen is wide still trigger every sweep, whatever the source. One
+sweep searches at most `EDGE_SEARCH` = $2^{18}$ simulated points, which bounds the time it takes.
+Each stretch also holds a record's worth of signal around its search, so the signal searched depends
+on the settings: 15 to 26 µs at the default 1 GHz, 5 GS/s, by time base, but as little as 2 µs at
+8 GHz or 4 µs at 50 GS/s; a long record at a high bandwidth spends all of it on its first window.
 The display marks the trigger instant with a triangle at the top and, for edge mode, the level with
-a "T" arrow on the right edge. **Single shot** (`arm()`, `single()`, the SINGLE button) waits for
-the first trigger, keeps that one record and stops.
+a "T" arrow on the right edge.
+
+The edge trigger sees every sample of the ADC, also those that the memory does not keep on a slow
+time base, and the samples kept sit where one falls on the trigger instant. A 5 ns click pulse
+triggers at 100 µs/div, too, where they are 50 ns apart, and shows at $t = 0$. One case falls short
+of a real scope. Beyond 3 µs/div, at the default bandwidth and memory, light on a photodiode or a
+balanced detector and the voltage of a generator are simulated only next to the samples kept. There
+a shorter pulse triggers only if a sample falls on it: of 2 ns pulses 39 % do at 10 µs/div and 4 %
+at 100 µs/div. If a search finds nothing there, the report says how rarely the trigger looked. A
+faster time base or a larger memory (`max_points`) catches more.
+
+A real scope samples each moment once, and phoq's search does not. Where a stretch ends without an
+edge, the next one simulates the last of that signal again, as much as the screen shows before the
+trigger. A single-photon detector keeps its clicks there, but the noise of a photodiode or a
+balanced detector is drawn anew. A scope that triggers on noise can therefore show an edge left of
+the trigger that came after it was armed, but did not trigger it. A real scope never does. It
+happens on up to 5 % of the sweeps with the trigger at mid-screen and on up to 16 % with it at the
+right edge, most often when the noise crosses the level about once per screen.
+
+**When no trigger comes** in that much signal, the trigger mode (`trigger_mode`) decides, as on a
+real scope:
+
+- **Auto** draws the sweep all the same, and the status reads Auto. In the lab the next one starts
+  at the lab clock again, so the screen is always live. An edge rarer than some 40 000 per second at
+  the default settings, such as a click of a detector with a few thousand dark counts per second,
+  then comes and goes.
+- **Normal** draws only sweeps with a trigger. Until one comes, the last one stays on the screen,
+  and the scope searches on from where it stopped: it misses no signal, however rare the edge. The
+  status reads WAIT, with how much signal it has searched and how far it is behind the lab clock.
+  After a trigger the next search starts at the lab clock. What came in between is lost, as a real
+  scope misses signal while it rearms.
+
+The search is far slower than real time, since every point of the signal is simulated. In a second
+the lab searches some 0.5 ms of signal behind one photodiode and 2 ms behind a single-photon
+detector: a 500 Hz laser triggers about every 2 s, and dark counts of 3 kHz three times a second.
+More channels, light that interferes, and a higher bandwidth and sample rate slow it down, to 0.1 ms
+behind a delay-line interferometer and 0.01 ms at 20 GHz and 50 GS/s.
+
+A **single shot** (`arm()`, `single()`, the SINGLE button) waits the same way in either mode, keeps
+that one record and stops. A change of the scope's own settings starts the wait again at the lab
+clock. Its channels' scales and offsets and the other parts' settings do not, since it still waits
+for the same trigger. If none can come, because the source channel has no input or *sync* finds no
+pulsed laser, the report says so.
+
+In a script, `acquire()` in Normal mode and `single()` wait for 2 s at most, or for as long as
+`runner.timeout` says. That is the computer's time, as in a VISA timeout. Then they raise a
+`TimeoutError` that says how much signal they searched, and the next call goes on from there:
+
+```python
+osc.set(trigger="edge", trigger_level=1e-3, trigger_mode="normal")
+runner = Runner(setup, seed=1)
+runner.timeout = 10
+runner.acquire(osc)    # the next edge, if it comes within 10 s of searching
+```
+
+**H-pos** (`h_position`) moves the record from the trigger instant, for *sync* and *edge* alike: the
+screen shows H-pos − 5 div to H-pos + 5 div after the trigger instant (free run, with no trigger
+instant, ignores it). For *edge*, every stretch searched also holds the record wherever H-pos puts
+it, so the record and the edge that triggered are one stretch of signal: a beat note keeps its phase
+from sweep to sweep, and a single-photon detector stays dead after the click that triggered. That
+holds as far from the edge as `EDGE_SEARCH` again reaches, 26 µs at the default settings up to
+400 ns/div but about 5 µs at 8 GHz and 50 GS/s, and can make a sweep take up to about twice as long
+as an untriggered one at H-pos 0. Further out, the record is simulated on its own, from H-pos after
+the trigger instant: a pulse train, an AWG's pattern or a beat note still sits where it should, but
+noise and clicks are drawn anew.
 
 **Measurements.** Mean, min, max, peak-to-peak and RMS come from the full record. Frequency is
 measured from hysteretic mid-level crossings (±20 % of the swing) when the signal is clean and
@@ -1294,10 +1345,12 @@ divisions about its offset, and samples off the screen read the end codes. `Scop
 returns the integer codes. At 0, the default, samples are exact.
 
 **Not modeled:** ADC non-linearity and interleaving errors, equivalent-time sampling, trigger jitter
-and holdoff, probe loading, and an edge-triggered record's tie to its edge further than
-`EDGE_SEARCH` away (noise, laser phase, dead time). On the modulators: the electrodes' capacitance
-and velocity mismatch, which make a real EOM a low-pass on its drive (the generator's voltage is
-applied instantaneously); bias drift and its controller; chirp of single-drive devices.
+and holdoff, a trigger that sees light and generator voltages between the samples of a slow time
+base, a search that samples each moment only once (above), probe loading, and an edge-triggered
+record's tie to its edge further than `EDGE_SEARCH` away (noise, clicks). On the modulators: the
+electrodes' capacitance and velocity mismatch, which make a real EOM a low-pass on its drive (the
+generator's voltage is applied instantaneously); bias drift and its controller; chirp of
+single-drive devices.
 
 ### RF spectrum analyzer
 
@@ -1621,14 +1674,15 @@ to 0.1 dB, the variance of δ per bin, and that the noise is shared by every pat
 | POST | `/api/connections` | `{a, b}` connects ports (409 if either is in use) |
 | POST | `/api/disconnect` | `{port}` |
 | POST | `/api/instruments/{name}/autoset` | oscilloscope autoset |
-| POST | `/api/run` | acquire all instruments once |
+| POST | `/api/instruments/{name}/single` | arm an oscilloscope for a single shot, or cancel one that still waits |
+| POST | `/api/run` | acquire all instruments once (409 if an oscilloscope waited for its trigger in vain) |
 | POST | `/api/save` | write the autosave file now |
 | GET | `/api/export/python`, `/api/export/json` | the setup as code or JSON |
 | GET | `/api/export/bom` | the setup's bill of materials, as Markdown |
 | GET | `/api/export/schematic` | the setup as a 2D schematic, as SVG |
 | GET / POST | `/api/tasks` | analysis tasks; POST `{path}` loads a script's `@task` functions |
 | POST | `/api/tasks/{name}/{action}` | `restart`, `stop`, `start` or `clear` a task |
-| WS | `/ws` | streams `state`, `report`, `frame` (~15/s), `counter` (~1/s), `console` (task output) and, with every frame of the simulation, `time`: `elapsed`, the wall clock since the session started [s], `clock`, the lab clock of that frame [s], `clock_source`, where it comes from, and `limit`, the most frames per second |
+| WS | `/ws` | streams `state`, `report`, `frame` (~15/s), `wait` while an oscilloscope waits for its trigger (how much signal it has `searched` and how far it is `behind` the lab clock [s]), `counter` (~1/s), `console` (task output) and, with every frame of the simulation, `time`: `elapsed`, the wall clock since the session started [s], `clock`, the lab clock of that frame [s], `clock_source`, where it comes from, and `limit`, the most frames per second |
 
 ## Development and releases
 
@@ -1636,10 +1690,10 @@ to 0.1 dB, the variance of δ per bin, and that the noise is shared by every pat
 uv sync --all-extras && uv run pytest -q
 ```
 
-The lab's number boxes and the read-outs in its top bar run in the browser, so their checks are
-Node.js scripts, `tests/js/numfield.test.mjs` and `tests/js/util.test.mjs`. pytest runs them where
-Node.js 18 or newer is installed and skips them elsewhere; `node tests/js/numfield.test.mjs` runs
-one alone.
+The lab's number boxes, the oscilloscope's screen and the read-outs in the top bar run in the
+browser, so their checks are Node.js scripts, `numfield`, `scope` and `util.test.mjs` in `tests/js`.
+pytest runs them where Node.js 18 or newer is installed and skips them elsewhere;
+`node tests/js/numfield.test.mjs` runs one alone.
 
 The docstrings are reStructuredText, which `phoq docs` reads with Sphinx: ` ``code`` `, a role such
 as `` :class:`~phoq.Fiber` `` for a reference, `::` before an indented equation or example, and a

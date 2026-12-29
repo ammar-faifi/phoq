@@ -177,7 +177,10 @@ def cmd_run(args) -> None:
         print(f"analysis: {', '.join(t.name for t in tasks)} — {blocks} batches\n")
         Session(setup, tasks, seed=args.seed).run(blocks)
         return
-    results = setup.run(*args.instrument, seed=args.seed)
+    try:
+        results = setup.run(*args.instrument, seed=args.seed)
+    except TimeoutError as e:  # an oscilloscope waited for its trigger in vain
+        sys.exit(f"phoq run: {e}")
     print(results.summary())
     if args.plot:
         import matplotlib

@@ -10,6 +10,7 @@ from scipy.linalg.blas import dtbsv
 from scipy.signal import convolve, lfilter
 
 from .core import Component, FiberConnectors, Param
+from .labtime import LabTimes
 from .units import (
     COMMON_WAVELENGTHS,
     DARK_CURRENT,
@@ -765,25 +766,61 @@ class SinglePhotonDetector(_Detector):
 
 
 class ClickOutput:
-    """The click output of the detector ``d`` in equal bins of ``dt``, piece by piece:
-    its dead time, pulses and jitter run on from each piece to the next."""
+    """The click output of the detector ``d`` in equal bins of ``dt`` from the lab time
+    ``t0`` on, piece by piece: its dead time, pulses and jitter run on from each piece
+    to the next."""
 
-    def __init__(self, d: SinglePhotonDetector, dt: float, rng):
-        self.d, self.dt, self.rng = d, dt, rng
+    def __init__(self, d: SinglePhotonDetector, dt: float, rng, t0=0.0):
+        self.d, self.dt, self.rng, self.t0 = d, dt, rng, LabTimes.of(t0)
         self.blind = 0
         """Bins of the next piece that the last click's dead time covers."""
+
+        self.known, self.known_offsets = np.zeros(0, dtype=bool), np.zeros(0)
+        """Whether it clicks in each of the next bins, where that is known already, and
+        the jitter of these clicks."""
+
+        self.done, self.hits = 0, []
+        """How many bins it has been through. By piece, which of them clicked and the
+        jitter of these clicks."""
 
         self.clicks, self.offsets = np.zeros(0, dtype=bool), np.zeros(0)
         """The last bins, as far back as a click shows, and their clicks' jitter."""
 
+    def go_on(self, last: ClickOutput) -> None:
+        """Go on from ``last``, the output over a stretch of time that began earlier.
+        The dead time of its last click runs on, and the bins they share keep their
+        clicks: drawn again, they could click where it is known to have been silent."""
+        ago = float(self.t0.since(last.t0.start) - last.t0.after)  # since it began [s]
+        if ago < 0 or not last.hits:
+            return
+        hits, offsets = (np.concatenate(x) for x in zip(*last.hits, strict=True))
+        hits = np.rint((hits * last.dt - ago) / self.dt).astype(int)
+        end = max(0, round((last.done * last.dt - ago) / self.dt))
+        old, shared = hits < 0, (hits >= 0) & (hits < end)
+        if old.any():
+            self.hits = [(hits[old][-1:], offsets[old][-1:])]
+            self.blind = max(0, int(hits[old][-1]) + self.d.dead_bins(self.dt))
+        self.known, self.known_offsets = np.zeros(end, dtype=bool), offsets[shared]
+        self.known[hits[shared]] = True
+
     def piece(self, fields, n: int) -> np.ndarray:
         """The voltage in the next ``n`` bins, for the light ``fields`` in them."""
         d, dt = self.d, self.dt
-        new = d.detect(fields, dt, self.rng, n, blind=self.blind)
+        new, self.known = self.known[:n], self.known[n:]
+        offsets, self.known_offsets = np.split(
+            self.known_offsets, [np.count_nonzero(new)]
+        )
         self.blind = d.blind_after(new, dt, self.blind)
-        offsets = np.zeros(np.count_nonzero(new))
-        if d.timing_jitter > 0:
-            offsets = d.click_offsets(fields, new, dt, side_stream(self.rng))
+        if new.size < n:
+            rest = {key: E[new.size :] for key, E in fields.items()}
+            drawn = d.detect(rest, dt, self.rng, n - new.size, blind=self.blind)
+            self.blind = d.blind_after(drawn, dt, self.blind)
+            jitter = np.zeros(np.count_nonzero(drawn))
+            if d.timing_jitter > 0:
+                jitter = d.click_offsets(rest, drawn, dt, side_stream(self.rng))
+            new, offsets = np.append(new, drawn), np.append(offsets, jitter)
+        self.hits.append((self.done + np.flatnonzero(new), offsets))
+        self.done += n
         before = self.clicks.size
         clicks = np.append(self.clicks, new)
         offsets = np.append(self.offsets, offsets)

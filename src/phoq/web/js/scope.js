@@ -1,6 +1,6 @@
 // Oscilloscope display and window. Traces and measurements are computed by the Python server and
 // streamed as frames; this file only draws them and turns knob changes into API calls.
-import { fmtSI, CH_COLORS, esc, clamp, EditGuard } from './util.js';
+import { fmtSI, fmtTime, CH_COLORS, esc, clamp, EditGuard } from './util.js';
 import { NumBox, readValue } from './numfield.js';
 
 const DIVX = 10, DIVY = 8, PRE_DIV = 5;   // the trigger point sits mid-screen at H-pos 0
@@ -27,6 +27,8 @@ export class ScopeDisplay {
     this.running = true;
     this.armed = false;        // single shot: waiting for the first trigger
     this.held = false;         // showing the sweep a single shot captured
+    this.normal = false;       // Normal mode: only sweeps with a trigger are drawn
+    this.wait = null;          // while it waits: the signal it has searched and how far behind it is
     this.trigDiv = PRE_DIV;    // the trigger instant, in divisions from the left edge
     this.dirty = true;
     this.g.fillStyle = '#03090b';
@@ -35,14 +37,34 @@ export class ScopeDisplay {
 
   setFrame(frame) {
     this.frame = frame;
+    this.wait = null;
     this.data = frame.channels.map((ch) => (ch.data ? decode(ch.data) : null));
     this.dirty = true;
   }
 
-  /** The scope's settings: H-pos moves the trigger instant from mid-screen, as it moves the
-   *  record; free run has no trigger instant, so its marker stays put. */
-  setParams(p) {
+  /** The scope still waits for its trigger: `searched` and `behind` the lab clock [s]. */
+  setWait(wait) {
+    this.wait = wait;
+    this.dirty = true;
+  }
+
+  /** The scope's settings. H-pos moves the trigger instant from mid-screen, as it moves the
+   *  record; free run has no trigger instant, so its marker stays put. The sweep on the screen
+   *  follows the knobs too, for in Normal mode the next one may be long in coming. */
+  setState({ params: p, info }) {
+    const mode = info?.Mode ?? '';
+    this.running = p.running;
+    this.armed = mode.startsWith('wait');
+    this.held = mode.startsWith('hold');
+    this.normal = p.trigger !== 'free' && p.trigger_mode === 'normal';
     this.trigDiv = p.trigger === 'free' ? PRE_DIV : PRE_DIV - p.h_position / p.timebase;
+    const f = this.frame;
+    if (f) {
+      for (const key of ['timebase', 'trigger', 'trigger_source', 'trigger_level']) f[key] = p[key];
+      f.channels.forEach((ch, k) => {
+        for (const key of ['enabled', 'scale', 'offset']) ch[key] = p[`ch${k + 1}_${key}`];
+      });
+    }
     this.dirty = true;
   }
 
@@ -73,6 +95,9 @@ export class ScopeDisplay {
 
     const f = this.frame;
     if (f) {
+      // the sweep starts at `left` and spans `wide`, in divisions of the time base set now
+      const left = f.triggered ? this.trigDiv + f.t0 / f.timebase : 0;
+      const wide = (f.n * f.dt) / f.timebase;
       g.save();
       g.beginPath(); g.rect(0, top, W, gh); g.clip();
       f.channels.forEach((ch, k) => {
@@ -84,7 +109,7 @@ export class ScopeDisplay {
         g.lineWidth = 2;
         g.beginPath();
         for (let i = 0; i < d.length; i++) {
-          const x = (i / (d.length - 1)) * W;
+          const x = (left + (i / (d.length - 1)) * wide) * dx;
           const y = cy - (d[i] / ch.scale + ch.offset) * dy;
           if (i) g.lineTo(x, y); else g.moveTo(x, y);
         }
@@ -149,10 +174,16 @@ export class ScopeDisplay {
       g.fillStyle = '#fb923c';
       g.fillText(`T ${f.trigger.toUpperCase()}`, W - 100, 15);
     }
-    const [status, color] = this.armed ? ['WAIT', '#fbbf24'] : this.held ? ['SINGLE', '#38bdf8']
+    const waits = this.armed || (this.running && this.normal && (this.wait || !f?.triggered));
+    const [status, color] = waits ? ['WAIT', '#fbbf24'] : this.held ? ['SINGLE', '#38bdf8']
       : !this.running ? ['STOP', '#f87171'] : f?.triggered ? ["Trig'd", '#34d399'] : ['Auto', '#fbbf24'];
     g.fillStyle = color;
     g.fillText(status, W - 12, 15);
+    if (waits && this.wait) {
+      const { searched, behind } = this.wait;
+      g.font = '500 14px ui-monospace, Menlo, monospace';
+      g.fillText(`searched ${fmtTime(searched)}, ${fmtTime(behind)} behind the lab clock`, W - 12, 36);
+    }
     g.textAlign = 'left';
     if (f?.fs) {                                    // acquisition settings, like a scope's status line
       g.font = '500 14px ui-monospace, Menlo, monospace';
@@ -320,6 +351,8 @@ export class ScopePanel {
       const [trigger, src] = this.trig.value.split(':');
       set({ trigger, trigger_source: src ?? '' });
     };
+    this.trigMode = $('scope-trig-mode');
+    this.trigMode.onchange = () => set({ trigger_mode: this.trigMode.value });
     this.level = box($('scope-level'), 'Trigger level', (v) => set({ trigger_level: v }), { si: true });
     this.bw = box($('scope-bw'), 'Analog bandwidth', (v) => set({ bandwidth: v }), { menu: true });
     this.fs = box($('scope-fs'), 'Sample rate', (v) => set({ sample_rate: v }), { menu: true });
@@ -418,6 +451,8 @@ export class ScopePanel {
     this.trig.innerHTML = ['<option value="sync">Laser SYNC</option>']
       .concat([1, 2, 3, 4].map((i) => `<option value="edge:ch${i}">CH${i} edge ↑</option>`), ['<option value="free">Free run</option>']).join('');
     this.trig.value = p.trigger === 'edge' ? `edge:${p.trigger_source || 'ch1'}` : p.trigger;
+    this.trigMode.value = p.trigger_mode;
+    this.trigMode.closest('.ctl').hidden = p.trigger === 'free';
     const edgeCh = p.trigger === 'edge' ? Number((p.trigger_source || 'ch1').slice(2)) - 1 : -1;
     const unit = edgeCh >= 0 ? this.unitOf(c, edgeCh) : 'A';
     this.level.set(p.trigger_level, { spec: spec('trigger_level'), unit, disabled: p.trigger !== 'edge' });
@@ -434,11 +469,6 @@ export class ScopePanel {
     this.singleBtn.title = armed ? 'Waiting for the first trigger — press again to cancel' : 'Capture the first triggered sweep and hold it';
     this.el.classList.toggle('armed', armed);
     this.el.classList.toggle('held', held);
-    const part = this.lab.parts.get(c.name);
-    if (part?.display) {
-      Object.assign(part.display, { running: p.running, armed, held });
-      part.display.dirty = true;
-    }
 
     const outs = state.components.flatMap((d) => d.ports.filter((pt) => pt.kind === 'electrical' && pt.direction === 'out').map((pt) => ({ comp: d, port: pt })));
     this.rows.forEach((r, k) => {

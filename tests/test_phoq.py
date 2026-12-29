@@ -690,13 +690,8 @@ def test_single_shot_waits_for_edge_trigger_and_holds():
     osc = s["OSC-1"]
     assert osc.mode == "run"
     runner = Runner(s, seed=9)
-    res = runner.single(osc, attempts=500)
-    assert (
-        res is not None
-        and res.triggered
-        and res.trigger_source == "ch1"
-        and res.trigger_level == 0.5
-    )
+    res = runner.single(osc)
+    assert res.triggered and res.trigger_source == "ch1" and res.trigger_level == 0.5
     assert res["ch1"].data.max() >= 1.0  # a click sits in the window
     assert (
         osc.held is res

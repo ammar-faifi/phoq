@@ -135,6 +135,10 @@ class Network:
     """How long measuring the mean powers may take [s]. The lab sets a limit, and goes
     on with them in its next frame."""
 
+    timeout: float = 2.0
+    """How long a script lets an oscilloscope wait for its trigger [s], see
+    :attr:`phoq.Runner.timeout`."""
+
     def delays(
         self,
         detector,

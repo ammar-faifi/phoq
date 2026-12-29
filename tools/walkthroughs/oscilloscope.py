@@ -88,7 +88,7 @@ def capture() -> dict:
     lead = round(osc.h_position / dt) - pre
     extra = max(lead, -lead - n, 0)
     near = extra * k <= I.EDGE_SEARCH
-    before = max(0, -lead) if near else pre
+    before = max(0, -lead) if near or lead > 0 else pre
     after = max(0, lead + n) if near else n - pre
     span = max(n, extra) if near else n
     total = before + span + after  # edge trigger

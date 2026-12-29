@@ -37,7 +37,7 @@ from . import presets
 from .analysis import TaskWorker, load_tasks
 from .core import Component, Recorder, Setup, _ensure_registry
 from .engine import Network, report, trace
-from .instruments import Oscilloscope, PhotonCounter, SpectrumAnalyzer
+from .instruments import Oscilloscope, PhotonCounter, ScopeResult, SpectrumAnalyzer
 from .parties import Experiment
 
 FRAME_HZ = 15
@@ -175,8 +175,8 @@ class LabSession:
         self.esa_next: dict[str, float] = {}
         """When each spectrum analyzer sweeps next."""
 
-        self.sent_held: dict[str, int] = {}
-        """Scope → id of the held sweep already streamed."""
+        self.sent: dict[str, ScopeResult] = {}
+        """Scope → the sweep streamed last, which its screen still shows."""
 
         self.sweeps: dict[str, Generator] = {}
         """The sweeps under way, by instrument."""
@@ -196,8 +196,10 @@ class LabSession:
         for inst in self.setup.of_type(Recorder):
             # A change shows at once, not when a long record is over. A protocol's time
             # taggers go by its blocks.
-            if self.experiment is None or not isinstance(inst, PhotonCounter):
-                inst.recorded_until = None
+            if (
+                self.experiment is None or not isinstance(inst, PhotonCounter)
+            ) and inst.next_start() > self.setup.clock:
+                inst.restart()
         self.version += 1
         self.state_dirty = True
         if self.save_path is not None:
@@ -295,26 +297,27 @@ class LabSession:
 
     def sweep(self, inst, net: Network):
         """An instrument's next result, or None while its sweep goes on in the next
-        frame or its last one is not over yet."""
-        if inst.name not in self.sweeps:
-            if not self.is_over(inst):
-                return None
-            self.sweeps[inst.name] = inst.sweep(net, self.rng)
-        sweep = self.sweeps[inst.name]
-        until = time.monotonic() + SWEEPING / len(self.sweeps)
-        try:
-            while True:
-                next(sweep)
-                if time.monotonic() >= until:
+        frame or its last one is not over yet. One that waits for its trigger goes from
+        search to search, for as long as the frame allows, until it comes."""
+        name = inst.name
+        until = time.monotonic() + SWEEPING / len(self.sweeps.keys() | {name})
+        while True:
+            if name not in self.sweeps:
+                if not self.is_over(inst):
                     return None
-        except StopIteration as end:
-            res = end.value
-        except Exception:
-            self.sweeps.pop(inst.name, None)
-            raise
-        self.sweeps.pop(inst.name, None)
-        self.again.discard(inst.name)
-        return res
+                self.sweeps[name] = inst.sweep(net, self.rng)
+            try:
+                next(self.sweeps[name])
+            except StopIteration as end:
+                del self.sweeps[name]
+                self.again.discard(name)
+                if inst.waiting_since is None:
+                    return end.value
+            except Exception:
+                del self.sweeps[name]
+                raise
+            if time.monotonic() >= until:
+                return None
 
     def tick(self, with_counters: bool) -> list[dict]:
         """One streaming step: state (if changed), report, scope frames and, without a
@@ -335,21 +338,22 @@ class LabSession:
                 ]
             msgs.append({"type": "report", "report": rep})
             for inst in self.setup.of_type(Oscilloscope):
-                frame = None
-                if inst.armed:  # single shot: one try after the other
-                    frame = self.sweep(inst, net)
-                    if frame is not None and not inst.hold(frame):
-                        frame = None
-                elif inst.running:
-                    frame = self.sweep(inst, net)
-                elif inst.held is not None and self.sent_held.get(inst.name) != id(
-                    inst.held
-                ):
-                    frame = inst.held  # a held sweep goes out once
-                if frame is not None:
-                    if not inst.running:
-                        self.sent_held[inst.name] = id(frame)
-                    msgs.append({"type": "frame", "frame": frame.to_json()})
+                if inst.running or inst.armed:
+                    res = self.sweep(inst, net)
+                    if res is not None and inst.armed:
+                        inst.hold(res)
+                shown = inst.screen
+                if shown is not None and shown is not self.sent.get(inst.name):
+                    self.sent[inst.name] = shown
+                    msgs.append({"type": "frame", "frame": shown.to_json()})
+                if inst.waiting_since is not None:
+                    until = inst.recorded_until
+                    wait = {
+                        "instrument": inst.name,
+                        "searched": float(until - inst.waiting_since),
+                        "behind": max(0.0, float(self.setup.clock - until)),
+                    }
+                    msgs.append({"type": "wait", "wait": wait})
             for inst in self.setup.of_type(SpectrumAnalyzer):
                 now = time.monotonic()
                 due = now >= self.esa_next.get(inst.name, 0.0)
@@ -548,7 +552,7 @@ def create_app(
             raise HTTPException(404, str(e).strip("'\"")) from None
         except (ValueError, TypeError) as e:
             raise HTTPException(422, str(e)) from None
-        except ConnectionError as e:
+        except (ConnectionError, TimeoutError) as e:
             raise HTTPException(409, str(e)) from None
 
     @app.get("/api/catalog")
@@ -759,7 +763,7 @@ def create_app(
         await ws.accept()
         session.clients.add(ws)
         session.state_dirty = True
-        session.sent_held.clear()  # a new client gets any held sweeps too
+        session.sent.clear()  # a new client gets what is on the scopes' screens too
         session.console_full = True  # … and every console's history
         try:
             while True:

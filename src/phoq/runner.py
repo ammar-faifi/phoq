@@ -65,20 +65,26 @@ class Runner:
         self.wait = math.inf
         """How long measuring the mean powers may take [s]; the lab sets a limit."""
 
+        self.timeout = Network.timeout
+        """How long an oscilloscope may wait for its trigger [s], in Normal mode or for
+        a single shot, before it raises a ``TimeoutError``. That is the computer's time,
+        as in a VISA timeout. In 2 s a scope behind one detector searches some 1 to 6 ms
+        of signal, on a bench with many paths or at a high sample rate far less."""
+
     def network(self) -> Network:
         net = trace(self.setup)
-        net.wait = self.wait
+        net.wait, net.timeout = self.wait, self.timeout
         return net
 
     def acquire(self, instrument: Component | str, net: Network | None = None):
         inst = self.setup[instrument] if isinstance(instrument, str) else instrument
         return inst.acquire(net or self.network(), self.rng)
 
-    def single(self, instrument: Component | str, attempts: int = 100):
-        """Single shot on an oscilloscope: wait for the first trigger and hold that
-        sweep."""
+    def single(self, instrument: Component | str):
+        """Single shot on an oscilloscope: wait for the first trigger, for ``timeout``
+        seconds at most, and hold that sweep."""
         inst = self.setup[instrument] if isinstance(instrument, str) else instrument
-        return inst.single(self.network(), self.rng, attempts)
+        return inst.single(self.network(), self.rng)
 
     def _chosen(self, instruments: Iterable[Component | str]) -> list[Component]:
         """The given instruments, by object or by name; all of them when none are

@@ -573,23 +573,34 @@ class FiberConnectors:
 class Recorder:
     """Mixin for an instrument that records the bench over a stretch of lab time. Its
     records follow one another: the next starts at the lab clock or, if that is later,
-    where the last one ended."""
+    where the last one ended. While it waits for a trigger it goes on where it stopped,
+    however far the lab clock has run on, and so misses no signal."""
 
     recorded_until: Fraction | None = None
     """The lab time at which its last record ended [s]; None before the first one and
     after a rewind."""
 
+    waiting_since: Fraction | None = None
+    """The lab time from which it has searched all of the signal for its trigger [s], up
+    to ``recorded_until``; None while it does not wait for one."""
+
     def next_start(self) -> Fraction:
         """The lab time at which its next record starts [s]."""
+        if self.waiting_since is not None:
+            return self.recorded_until
         clock = Fraction(self.setup.clock if self.setup is not None else 0)
         last = self.recorded_until
         return clock if last is None else max(clock, last)
 
+    def restart(self) -> None:
+        """Take the next record from the lab clock on, wherever the last one ended."""
+        self.recorded_until = self.waiting_since = None
+
     def rewind(self) -> None:
-        """Forget what it has recorded (:meth:`phoq.Setup.rewind`), so that its next
-        record starts at the lab clock. One that keeps more from record to record drops
-        that as well."""
-        self.recorded_until = None
+        """Forget what it has recorded (:meth:`phoq.Setup.rewind`): the next record
+        starts at the lab clock. One that keeps more from record to record drops that as
+        well."""
+        self.restart()
 
 
 def _free_port(comp: Component, names: tuple[str, ...], kind: str) -> Port | None:
