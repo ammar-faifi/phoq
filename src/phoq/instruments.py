@@ -19,7 +19,7 @@ from .detectors import (
     Photodiode,
     SinglePhotonDetector,
     _Detector,
-    one_pole,
+    two_poles,
 )
 from .engine import Network, run_on, synthesize
 from .generators import ArbitraryWaveformGenerator, DCPowerSupply
@@ -666,10 +666,8 @@ class Oscilloscope(Recorder, Component):
         return (code / top * DIV_Y - DIV_Y / 2 - offset) * scale
 
     def _front_end(self, sig: np.ndarray, dt: float) -> np.ndarray:
-        """Analog input bandwidth: two cascaded poles, −3 dB at ``bandwidth``."""
-        for _ in range(2):
-            sig = one_pole(sig, 1.554 * self.bandwidth, dt, sig[0])
-        return sig
+        """Analog input bandwidth: two equal poles, together −3 dB at ``bandwidth``."""
+        return two_poles(sig, 1.554 * self.bandwidth, dt, sig[0])
 
     def _bins(self, inputs: dict, n: int, dt: float) -> np.ndarray:
         """Widths of the simulation's bins from one sample to the next, the sample's own

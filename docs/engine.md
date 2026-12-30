@@ -573,7 +573,8 @@ Only a single-photon detector's dead time carries over, on the photon counter an
   end to settle. Inputs are photodiode currents, single-photon-detector pulse trains, which have
   time bins of their own (section 6), or generator voltages.
 - **Front end.** Two identical poles at $`1.554\,f_\mathrm{BW}`$, so the −3 dB point is the set
-  bandwidth.
+  bandwidth. `two_poles()` is exact for an input that holds one value in each bin, however wide the
+  bins are. Running one pole twice would let 3 to 12 % too much noise through.
 - **Sampling.** One bin per sample: point sampling with no anti-alias filter, so a signal above
   half the sample rate aliases, at its full swing, as on a real scope. A click pulse shorter than
   the sample interval is caught only when a sample falls on it.
@@ -878,7 +879,11 @@ on 150 benches more with free-running generators.
   detector's 1 MHz monitor shows a 20 MHz beat as 27 % of its level instead of 4 %, and a 1 GBd
   pattern as 26 % instead of 6 %. The power of a pulsed, sine or OOK laser is averaged exactly, and
   a faster time base resolves everything. Single-photon detectors have short bins throughout
-  (section 6).
+  (section 6). Because light and voltages hold one value in each bin, signals near the bandwidth
+  read a little low. With 10 bins per $`1/f_\mathrm{BW}`$, as up to 400 ns/div at the default
+  settings, a sine at $`f_\mathrm{BW}`$ is 0.1 to 0.3 dB short of its right size. With 6, the
+  fewest, it is 0.2 to 0.6 dB. A detector's noise RMS is up to 1 % too high or 4 % too low. Both are
+  worst behind a photodiode much faster than the scope.
 - Photon counter: one bin per pulse and no tagger dead time. Each bin averages the light, so two
   pulses inside one bin interfere as if they overlapped, unless `oversample` splits the bin into
   sub-bins shorter than the pulses (a quarter of the width: the overlap is right to 2 %). Channel

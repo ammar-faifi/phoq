@@ -27,9 +27,9 @@ from phoq import (
 )
 from phoq import instruments as ins
 from phoq import server
-from phoq.detectors import one_pole
+from phoq.detectors import one_pole, two_poles
 from phoq.engine import report, trace
-from phoq.units import photon_energy
+from phoq.units import K_B, Q_E, photon_energy
 
 SLOW = (20e-6, 1e-3, 10e-3)
 
@@ -53,13 +53,30 @@ def on_scope(laser: dict, detector, **scope):
 
 def test_noise_reads_the_same_on_every_time_base():
     """A scope samples the instantaneous signal, so the noise of CW light has one RMS
-    whatever the time base: 0.73 µA here. It used to read 0.55 µA at 20 µs/div and
-    0.08 µA at 1 ms/div."""
-    _, read = on_scope(dict(mode="cw", power_dbm=0.0), Photodiode("PD"))
-    rms = read(1e-6).std()
-    assert rms == pytest.approx(0.73e-6, rel=0.03)
-    for tb in SLOW:
+    whatever the time base: what passes the photodiode's pole and the front end's two.
+    It used to read 0.55 µA at 20 µs/div and 0.08 µA at 1 ms/div, and later 9 % too much
+    everywhere."""
+    pd = Photodiode("PD")
+    _, read = on_scope(dict(mode="cw", power_dbm=0.0), pd)
+    f = np.linspace(0, 100e9, 1_000_001)
+    passed = 1 / (1 + (f / pd.bandwidth) ** 2) / (1 + (f / 1.554e9) ** 2) ** 2
+    density = 2 * Q_E * read(1e-6).mean() + 4 * K_B * pd.temperature / pd.load
+    rms = math.sqrt(density * passed.sum() * f[1])
+    for tb in (1e-6, *SLOW):
         assert read(tb).std() == pytest.approx(rms, rel=0.03)
+
+
+def test_the_bandwidth_is_where_a_sine_is_3_db_down():
+    """On every time base, also with the fewest bins per period. It used to read 2.3 dB
+    down there."""
+    s = Setup("bandwidth", seed=1)
+    fg = s.add(ArbitraryWaveformGenerator("FG", ch1_freq=1.0007e9, ch1_vpp=2.0))
+    osc = s.add(Oscilloscope("OSC", trigger="free"))
+    s.connect(fg.ch1, osc.ch1)
+    net = trace(s)
+    for osc.timebase in (400e-9, 1e-6, 100e-6):
+        v = osc.acquire(net, np.random.default_rng(4))["ch1"].data
+        assert v.std() * math.sqrt(2) == pytest.approx(math.sqrt(0.5), rel=0.03)
 
 
 def test_fast_light_keeps_its_swing_on_a_slow_time_base():
@@ -252,6 +269,20 @@ def test_a_pole_over_bins_of_different_widths():
         assert y[i] == pytest.approx(state, abs=1e-12)
     same = one_pole(x, 80e6, np.full(x.size, 1e-10), 0.3)
     assert np.allclose(same, one_pole(x, 80e6, 1e-10, 0.3), rtol=0, atol=1e-12)
+
+
+def test_two_poles_over_bins_of_different_widths():
+    """A step comes out as 1 − (1 + t/τ)·e^(−t/τ). Bins cut in two change nothing: the
+    input holds one value in each. One pole run twice fails both."""
+    tau, t = 1 / (2 * math.pi * 80e6), np.cumsum(WIDTHS)
+    step = two_poles(np.ones(t.size), 80e6, WIDTHS, 0.0)
+    assert np.allclose(step, 1 - (1 + t / tau) * np.exp(-t / tau), rtol=0, atol=1e-12)
+    x = np.random.default_rng(2).normal(1.0, 1.0, WIDTHS.size)
+    halves = two_poles(np.repeat(x, 2), 80e6, np.repeat(WIDTHS / 2, 2), 0.3)
+    whole = two_poles(x, 80e6, WIDTHS, 0.3)
+    assert np.allclose(halves[1::2], whole, rtol=0, atol=1e-12)
+    same = two_poles(x, 80e6, np.full(x.size, 1e-10), 0.3)
+    assert np.allclose(same, two_poles(x, 80e6, 1e-10, 0.3), rtol=0, atol=1e-12)
 
 
 @pytest.mark.parametrize("mode", ["cw", "pulsed", "sine", "ook"])

@@ -245,6 +245,17 @@ def one_pole(x: np.ndarray, bandwidth: float, dt, start: float) -> np.ndarray:
     return dtbsv(1, band, y, lower=1, diag=1, overwrite_x=1)
 
 
+def two_poles(x: np.ndarray, bandwidth: float, dt, start: float) -> np.ndarray:
+    """Two equal first-order low-passes in a row, exact for samples of width ``dt`` like
+    :func:`one_pole`. Running that twice is not: the second one's input still moves
+    within a sample, from ``first`` towards ``x``. A steady input with ``left`` of that
+    way still to go takes it to the same place."""
+    width = 2 * math.pi * bandwidth * dt  # in time constants
+    first = np.append(start, one_pole(x, bandwidth, dt, start)[:-1])
+    left = width * np.exp(-width) / -np.expm1(-width)
+    return one_pole(x + left * (first - x), bandwidth, dt, start)
+
+
 def _soft_clip(v: np.ndarray, swing: float) -> np.ndarray:
     """An amplifier output running into its rails at ±``swing``: linear to 0.03 % of its
     gain up to 60 % of the swing, 3 % compressed at 80 %, flat beyond (a 16th-power

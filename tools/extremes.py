@@ -48,7 +48,7 @@ from scipy.constants import c as C
 from scipy.constants import e as Q
 from scipy.constants import h as H
 from scipy.constants import k as K_B
-from scipy.optimize import curve_fit
+from scipy.optimize import curve_fit, minimize_scalar
 from scipy.signal import lfilter
 from scipy.special import erfc, erfcx, jv, ndtr, ndtri, polygamma
 
@@ -557,8 +557,11 @@ def scope_pulses(pulse, rate, photodiode, scope, screen, sampling):
         return math.sqrt(np.mean((y[where] - expected(t[where] + shift)) ** 2)) / top
 
     # a scope's time zero is good to a part of its rise time
-    shifts = np.linspace(0, 2.5 * min(r.dt, 1 / (6 * scope)), 11)
-    shift = min(shifts, key=lambda s: error(np.append(some, near), s))
+    most, where = 2.5 * min(r.dt, 1 / (6 * scope)), np.append(some, near)
+    fit = minimize_scalar(
+        lambda s: error(where, s * most), bounds=(0, 1), method="bounded"
+    )
+    shift = fit.x * most
     yield absolute("whole trace, rms error / peak", 0, error(some, shift), 0.03)
     highest = expected(t[near] + shift).max() / top
     yield absolute("highest sample / peak", highest, y[near].max() / top, 0.03)

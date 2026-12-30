@@ -22,7 +22,7 @@ REFS = {
     "_simulate": "phoq.instruments:Oscilloscope._simulate",
     "_time_grid": "phoq.instruments:_time_grid",
     "_front_end": "phoq.instruments:Oscilloscope._front_end",
-    "one_pole": "phoq.detectors:one_pole",
+    "two_poles": "phoq.detectors:two_poles",
     "_digitize": "phoq.instruments:Oscilloscope._digitize",
     "measure": "phoq.instruments:measure",
 }
@@ -133,9 +133,13 @@ def capture() -> dict:
             rises.append(int(i))
             armed = False
 
-    # the front end's first pole alone
-    alpha = -math.expm1(-dts * 2 * math.pi * 1.554 * osc.bandwidth)
+    # the front end's first pole alone, then both as two_poles() has them
+    theta = dts * 2 * math.pi * 1.554 * osc.bandwidth
+    alpha, left = -math.expm1(-theta), theta / math.expm1(theta)
     one_pole, _ = lfilter([alpha], [1.0, alpha - 1.0], raw, zi=[(1 - alpha) * raw[0]])
+    steady = raw + left * (np.append(raw[0], one_pole[:-1]) - raw)
+    both, _ = lfilter([alpha], [1.0, alpha - 1.0], steady, zi=[(1 - alpha) * raw[0]])
+    assert np.allclose(both, fe, rtol=1e-12, atol=0), "the two poles are not the code's"
 
     # the same bench at 1 ms/div, where the bins get unequal
     osc.timebase = 1e-3
@@ -196,6 +200,7 @@ def capture() -> dict:
             "top": top,
             "lsb": I.DIV_Y * osc.ch1_scale / top,
             "alpha": alpha,
+            "left": left,
             "pd_bw": pd.bandwidth,
             "rep": ld.rep_rate,
             "fwhm": ld.pulse_width,
