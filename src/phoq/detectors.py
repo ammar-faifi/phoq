@@ -246,14 +246,17 @@ def one_pole(x: np.ndarray, bandwidth: float, dt, start: float) -> np.ndarray:
 
 
 def two_poles(x: np.ndarray, bandwidth: float, dt, start: float) -> np.ndarray:
-    """Two equal first-order low-passes in a row, exact for samples of width ``dt`` like
-    :func:`one_pole`. Running that twice is not: the second one's input still moves
-    within a sample, from ``first`` towards ``x``. A steady input with ``left`` of that
-    way still to go takes it to the same place."""
+    """Two equal first-order low-passes in a row, settled at ``start``, for an input
+    that holds one value through each sample of width ``dt`` (a zero-order hold).
+
+    The first one feeds the second, but its output does not hold still: within a
+    sample it moves from ``first`` towards ``x``. So the second one gets the constant
+    input that brings it to the same output by the sample's end. That is their
+    weighted mean, with ``weight`` (0 to 1) on ``first``."""
     width = 2 * math.pi * bandwidth * dt  # in time constants
     first = np.append(start, one_pole(x, bandwidth, dt, start)[:-1])
-    left = width * np.exp(-width) / -np.expm1(-width)
-    return one_pole(x + left * (first - x), bandwidth, dt, start)
+    weight = width * np.exp(-width) / -np.expm1(-width)
+    return one_pole(weight * first + (1 - weight) * x, bandwidth, dt, start)
 
 
 def _soft_clip(v: np.ndarray, swing: float) -> np.ndarray:

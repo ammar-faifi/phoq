@@ -9,7 +9,7 @@ import types
 
 import numpy as np
 import pytest
-from scipy.signal import fftconvolve
+from scipy.signal import cont2discrete, fftconvolve, lfilter
 
 from phoq import (
     ArbitraryWaveformGenerator,
@@ -283,6 +283,15 @@ def test_two_poles_over_bins_of_different_widths():
     assert np.allclose(halves[1::2], whole, rtol=0, atol=1e-12)
     same = two_poles(x, 80e6, np.full(x.size, 1e-10), 0.3)
     assert np.allclose(same, two_poles(x, 80e6, 1e-10, 0.3), rtol=0, atol=1e-12)
+
+
+def test_two_poles_are_scipys_zero_order_hold():
+    """An independent check on equal bins. SciPy gives the output at the start of a
+    sample and phoq at its end: hence its first coefficient, a zero, is left out."""
+    x, w = np.random.default_rng(3).normal(size=2000), 2 * math.pi * 80e6
+    b, a, _ = cont2discrete(([w**2], [1, 2 * w, w**2]), 1e-9, method="zoh")
+    want = lfilter(b[0][1:], a, x)
+    assert np.allclose(two_poles(x, 80e6, 1e-9, 0.0), want, rtol=0, atol=1e-12)
 
 
 @pytest.mark.parametrize("mode", ["cw", "pulsed", "sine", "ook"])

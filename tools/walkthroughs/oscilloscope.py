@@ -135,10 +135,10 @@ def capture() -> dict:
 
     # the front end's first pole alone, then both as two_poles() has them
     theta = dts * 2 * math.pi * 1.554 * osc.bandwidth
-    alpha, left = -math.expm1(-theta), theta / math.expm1(theta)
+    alpha, weight = -math.expm1(-theta), theta / math.expm1(theta)
     one_pole, _ = lfilter([alpha], [1.0, alpha - 1.0], raw, zi=[(1 - alpha) * raw[0]])
-    steady = raw + left * (np.append(raw[0], one_pole[:-1]) - raw)
-    both, _ = lfilter([alpha], [1.0, alpha - 1.0], steady, zi=[(1 - alpha) * raw[0]])
+    mean = weight * np.append(raw[0], one_pole[:-1]) + (1 - weight) * raw
+    both, _ = lfilter([alpha], [1.0, alpha - 1.0], mean, zi=[(1 - alpha) * raw[0]])
     assert np.allclose(both, fe, rtol=1e-12, atol=0), "the two poles are not the code's"
 
     # the same bench at 1 ms/div, where the bins get unequal
@@ -200,7 +200,8 @@ def capture() -> dict:
             "top": top,
             "lsb": I.DIV_Y * osc.ch1_scale / top,
             "alpha": alpha,
-            "left": left,
+            "weight": weight,
+            "theta": theta,
             "pd_bw": pd.bandwidth,
             "rep": ld.rep_rate,
             "fwhm": ld.pulse_width,
