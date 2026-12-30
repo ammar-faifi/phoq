@@ -39,7 +39,7 @@ point sits mid-screen, and H-pos moves the screen from there."""
 EDGE_SEARCH = 2**18
 """Most simulated points that one sweep searches for its edge, some 25 ms of work behind
 a photodiode. Each stretch also holds a record's worth of signal around its search, so
-the signal searched depends on the settings: 15 to 26 µs at the default 1 GHz, 5 GS/s,
+the signal searched depends on the settings: 12 to 26 µs at the default 1 GHz, 5 GS/s,
 by time base, but as little as 2 µs at 8 GHz or 4 µs at 50 GS/s. With no edge in it,
 Auto mode draws the sweep untriggered, and Normal mode searches on in the next one.
 

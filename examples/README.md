@@ -98,7 +98,7 @@ DLI: cords 3 m (long arm) − 1 m (short arm) = 9.79 ns; delay line 100 ps + 105
 
 DPSK demodulation (photodiodes, one 2 µs scope sweep)
    linewidth  100 kHz: 199 slots decoded, 0 errors, mean contrast +0.991  (e^(−πΔνT) = 0.997)
-   linewidth   10 MHz: 199 slots decoded, 8 errors, mean contrast +0.721  (e^(−πΔνT) = 0.730)
+   linewidth   10 MHz: 199 slots decoded, 9 errors, mean contrast +0.719  (e^(−πΔνT) = 0.730)
    linewidth  100 MHz: 199 slots decoded, 91 errors, mean contrast +0.024  (e^(−πΔνT) = 0.043)
 ```
 
@@ -430,20 +430,20 @@ every sample on an end code of the ±9 mV screen.
 
 | Check | Result |
 | --- | --- |
-| Shot noise: σ² − σ_E² against LO power, −2 to 4 dBm | ∝ I: 396–401 codes² per mA, against 399 from 2q·I through the detector's and the scope's filters; R² = 0.9999 (Park: 0.9957) |
-| Dark noise σ_E² | 276 codes², against 277 from the NEP through the same filters (and 1/12 of quantization) |
+| Shot noise: σ² − σ_E² against LO power, −2 to 4 dBm | ∝ I: 400–404 codes² per mA, against 398 from 2q·I through the detector's and the scope's filters; R² = 0.9999 (Park: 0.9957) |
+| Dark noise σ_E² | 277 codes², against 276 from the NEP through the same filters (and 1/12 of quantization) |
 | Quantum-to-classical noise ratio at 1.8 mA | +4.2 dB = 2q(I₊ + I₋) over the NEP noise (+4.17 dB) |
-| Sample rate against the 45 MHz detector | acf(1) −0.002, 0.002, 0.072, 0.290 at 20, 50, 100, 200 MS/s, against 0.000, 0.004, 0.071, 0.292 from the filters' impulse response; H per sample 5.57, 5.56, 5.56, 5.43 bits; rate 0.11, 0.28, 0.56, 1.09 Gb/s |
-| 8-bit min-entropy against the ADC range, ±3σ, ±4σ, ±6σ, ±8σ | classical 1.61, 4.21, 5.49, 5.08 bits; quantum 5.78, 5.56, 4.97, 4.56 bits (best range 5.80) |
-| 12 and 16 bits at ±8σ | classical 9.08 and 13.08 bits; quantum 8.57 and 12.57 bits |
-| Extraction at 100 MS/s, 8 bits | 512 samples → 2721 bits, 531 Mb/s; output passes the frequency, runs and byte-χ² checks |
-| Vacuum input left open (flat FC/UPC), or an FC/APC cap on that flat port | RF OUTPUT at 37.9 mV, past the ±8.9 mV screen: every sample an end code; +39 to +43 % classical noise on top of the shot noise; capped FC/APC on FC/APC: none |
+| Sample rate against the 45 MHz detector | acf(1) −0.003, 0.002, 0.074, 0.306 at 20, 50, 100, 200 MS/s, against 0.000, 0.004, 0.075, 0.310 from the filters' impulse response; H per sample 5.57, 5.57, 5.56, 5.42 bits; rate 0.11, 0.28, 0.56, 1.08 Gb/s |
+| 8-bit min-entropy against the ADC range, ±3σ, ±4σ, ±6σ, ±8σ | classical 1.60, 4.17, 5.49, 5.08 bits; quantum 5.78, 5.57, 4.98, 4.57 bits (best range 5.80) |
+| 12 and 16 bits at ±8σ | classical 9.08 and 13.09 bits; quantum 8.56 and 12.58 bits |
+| Extraction at 100 MS/s, 8 bits | 512 samples → 2723 bits, 532 Mb/s; output passes the frequency, runs and byte-χ² checks |
+| Vacuum input left open (flat FC/UPC), or an FC/APC cap on that flat port | RF OUTPUT at 37.9 mV, past the ±8.7 mV screen: every sample an end code; +41 to +43 % classical noise on top of the shot noise; capped FC/APC on FC/APC: none |
 
 Every record draws its own noise: sweep k of record j comes from numpy's stream (seed, j, k), and
-`--seed` changes them all. With seeds 1, 2 and 3 the shot noise per mA stays within 396–411
-codes², acf(1) within 0.006 of the filters' values, and the min-entropies within ±0.03 bit, except the
-classical ones at ±3σ and ±4σ. Those are steep in the range the script picks from its first record, and
-read 1.53–1.61 and 4.03–4.21 bits. Every extraction passes.
+`--seed` changes them all. With seeds 1, 2 and 3 the shot noise per mA stays within 400–415 codes²,
+acf(1) within 0.005 of the filters' values, and the min-entropies within ±0.02 bit, except the
+classical ones at ±3σ and ±4σ. Those are steep in the range the script picks from its first record,
+and read 1.51–1.60 and 4.02–4.17 bits. Every extraction passes.
 
 The two side-information models want different ADC ranges. The classical worst case lets the
 adversary push a sample toward an end bin, so it needs a wide range. The quantum bound takes the

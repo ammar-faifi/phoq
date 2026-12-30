@@ -590,7 +590,7 @@ Only a single-photon detector's dead time carries over, on the photon counter an
   settings. The samples kept then sit where one falls on the crossing: they are picked anew from
   what is simulated or, where an input has only its samples, the record becomes a stretch of its
   own. With no crossing there it goes on: fresh signal from where the search stopped, twice as long
-  each time, until the crossing comes or `EDGE_SEARCH` ($2^{18}$ simulated points: 15 to 26 µs of
+  each time, until the crossing comes or `EDGE_SEARCH` ($2^{18}$ simulated points: 12 to 26 µs of
   signal at the default settings, less at a higher bandwidth or sample rate) runs out, which leaves
   the sweep untriggered. *free* waits for nothing.
 - **Waiting.** In Auto mode (`trigger_mode`) an untriggered sweep is drawn like any other. In Normal

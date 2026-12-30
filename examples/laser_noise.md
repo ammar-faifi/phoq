@@ -189,17 +189,17 @@ phoq run examples/laser_noise.py
 2. One input (INPUT− unplugged)
      VOA         I S_I − dark     2qI  RIN·I²  RIN read
      13    27.8 µA  -224.8    -230.5  -226.1    -135.0
-     17    11.1 µA  -231.3    -234.5  -234.1    -134.9
+     17    11.1 µA  -231.3    -234.5  -234.1    -135.0
      21     4.4 µA  -237.0    -238.5  -242.1    -135.2
-     25    1.75 µA  -241.6    -242.5  -250.1    -133.5
-   fit: q = 1.574e-19 C (-1.8 %), RIN = -135.03 dBc/Hz (set -135); crossover 2q/RIN = 10.1 µA
+     25    1.75 µA  -241.6    -242.5  -250.1    -133.6
+   fit: q = 1.573e-19 C (-1.8 %), RIN = -135.03 dBc/Hz (set -135); crossover 2q/RIN = 10.1 µA
 
 3. Both inputs: the difference current
      VOA   I₊ + I₋ S_I − dark 2q(I₊+I₋) difference one input would read
       0    1.09 mA  -214.4    -214.6    +0.15 dB         -194.2 (+20.2 dB)
      12    68.9 µA  -226.7    -226.6    -0.15 dB         -217.6 (+9.1 dB)
-     24    4.35 µA  -238.9    -238.6    -0.30 dB         -237.0 (+1.9 dB)
-   fit: q = 1.59e-19 C (-0.8 %); dark-noise clearance at 1.09 mA: 21.7 dB
+     24    4.35 µA  -238.9    -238.6    -0.34 dB         -237.0 (+1.9 dB)
+   fit: q = 1.588e-19 C (-0.9 %); dark-noise clearance at 1.09 mA: 21.7 dB
 ```
 
 (Rows abridged; the script prints seven of each.)
@@ -210,7 +210,7 @@ What the three measurements show:
   leads below 10 µA, the excess noise above. The fit returns the excess RIN to 0.03 dB, and the
   electron charge to 2 %; q is the harder term to pin down, since shot noise only leads at the low
   currents where the dark noise is comparable.
-- **Both inputs** stay on $`2q(I_+ + I_-)`$ within ±0.3 dB over more than two decades of current,
+- **Both inputs** stay on $`2q(I_+ + I_-)`$ within ±0.4 dB over more than two decades of current,
   and give q to 1 %. At 1 mA the same light on one diode would read 20 dB higher: that is the
   laser's excess over the shot-noise limit, and balanced detection removes it.
 - **Dark-noise clearance**, the ratio of shot noise to the amplifier's own noise (as the
@@ -237,7 +237,7 @@ with the oscilloscope as an 8-bit ADC (`adc_bits=8`), then estimates the min-ent
 hashes the samples into bits. Each step maps onto the plot:
 
 - The slope-1 line is the check that the samples are quantum noise. Park et al. (2025) show it at
-  R² = 0.9957; phoq gives 1.0000.
+  R² = 0.9957; phoq gives 0.9999.
 - The dark-noise clearance becomes the quantum-to-classical noise ratio, which sets how many bits
   survive an adversary who knows the classical part.
 - The CMRR residue is classical side information too, which is why the detector is balanced.

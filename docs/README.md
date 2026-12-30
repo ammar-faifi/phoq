@@ -774,12 +774,12 @@ In brackets, the model gives the same fit applied to `IQModulator.field()` of ev
 phoq run examples/iq_modulator.py
 
   case                                   EVM        I/Q angle       Q/I gain            carrier  outer/inner
-  operating point             5.5 % ( 5.5 %)    90.0° ( 90.0°)  1.002 (1.000)  -34.9 dB (-34.3 dB)  3.01 (3.00)
-  DC3 10° off quadrature     10.3 % (10.3 %)    99.9° (100.0°)  1.002 (1.000)  -35.7 dB (-35.1 dB)  3.04 (3.03)
-  DC1 0.5 V off the null      8.1 % ( 8.0 %)    89.8° ( 89.7°)  1.012 (1.010)  -23.1 dB (-23.0 dB)  2.37 (2.36)
-  linear drive, no arcsin    14.9 % (15.0 %)    90.2° ( 90.1°)  1.003 (1.002)  -35.2 dB (-34.9 dB)  2.01 (2.00)
+  operating point             5.3 % ( 5.4 %)    90.0° ( 90.0°)  1.001 (1.000)  -34.5 dB (-34.3 dB)  3.00 (3.00)
+  DC3 10° off quadrature     10.2 % (10.3 %)    99.9° (100.0°)  1.002 (1.000)  -35.4 dB (-35.1 dB)  3.04 (3.03)
+  DC1 0.5 V off the null      7.9 % ( 7.9 %)    89.9° ( 89.7°)  1.012 (1.010)  -23.1 dB (-23.0 dB)  2.37 (2.36)
+  linear drive, no arcsin    14.9 % (14.9 %)    90.2° ( 90.1°)  1.004 (1.002)  -35.1 dB (-34.9 dB)  2.00 (2.00)
 
-  receiver noise alone: 5.1 % EVM.
+  receiver noise alone: 5.0 % EVM.
 ```
 
 Each bias error moves its own number:
@@ -1140,9 +1140,9 @@ phoq run examples/balanced_detection.py
   Status                       Balanced
 
 Scope, 100 µs sweeps:
-  RF beat             0.535 V amplitude, expected 0.535 V (-0.1 %)
-  MONITOR± beat       0.248 V on (MON+ − MON−)/2, expected 0.248 V (-0.1 %): opposite on the two monitors
-  signal blocked      LO noise 259 mV rms on MONITOR+ (5.1 % of 5.05 V), the same on MONITOR− (correlation +1.00), 8.4 mV rms on RF
+  RF beat             0.536 V amplitude, expected 0.535 V (+0.2 %)
+  MONITOR± beat       0.249 V on (MON+ − MON−)/2, expected 0.248 V (+0.2 %): opposite on the two monitors
+  signal blocked      LO noise 270 mV rms on MONITOR+ (5.3 % of 5.05 V), the same on MONITOR− (correlation +1.00), 8.7 mV rms on RF
   LO noise rejection  30.0 dB (CMRR 30 dB)
   INPUT− dark         RF would sit at 5.05 V, beyond the ±4.6 V swing
 ```
@@ -1162,12 +1162,12 @@ above:
 | Sign in single detector mode (§3.2) | + from INPUT+, − from INPUT− | + / − |
 | CW saturation: PDB440C, PDB440A, PDB450C and PDB450A at 10³ V/A | 70 µW, 130 µW, 4.5 mW, 9 mW | 70.6 µW, 134 µW, 4.60 mW, 8.73 mW |
 | Monitor conversion gain; monitor saturation | 10 V/mW; above 1 mW | 10 V/mW; 1.00 mW |
-| CMRR measured as in §3.6 (one input against both, a sine at 1 and 30 MHz), CMRR 30 dB | 30 dB | 29.99, 30.06 dB |
-| 1 m of fiber between the cords (Δτ = 4.90 ns) at 1, 3 and 10 MHz (§3.7) | 30.24, 20.70, 10.27 dB | 30.22, 20.69, 10.27 dB |
+| CMRR measured as in §3.6 (one input against both, a sine at 1 and 30 MHz), CMRR 30 dB | 30 dB | 30.01, 30.06 dB |
+| 1 m of fiber between the cords (Δτ = 4.90 ns) at 1, 3 and 10 MHz (§3.7) | 30.24, 20.70, 10.27 dB | 30.22, 20.69, 10.28 dB |
 | RF noise at 10⁴ V/A: dark, then 50 µW and 400 µW on each input | 1.251, 1.337, 1.829 mV | 1.253, 1.337, 1.827 mV |
 | Monitor noise, dark | 180 µV rms | 180 µV rms (±2 %) |
-| A 1 MHz tone into the spectrum analyzer's 50 Ω | −0.760 dBm | −0.754 dBm |
-| Demo: RF beat, monitor beat, LO noise rejection | 0.535 V, 0.248 V, 30 dB | 0.535 V, 0.248 V, 30.0 dB |
+| A 1 MHz tone into the spectrum analyzer's 50 Ω | −0.759 dBm | −0.754 dBm |
+| Demo: RF beat, monitor beat, LO noise rejection | 0.535 V, 0.248 V, 30 dB | 0.536 V, 0.249 V, 30.0 dB |
 
 The model leaves out:
 
@@ -1260,7 +1260,7 @@ crossing there, it simulates fresh signal from where the search stopped, twice a
 edges further apart than the screen is wide still trigger every sweep, whatever the source. One
 sweep searches at most `EDGE_SEARCH` = $2^{18}$ simulated points, which bounds the time it takes.
 Each stretch also holds a record's worth of signal around its search, so the signal searched depends
-on the settings: 15 to 26 µs at the default 1 GHz, 5 GS/s, by time base, but as little as 2 µs at
+on the settings: 12 to 26 µs at the default 1 GHz, 5 GS/s, by time base, but as little as 2 µs at
 8 GHz or 4 µs at 50 GS/s; a long record at a high bandwidth spends all of it on its first window.
 The display marks the trigger instant with a triangle at the top and, for edge mode, the level with
 a "T" arrow on the right edge.
@@ -1548,18 +1548,18 @@ phoq run examples/linewidth_homodyne.py --plot dsh.png
 ```
 laser linewidth 100 kHz (coherence time 3.18 µs); delay 49 µs = 15 τc, coherence left e^(−2πΔν·τd) = 4.3e-14
 
-  Lorentzian fit       Δν =  99.5 kHz  (-0.5 %)
-  −3 dB point          Δν =  95.8 kHz  (-4.2 %)
-  −20 dB point / √99   Δν =  97.6 kHz  (-2.4 %)
+  Lorentzian fit       Δν =  99.7 kHz  (-0.3 %)
+  −3 dB point          Δν =   100 kHz  (+0.0 %)
+  −20 dB point / √99   Δν =   100 kHz  (+0.2 %)
 
 The delay must beat the coherence time (VBW 2 Hz each):
     spool        τd  τd/τc coherence        fit      −3 dB
     0.3 km   1.47 µs    0.5       0.4    137 kHz    298 kHz
-    0.6 km   2.94 µs    0.9      0.16    141 kHz    202 kHz
-      1 km    4.9 µs    1.5     0.046    101 kHz    121 kHz
-      2 km   9.79 µs    3.1    0.0021    100 kHz   98.3 kHz
-     10 km     49 µs   15.4   4.3e-14    100 kHz   94.4 kHz
-     25 km    122 µs   38.5   3.9e-34    101 kHz   90.7 kHz
+    0.6 km   2.94 µs    0.9      0.16    142 kHz    204 kHz
+      1 km    4.9 µs    1.5     0.046    101 kHz    108 kHz
+      2 km   9.79 µs    3.1    0.0021    100 kHz   98.2 kHz
+     10 km     49 µs   15.4   4.3e-14    100 kHz   99.6 kHz
+     25 km    122 µs   38.5   3.9e-34   99.9 kHz   92.1 kHz
 ```
 
 The measured spectrum matches $S_i(f)$ above in absolute level to within about 0.3 dB from 1 kHz
@@ -1597,16 +1597,16 @@ phoq run examples/linewidth_narrow.py --plot narrow.png
 ```
 1 kHz laser, coherence time τc = 318 µs
     spool   loss  τd/τc  depth     RBW     span  short-delay fit     one θ Lorentzian     −3 dB
-    100 km   19 dB   1.54   0.05  100 Hz   20 kHz           998 Hz     1 kHz   1.03 kHz  1.28 kHz
-    200 km   38 dB   3.08   0.00  100 Hz   20 kHz         1.02 kHz  1.01 kHz   1.02 kHz  1.04 kHz
-    400 km   76 dB   6.15   0.00  100 Hz   20 kHz         1.01 kHz  1.02 kHz   1.01 kHz  1.01 kHz
+    100 km   19 dB   1.54   0.05  100 Hz   20 kHz           996 Hz  1.01 kHz   1.03 kHz  1.25 kHz
+    200 km   38 dB   3.08   0.00  100 Hz   20 kHz         1.01 kHz  1.01 kHz   1.01 kHz  1.03 kHz
+    400 km   76 dB   6.15   0.00  100 Hz   20 kHz         1.01 kHz    987 Hz   1.01 kHz    955 Hz
 
 100 Hz laser, coherence time τc = 3.18 ms
     spool   loss  τd/τc  depth     RBW     span  short-delay fit     one θ Lorentzian     −3 dB
-     50 km   10 dB   0.08   0.86   10 Hz 20.4 kHz           101 Hz     33 Hz     655 Hz  1.69 kHz
-    100 km   19 dB   0.15   0.74   10 Hz 10.2 kHz          99.9 Hz   69.5 Hz     369 Hz    874 Hz
-    200 km   38 dB   0.31   0.54   10 Hz  5.1 kHz          99.2 Hz   35.9 Hz     218 Hz    449 Hz
-    500 km   95 dB   0.77   0.22   10 Hz 2.04 kHz          98.5 Hz   63.1 Hz     128 Hz    193 Hz
+     50 km   10 dB   0.08   0.86   10 Hz 20.4 kHz           102 Hz   33.1 Hz     654 Hz  1.71 kHz
+    100 km   19 dB   0.15   0.74   10 Hz 10.2 kHz           100 Hz   68.7 Hz     367 Hz    866 Hz
+    200 km   38 dB   0.31   0.54   10 Hz  5.1 kHz           101 Hz   35.6 Hz     217 Hz    449 Hz
+    500 km   95 dB   0.77   0.22   10 Hz 2.04 kHz          99.4 Hz     66 Hz     129 Hz    214 Hz
 ```
 
 At 1 kHz every column agrees once the delay passes a few $\tau_c$. At 100 Hz only the short-delay
@@ -1642,7 +1642,7 @@ laser (excess RIN −135 dBc/Hz) → VOA → 50:50 ─┬─ 1 m → INPUT+    B
 | --- | --- | --- |
 | Dark | (NEP·ℜ)² = −236.2 dB re 1 A²/Hz | −236.2 dB |
 | One input: fit of a·I + b·I², 1.8–28 µA | b = RIN = −135 dBc/Hz, a = 2q | −135.03 dBc/Hz; q to −1.8 % |
-| Both inputs, 4 µA to 1.1 mA | the difference at 2q(I₊ + I₋) | within ±0.3 dB; q to −0.8 % |
+| Both inputs, 4 µA to 1.1 mA | the difference at 2q(I₊ + I₋) | within ±0.4 dB; q to −0.9 % |
 | The same 1.1 mA on one diode | 20 dB above the shot noise | 20.2 dB |
 | Dark-noise clearance at 1.1 mA | shot over amplifier noise | 21.7 dB |
 

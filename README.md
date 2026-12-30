@@ -308,7 +308,7 @@ Each reference below was compared with the phoq code it covers (October–Decemb
     which phoq draws at detection; that is exact for coherent light, but excludes squeezed light.
     The docs now say "carries" where they said a diode "adds" shot noise.
   - Balanced photodetection: common noise cancels to the CMRR, while the two halves' shot noises are
-    uncorrelated and add. `examples/laser_noise.py` reproduces 2q(I₊ + I₋) to ±0.3 dB and q to
+    uncorrelated and add. `examples/laser_noise.py` reproduces 2q(I₊ + I₋) to ±0.4 dB and q to
     1 %.
   - [examples/laser_noise.md](examples/laser_noise.md) maps each article onto the code.
 - *T. Gehring et al., "Homodyne-based quantum random number generator at 2.9 Gbps secure against
@@ -327,8 +327,8 @@ Each reference below was compared with the phoq code it covers (October–Decemb
 - *S. Park et al., "Precision-balanced homodyne quantum random number generator with uncorrelated
   IID raw data and NIST-compliant full-entropy extraction", Phys. Scr. 100, 095117 (2025),
   [doi:10.1088/1402-4896/ae052e](https://doi.org/10.1088/1402-4896/ae052e).*
-  - §3.1: quantum noise linear in LO power above the electronic noise. phoq: R² = 1.0000 (seeds
-    1–3: 0.9999–1.0000), against their 0.9957.
+  - §3.1: quantum noise linear in LO power above the electronic noise. phoq: R² = 0.9999
+    (seeds 1–3 alike), against their 0.9957.
   - §3.2: balancing the two photocurrents to keep the LO's noise out. phoq trims the coupler, as
     they trim the split with a half-wave plate.
   - §3.3: correlations falling as the bandwidth exceeds the ADC's Nyquist frequency.

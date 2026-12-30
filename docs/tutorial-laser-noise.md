@@ -182,10 +182,10 @@ Read the noise with the laser's **Excess RIN** at −130 dBc/Hz, then again with
 | Attenuation | INPUT+ | excess RIN −130 | excess RIN off |
 |---|---|---|---|
 | 13 dB | 27.8 µW | **−73.8 dBm** | −82.7 dBm |
-| 16 dB | 13.9 µW | −79.1 dBm | −84.9 dBm |
+| 16 dB | 13.9 µW | −79.0 dBm | −84.9 dBm |
 | 20 dB | 5.55 µW | −84.6 dBm | −87.0 dBm |
 | 25 dB | 1.75 µW | −88.1 dBm | −88.5 dBm |
-| 30 dB | 555 nW | −89.1 dBm | −89.1 dBm |
+| 30 dB | 555 nW | −89.0 dBm | −89.1 dBm |
 
 Both columns are the light's intensity noise over the amplifier's floor. How it grows with the
 photocurrent I tells its two parts apart:

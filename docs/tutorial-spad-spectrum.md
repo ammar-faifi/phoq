@@ -189,9 +189,10 @@ W is 1/(Expected click rate − 250 Hz): the dark counts left out.
   apart: their spacing is the SPAD's count rate, read off the screen.
 - **The line grows as r²,** from −73.9 dBm alone (section 4) to −60.2 dBm, 14 dB for five times
   the clicks. It can grow no further: the count rate cannot pass 1/τd = 25 kHz.
-- **The pedestal falls,** although the SPAD clicks five times as often: the Median level reads
-  −86.9 dBm, 6 dB under section 4's. A perfectly regular click train would be all lines and no
-  noise. The short random wait W is all that is left of the randomness.
+- **The pedestal falls,** although the SPAD clicks five times as often: the Median level reads about
+  −90 dBm, 9 dB under section 4's. A perfectly regular click train would be all lines and no
+  noise. The short random wait W is all that is left of the randomness, and rounding the clicks to
+  the analyzer's 1 ns **Time bin for clicks** adds about 1 dB to it.
 - **As W grows toward τd,** the random part of each interval grows and the rhythm blurs. The copies
   broaden and sink, the outer ones first, until only low humps are left.
 
