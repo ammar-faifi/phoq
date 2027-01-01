@@ -2,8 +2,10 @@
 detector's detect, photons, click_probability, dead_bins and blind_after, replayed line
 by line on a weak pulsed laser → 50:50 → two SPDs bench, every intermediate array kept.
 The replay is checked against acquire() itself. The run is cut into two chunks, and the
-seed puts a click inside the dead time carried across the cut."""
+seed puts a click inside the dead time carried across the cut. Run this file to find
+such a seed."""
 
+import itertools
 import math
 from fractions import Fraction
 
@@ -15,7 +17,12 @@ from phoq.engine import synthesize, trace
 from phoq.labtime import LabTimes
 from phoq.units import photon_energy, side_stream
 
-SEED = 18
+SEED = 663
+"""One whose clicks show all that the page tells (``_tale``)."""
+
+SHOWN = 160
+"""How many of SPD-1's bins the page draws one by one."""
+
 REFS = {
     "acquire": "phoq.instruments:PhotonCounter.acquire",
     "detect": "phoq.detectors:SinglePhotonDetector.detect",
@@ -51,11 +58,38 @@ def bench():
     return s
 
 
-def capture() -> dict:
+def _tale(raw: dict, kept: dict, step: int, dead: int) -> dict:
+    """The clicks the page tells of. An error if one is missing: then SEED needs another
+    value."""
+    hits = np.flatnonzero(raw["ch1"][:SHOWN])
+    live = np.flatnonzero(kept["ch1"][:SHOWN])
+    lost = [(int(i), int(live[live < i].max())) for i in hits if i not in live]
+    next_ = [(int(b), int(a)) for a, b in itertools.pairwise(live) if b - a == dead]
+    assert lost and next_, "one is dropped, and one comes as the dead time ends"
+    last1, last2 = (int(np.flatnonzero(kept[ch][:step]).max()) for ch in kept)
+    carried = last2 + dead - step
+    assert last1 + dead <= step and carried > 0, "only SPD-2 goes dead into chunk 2"
+    hidden = np.flatnonzero(raw["ch2"][step : step + carried])
+    assert hidden.size, "SPD-2 would click while it is still dead"
+    both = np.flatnonzero(kept["ch1"] & kept["ch2"])
+    assert both.size > 1, "both click in some bins"
+    assert np.diff(both).min() > 200, "and their labels have room"
+    return {
+        "hits": int(hits.size),
+        "lost": lost[0],
+        "next": next_[0],
+        "last": [last1, last2],
+        "carried": carried,
+        "hidden": step + int(hidden[0]),
+        "both": both.tolist(),
+    }
+
+
+def capture(seed: int = SEED) -> dict:
     s = bench()
     cnt = s["CNT-1"]
     net = trace(s)
-    rng = np.random.default_rng(SEED)
+    rng = np.random.default_rng(seed)
 
     # acquire()
     inputs = {}
@@ -81,14 +115,12 @@ def capture() -> dict:
     nbar_all = {ch: np.zeros(cnt.slots) for ch in inputs}
     u_all = {ch: np.zeros(cnt.slots) for ch in inputs}
     raw_all = {ch: np.zeros(cnt.slots, dtype=bool) for ch in inputs}
-    blind_log, carry = [], {}
+    blind_log = []
     for a in range(0, cnt.slots, step):
         b = min(cnt.slots, a + step)
         t = shift + np.arange(a, b) * dt - dt / 2
         t = LabTimes(began, t)
-        fields = synthesize(
-            net, set(inputs.values()), t, dt / m, rng, offsets, carry=carry
-        )
+        fields = synthesize(net, set(inputs.values()), t, dt / m, offsets)
         for ch, d in inputs.items():  # SinglePhotonDetector.detect, line by line
             nbar = d.photons(fields[d], dt / m, (b - a) * m, weighted=True)
             p = d.click_probability(nbar, dt)
@@ -112,8 +144,9 @@ def capture() -> dict:
             blind[ch] = d.blind_after(c, dt, blind[ch])
             blind_log.append({"ch": ch, "a": a, "b": b, "in": before, "out": blind[ch]})
 
+    tale = _tale(raw_all, clicks, step, inputs["ch1"].dead_bins(dt))
     s2 = bench()
-    res = s2["CNT-1"].acquire(trace(s2), np.random.default_rng(SEED))
+    res = s2["CNT-1"].acquire(trace(s2), np.random.default_rng(seed))
     for ch in inputs:
         assert np.array_equal(
             res.clicks[ch], clicks[ch]
@@ -157,9 +190,10 @@ def capture() -> dict:
             "coinc": res.coincidences("ch1", "ch2"),
             "expect_coinc": q1 * q2 * cnt.slots,
             "blind": blind_log,
-            "seed": SEED,
+            "seed": seed,
             "mu_laser": ld.power / (photon_energy(ld.wavelength) * ld.rep_rate),
         },
+        "tale": tale,
         "u1": [float(f"{x:.4g}") for x in u_all["ch1"]],
         "u2": [float(f"{x:.4g}") for x in u_all["ch2"]],
         "raw1": [int(i) for i in np.flatnonzero(raw_all["ch1"])],
@@ -167,3 +201,13 @@ def capture() -> dict:
         "c1": [int(i) for i in np.flatnonzero(clicks["ch1"])],
         "c2": [int(i) for i in np.flatnonzero(clicks["ch2"])],
     }
+
+
+if __name__ == "__main__":
+    for seed in itertools.count(1):
+        try:
+            capture(seed)
+        except AssertionError:
+            continue
+        print(f"SEED = {seed}")
+        break

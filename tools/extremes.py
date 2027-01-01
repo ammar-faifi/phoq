@@ -75,6 +75,7 @@ from phoq import (
     SpectrumAnalyzer,
     trace,
 )
+from phoq.labtime import LabTimes
 from phoq.units import fmt_si
 
 SIGMAS = 5
@@ -308,7 +309,8 @@ def grid(name: str, thin: int = 1, **axes: Iterable):
 
 # ---- benches -------------------------------------------------------------------------
 def read(instrument, seed: int = 1):
-    """One acquisition of an instrument on its bench."""
+    """One acquisition of an instrument on its bench, all its noise drawn by ``seed``."""
+    instrument.setup.history_seed = seed
     return instrument.acquire(trace(instrument.setup), np.random.default_rng(seed))
 
 
@@ -769,7 +771,9 @@ def scope_sync(pulse, rate, later):
 )
 def scope_edge(shape, rate, periods, level, h_position):
     """The edge trigger on a wave of ±1 V: the source rises through the level at t = 0,
-    the screen sits at H-pos [div], and with five periods on it an edge is there."""
+    the screen sits at H-pos [div], and with five periods on it an edge is there. A
+    wave that passes the level for less than the ADC's sample interval may hide from
+    it: 1 GHz and 5 GS/s always meet at the same five places of the period."""
     timebase = periods / rate / 10
     if not 1e-12 <= timebase <= 10 or h_position * timebase > 10:
         return
@@ -787,7 +791,9 @@ def scope_edge(shape, rate, periods, level, h_position):
     )
     Setup("edge") << fg.ch1 >> osc.ch1
     r = read(osc, 3)
-    if periods >= 5:
+    beyond = {"sine": math.acos(abs(level)) / math.pi, "ramp": (1 - abs(level)) / 2}
+    shorter = beyond.get(shape, 0.1) / rate  # its time above or below the level
+    if periods >= 5 and shorter > 1 / osc.sample_rate:
         yield holds("finds the edge", r.triggered, f"{fmt_si(1 / r.dt, 'S/s')}")
     if not r.triggered:
         return
@@ -919,6 +925,7 @@ def scope_autoset(mode, rate, power):
     laser.pulse_width = min(10e-9, 0.1 / rate)
     osc = Oscilloscope()
     Setup("autoset") << laser >> Photodiode(bandwidth=10e9) >> osc.ch1
+    osc.setup.seed = 1
     osc.autoset(trace(osc.setup), np.random.default_rng(1))
     y = read(osc)["ch1"].data / osc.ch1_scale + osc.ch1_offset
     note = f"{y.min():.1f} to {y.max():.1f} div"
@@ -1613,6 +1620,7 @@ def tagger_long_run(first_bin):
     """Up to a day into a run of 1 ns bins, time stamps keep their picoseconds."""
     cnt = PhotonCounter(slots=100_000, bin_rate=1e9)
     lit(1e8, timing_jitter=50e-12) >> cnt.ch1
+    cnt.setup.seed = 1
     r = cnt.acquire(trace(cnt.setup), np.random.default_rng(1), at=first_bin / 1e9)
     stamps = r.timestamps("ch1")
     true = np.flatnonzero(r.clicks["ch1"]) / 1e9 + r.fine["ch1"]
@@ -1753,13 +1761,13 @@ def awg_jitter(shape, of_width):
     """Edges of a ±1 V output that jitter by a share of the pulse width: how far they
     spread, and that the output never leaves its two levels."""
     rate, duty = 1e9, {"square": 0.5, "pulse": 0.1, "pattern": 1.0}[shape]
-    fg = ArbitraryWaveformGenerator(jitter=of_width * duty / rate, ch1_vpp=2.0)
+    fg = ArbitraryWaveformGenerator("FG", jitter=of_width * duty / rate, ch1_vpp=2.0)
+    Setup("jitter", seed=1).add(fg)
     if shape == "pattern":
         bits = np.random.default_rng(1).random(64) < 0.5
         fg.set_pattern("ch1", np.where(bits, 1.0, -1.0), rate=rate)
     else:
         fg.set(ch1_shape=shape, ch1_freq=rate, ch1_duty=duty)
-    fg.start(np.random.default_rng(1))
     v = fg.voltage("ch1", np.random.default_rng(2).uniform(0, 20_000 / rate, 200_000))
     yield absolute("highest |V|", 1, np.abs(v).max(), 1e-9, "V")
     if shape == "square" and of_width <= 0.1:
@@ -2063,6 +2071,104 @@ def laser_rin(rin, bandwidth):
     yield relative("mean", current, y.mean(), 0.01, sigma=noise / math.sqrt(y.size / 2))
 
 
+def weights(look) -> np.ndarray:
+    """What the values of ``look()`` are made of: a row for each normal number that a
+    part's history draws for them, a column for each value. They add these numbers up,
+    so each row is a look with one of them at 1 and all others at 0."""
+    from phoq import history  # copies of phoq from before 2027 have none
+
+    draw, used = history._normal, {}
+
+    def only(number):
+        def numbers(key, k):
+            which = k.astype(np.uint64) + np.uint64(key % 2**64)
+            if number is None:
+                used.update(dict.fromkeys(which.ravel().tolist()))
+                return np.zeros(k.shape)
+            return 1.0 * (which == np.uint64(number))
+
+        history._normal = numbers
+        return look()
+
+    try:
+        if np.any(only(None)):
+            raise ValueError("there is more in it than these numbers")
+        return np.array([only(number) for number in list(used)])
+    finally:
+        history._normal = draw
+
+
+@grid(
+    "laser.walk",
+    bins=(1e-13, 1e-10, 1e-6, 1e-3),
+    of_bin=(1e-3, 0.3, 1.1, 30.4),
+    looks=("equal bins", "unequal bins", "in pieces", "two instruments"),
+    clock=(0.37, 1e6),
+)
+def laser_walk(bins, of_bin, looks, clock):
+    """The random walk behind a laser's phase and its intensity noise, on two paths that
+    are ``of_bin`` bins apart. Between any two moments its variance is the time between
+    them, unless they are so close together that they count as one. It adds up normal
+    numbers, so that holds exactly or not at all."""
+    from phoq.history import FINEST
+
+    walk, least = Laser("LD").history.walk, 2.0**-FINEST
+    steps = [0.0, 0.2, 1.0, 1.9, 4.3] if looks == "unequal bins" else range(5)
+    rows = np.subtract.outer(np.array([0.0, -of_bin]), -np.array(steps)) * bins
+    parts = [rows]
+    if looks == "in pieces":
+        parts = [rows[:, :2], rows[:, 2:3], rows[:, 3:]]
+    elif looks == "two instruments":
+        parts = [rows, 2.7 * rows[:, :3] + 0.1 * bins]
+    w = weights(
+        lambda: np.concatenate(
+            [walk("phase", LabTimes(clock, x)).ravel() for x in parts]
+        )
+    )
+    t = np.concatenate([x.ravel() for x in parts])
+    apart = np.abs(np.subtract.outer(t, t))
+    if apart.max() <= least:
+        return
+    seen = np.sum((w[:, :, None] - w[:, None, :]) ** 2, axis=0)
+    off = np.where(apart > least, np.abs(seen / np.maximum(apart, least) - 1), 0.0)
+    worst = np.unravel_index(off.argmax(), off.shape)
+    yield relative("variance between two moments", apart[worst], seen[worst], 1e-6)
+
+
+@grid(
+    "laser.phase_noise",
+    linewidth=(1e4, 1e6, 1e8),
+    apart=(0.2e-9, 1.3e-9, 9.9e-9),
+    stop=(1e8, 1e9),
+)
+def laser_phase_noise(linewidth, apart, stop):
+    """An interferometer turns a laser's phase noise into noise of its power. Its
+    densities at four phases a quarter of a period apart add up to the same wherever on
+    the fringe they are, and so does the shot noise."""
+    rbw = min(stop, 1 / apart) / 100
+    esa = analyzer(stop, rbw, detector="rms", auto_vbw=False, vbw=max(1.0, rbw / 300))
+    pd = quiet()
+    arm = interferometer(Laser(mode="cw", power_dbm=0.0, linewidth=linewidth), pd)
+    pd >> esa.inp
+    density, looks = 0.0, 0
+    for quarter in range(4):
+        arm.delay = apart + quarter / 4 * WAVELENGTH / C
+        r = read(esa, 1 + quarter)
+        f, seen = r.psd()
+        density = density + seen
+        looks += r.records
+    band = (f > 4 * r.rbw) & (f < min(0.9 * stop, 0.5 / apart))
+    u = np.linspace(0, apart, 2001)
+    decay = 2 * math.pi * linewidth
+    alike = math.exp(-decay * apart) * np.expm1(decay * (apart - u))
+    both = [4 * np.trapezoid(alike * np.cos(2 * math.pi * x * u), u) for x in f[band]]
+    current = INGAAS * 2e-3 * CORD**4 * HALF**2
+    want = 2 * np.mean(both) * current**2 * 50 + 4 * 2 * Q * current * 50
+    sigma = 4.34 / math.sqrt(looks * np.ptp(f[band]) / r.rbw / 1.5)
+    seen = density[band].mean()
+    yield absolute("density", dbm(want), dbm(seen), 0.2, "dB", sigma=sigma)
+
+
 # ---- optics --------------------------------------------------------------------------
 @grid(
     "optics.modulator",
@@ -2215,6 +2321,7 @@ PLAIN = {
     "/ bandwidth": "window",
     "× the stop frequency": "tone line resolution",
     "× the width": "of_width",
+    "× the bin": "of_bin",
     "× the laser's": "of_laser",
     "× the threshold": "of_threshold",
     "× the travel": "of_travel",

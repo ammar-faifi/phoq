@@ -152,7 +152,7 @@ def test_steady_state_matches_synthesized_16qam():
     net = trace(s)
     mean = report(s, net)["detectors"]["PM"]["power"]
     t = (np.arange(512 * 4) + 0.5) / 25e6 / 4
-    field = synthesize(net, [s["PM"]], t, 1e-12, np.random.default_rng(1))[s["PM"]]
+    field = synthesize(net, [s["PM"]], t, 1e-12)[s["PM"]]
     synth = float(np.mean(sum(np.abs(f) ** 2 for f in field.values())))
     assert mean == pytest.approx(synth, rel=0.01)
     assert iqm.mean_factor() == pytest.approx(np.mean(np.abs(sym) ** 2) / 4, rel=0.01)

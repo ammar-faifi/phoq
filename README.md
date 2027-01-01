@@ -197,7 +197,7 @@ Each reference below was compared with the phoq code it covers (October–Decemb
   a coherent state with Poissonian photon number $P(n) = e^{-|\alpha|^2}|\alpha|^{2n}/n!$ and mean
   $|\alpha|^2$, its initial phase is unknown, and a coherent state with a random phase equals a
   Poissonian mixture of number states. The `Laser` follows this: `mean_photon_number` $= E/h\nu$, a
-  uniformly random start phase per acquisition, a Wiener-process phase whose correlation decays
+  uniformly random start phase, a Wiener-process phase whose correlation decays
   with the coherence time $1/\pi\Delta\nu$, and `phase_randomized` for weak-coherent-pulse
   sources. §16: a beam splitter maps
   $(\alpha_1, \alpha_2) \to ((\alpha_1 + i\alpha_2)/\sqrt2, (i\alpha_1 + \alpha_2)/\sqrt2)$,

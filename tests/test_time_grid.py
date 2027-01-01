@@ -321,7 +321,7 @@ def test_intensity_noise_on_bins_of_different_widths():
     laser = Laser("LD", mode="cw", rin_db_hz=-120.0)
     widths = np.tile([1e-9, 4e-9, 25e-9], 20_000)
     t = np.cumsum(widths) - widths
-    delta = laser.intensity_factor(np.stack((t, t)), widths, np.random.default_rng(1))
+    delta = laser.intensity_factor(np.stack((t, t)), widths)
     delta = delta**2 - 1
     assert np.allclose(delta[0], delta[1], atol=1e-9)
     for i, dt in enumerate(widths[:3]):
@@ -632,7 +632,7 @@ def test_the_fastest_time_base_simulates_no_more_than_it_needs(monkeypatch):
     bins, real = [], ins.synthesize
 
     def counting(net, dets, t, *args, **kwargs):
-        bins.append(t.size)
+        bins.append(t.size if dets else 0)
         return real(net, dets, t, *args, **kwargs)
 
     monkeypatch.setattr(ins, "synthesize", counting)

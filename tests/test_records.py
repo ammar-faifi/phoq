@@ -1,7 +1,7 @@
-"""A record that takes several calls of ``synthesize()`` is still one record: the room,
-the generators and the lasers' phases run on from each call to the next. A time tagger's
-chunks used to put the room back to the lab clock, start free-running generators anew
-and draw new laser phases, and so did other instruments in their own ways."""
+"""Every record is a look at one bench, which goes on between them. The room, the
+generators and the lasers' phases are at a lab time what they are, whoever looks, in
+however many pieces. Each record used to draw new phases and to start free-running
+generators anew, and so did each chunk of a time tagger's."""
 
 import math
 
@@ -12,6 +12,7 @@ from phoq import (
     ArbitraryWaveformGenerator,
     Attenuator,
     Coupler,
+    FiberSpool,
     IntensityModulator,
     Laser,
     Oscilloscope,
@@ -20,41 +21,46 @@ from phoq import (
     PhotonCounter,
     PowerMeter,
     RoomTemperatureController,
+    Runner,
     Setup,
     SinglePhotonDetector,
+    SpectrumAnalyzer,
 )
 from phoq import instruments as ins
 from phoq.engine import synthesize, trace
+from phoq.labtime import LabTimes
 
-KINDS = ("room", "driven", "beat")
+KINDS = ("room", "driven", "beat", "walk")
+WL = 1550e-9
 
 
 class _Hum(ArbitraryWaveformGenerator):
-    """A source of the user's own: a sine whose phase its ``start()`` draws."""
-
-    def start(self, rng):
-        self.turn = rng.uniform(0, 2 * math.pi)
+    """A source of the user's own: a sine whose phase its history draws."""
 
     def is_static(self, channel):
         return False
 
     def voltage(self, channel, t_mod, t_emit=None):
-        return 2 + 1.6 * np.sin(2 * math.pi * self.ch1_freq * t_mod + self.turn)
+        turn = 2 * math.pi * (self.ch1_freq * t_mod + self.history.uniform("turn"))
+        return 2 + 1.6 * np.sin(turn)
 
 
 class _Still(Laser):
     """A laser of the user's own whose phase is one number."""
 
-    def phase(self, t, rng):
+    def phase(self, t):
         return 0.0
 
 
-def bench(light: str, freq: float, linewidth: float = 0.0, source=None):
+def bench(light: str, freq: float, linewidth: float = 0.0, source=None, arm=11.0):
     """Light that changes ``freq`` times a second, on both outputs of the coupler C:
-    behind an interferometer with 10 m between its arms, in a "room" that swings by
-    20 mK; "driven" by a free-running generator; or the "beat" of two lasers."""
+    behind an interferometer with 1 m and ``arm`` [m] in its arms, in a "room" that
+    swings by 20 mK or with a laser whose phase "walk"s; "driven" by a free-running
+    generator; or the "beat" of two lasers."""
     s = Setup("record", seed=1)
     c = s.add(Coupler("C"))
+    if light == "walk":
+        linewidth = freq
     laser = dict(mode="cw", power_dbm=0.0, linewidth=linewidth)
     out = s.add(Laser("L1", **laser)).out
     if light == "beat":
@@ -70,12 +76,19 @@ def bench(light: str, freq: float, linewidth: float = 0.0, source=None):
         s.connect(fg.ch1, im.rf)
         s.connect(im.p2, c.a1)
         return s, c
-    first, room = s.add(Coupler("C1"), RoomTemperatureController("RTC"))
-    fg.set(ch1_vpp=0.02, ch1_offset=0.0)
-    s.connect(fg.ch1, room.mod)
+    first = s.add(Coupler("C1"))
+    if light == "room":
+        room = s.add(RoomTemperatureController("RTC"))
+        fg.set(ch1_vpp=0.02, ch1_offset=0.0)
+        s.connect(fg.ch1, room.mod)
     s.connect(out, first.a1)
     s.connect(first.b1, c.a1, length=1.0)
-    s.connect(first.b2, c.a2, length=11.0)
+    if arm <= 100.0:
+        s.connect(first.b2, c.a2, length=arm)
+    else:
+        spool = s.add(FiberSpool("SPL", length=arm - 2.0))
+        s.connect(first.b2, spool.p1, length=1.0)
+        s.connect(spool.p2, c.a2, length=1.0)
     return s, c
 
 
@@ -97,106 +110,222 @@ def clicker(s: Setup, port, dim: float) -> SinglePhotonDetector:
     return d
 
 
-def power(s: Setup, t, carry=None, seed: int = 1, between=None) -> np.ndarray:
-    """The power on PD at the times t, in one call or, given a ``carry``, in four."""
-    rng, out, net = np.random.default_rng(seed), [], trace(s)
-    for part in np.split(t, 4) if carry is not None else [t]:
-        fields = synthesize(net, [s["PD"]], part, t[1] - t[0], rng, carry=carry)
-        out.append(sum(np.abs(E) ** 2 for E in fields[s["PD"]].values()))
+def field(s: Setup, t, pieces: int = 1, between=None) -> np.ndarray:
+    """The field on PD at the lab times t, in so many calls."""
+    out, dt = [], float(t.after[1] - t.after[0])
+    for part in np.array_split(t.after, pieces):
+        at = LabTimes(t.start, part)
+        out.append(synthesize(trace(s), [s["PD"]], at, dt)[s["PD"]])
         if between:
             between()
-    return np.concatenate(out)
+    return np.concatenate([sum(f.values()) for f in out])
 
 
 # ---- the engine ----------------------------------------------------------------------
-@pytest.mark.parametrize("light, source", [*zip(KINDS, [None] * 3), ("driven", _Hum)])
-def test_a_record_in_several_calls_is_one_record(light, source):
-    """The light is the same as in one call, whatever happens in between: another
-    instrument starts the generator for a record of its own, and the lab clock moves
-    on. Without a ``carry`` every call is a record of its own: a free-running generator
-    starts anew, and so do the phases of two lasers. The room is what it is at that
-    time, whoever asks."""
-    s, c = bench(light, 1e3, source=source)
+@pytest.mark.parametrize("start", [5e-4, -3e-7, 777_777.7])
+@pytest.mark.parametrize(
+    "light, source", [*((k, None) for k in KINDS), ("driven", _Hum)]
+)
+def test_a_record_in_pieces_is_one_record(light, source, start):
+    """To the last bit, whatever happens in between: another instrument looks, at
+    another time and with other bins, and the lab clock moves on. (Each call traces the
+    bench at the room's temperature of its own moment, which turns all of the field.)"""
+    s, c = bench(light, 1e3, source=source, arm=40e3 if light == "walk" else 11.0)
     photodiode(s, c.b1)
-    t = 5e-4 + np.arange(400) * 5e-6  # 2 ms
-    whole = power(s, t)
-    assert np.ptp(whole) > 0.3 * whole.mean()
+    t = LabTimes(start, np.arange(400) * 5e-6)  # 2 ms
+    whole = field(s, t)
+    power = np.abs(whole) ** 2
+    assert np.ptp(power) > 0.3 * power.mean()
 
     def meanwhile():
         s.clock += 0.0123
-        power(s, t[:50], seed=9)
+        field(s, LabTimes(s.clock, np.arange(50) * 1.3e-9))
 
-    parts = power(s, t, {}, between=meanwhile)
-    assert np.allclose(parts, whole, rtol=1e-6)
-    s.clock = 0.0
-    alone = [power(s, part, seed=k) for k, part in enumerate(np.split(t, 4))]
-    alike = np.allclose(
-        np.concatenate(alone), whole, rtol=1e-6 if light == "room" else 0.1
-    )
-    assert alike == (light == "room")
+    pieces = field(s, t, 7, meanwhile)
+    if light == "room":
+        assert np.allclose(np.abs(pieces) ** 2, power, rtol=1e-6)
+    else:
+        assert np.array_equal(pieces, whole)
 
 
-def test_a_lasers_phase_steps_over_the_end_of_a_call_as_within_it():
-    """Its random walk goes on: over 1 µs its variance grows by 2π·Δν·1 µs, 0.126 rad²
-    for a linewidth of 20 kHz, and its mean by the detuning."""
-    s = Setup("walk", seed=1)
-    s.add(Laser("L1", mode="cw", linewidth=20e3, detuning=1e5), Photodiode("PD"))
-    s.connect(s["L1"].out, s["PD"].inp)
-    net, rng, steps = trace(s), np.random.default_rng(1), []
-    for _ in range(300):
-        carry, last = {}, None
-        for k in range(4):
-            t = (10 * k + np.arange(10)) * 1e-6
-            E = synthesize(net, [s["PD"]], t, 1e-6, rng, carry=carry)[s["PD"]]
-            E = next(iter(E.values()))
-            if last is not None:
-                steps.append(np.angle(E[0] / last))
-            last = E[-1]
-    assert np.mean(steps) == pytest.approx(2 * math.pi * 0.1, abs=0.05)
-    assert np.var(steps) == pytest.approx(2 * math.pi * 0.02, rel=0.15)
+@pytest.mark.parametrize("arm", [1.0, 2.0, 1001.0])
+def test_a_lasers_phase_goes_on_behind_any_interferometer(arm):
+    """Over the end of a piece as within one: with arms alike, 1 m and 1 km apart."""
+    s, c = bench("walk", 1e6, arm=arm)
+    photodiode(s, c.b1)
+    t = LabTimes(12.5, np.arange(3000) * 1e-9)
+    assert np.array_equal(field(s, t, 5), field(s, t))
 
 
 def test_a_laser_may_give_one_phase_for_all_times():
     s = Setup("still")
     s.add(_Still("L1", mode="cw", power_dbm=0.0), Photodiode("PD"))
     s.connect(s["L1"].out, s["PD"].inp)
-    got = power(s, np.arange(40) * 1e-9, {})
+    got = np.abs(field(s, LabTimes(0, np.arange(40) * 1e-9), 4))
     assert np.allclose(got, got[0]) and got[0] > 0
 
 
-def test_running_on_draws_no_random_numbers_of_the_record():
-    """So a record in which no two lasers interfere has the same clicks as ever."""
-    s, c = bench("driven", 1e3, linewidth=1e5)
-    s["FG"].set(trigger="laser", jitter=0.0)
-    photodiode(s, c.b1)
-    net, t, states = trace(s), np.arange(100) * 1e-6, []
-    for carry in (None, {}):
-        rng = np.random.default_rng(1)
-        for k in range(3):
-            synthesize(net, [s["PD"]], t + k * 1e-4, 1e-6, rng, carry=carry)
-        seeds = rng.bit_generator.seed_seq
-        states.append((rng.bit_generator.state, seeds.n_children_spawned))
-    assert states[0] == states[1]
+def test_paths_that_are_equally_late_carry_the_same_light():
+    """It is computed once for them, and paths that differ get their own."""
+    s, c = bench("walk", 1e7, arm=3.0)
+    spy, laser = [], s["L1"]
+    real = type(laser).phase
+    s.connect(c.b1, s.add(Photodiode("PD")).inp)
+    s.connect(c.b2, s.add(Photodiode("PD2")).inp)
+    s.terminate_spares()
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(Laser, "phase", lambda self, t: spy.append(t.shape) or real(self, t))
+        t = np.arange(500) * 1e-9
+        out = synthesize(trace(s), [s["PD"], s["PD2"]], t, 1e-9)
+    assert spy == [(2, 500)]  # four paths, two lengths
+    power = sum(np.abs(out[d][WL]) ** 2 for d in (s["PD"], s["PD2"]))
+    assert np.ptp(power) < 1e-9 * power.mean() and np.ptp(np.abs(out[s["PD"]][WL])) > 0
+
+
+# ---- instruments beside each other ---------------------------------------------------
+def trace_delays(s: Setup, d) -> list[float]:
+    return trace(s).delays(d)
+
+
+def watched(s: Setup, monkeypatch) -> list:
+    """What the instruments look at from now on: (lab times, the power there)."""
+    seen = []
+
+    def spy(net, dets, t, dt, *args, **kwargs):
+        out = synthesize(net, dets, t, dt, *args, **kwargs)
+        for d in dets:
+            at = LabTimes.of(t) + dt / 2
+            seen.append((at, np.abs(sum(out[d].values())) ** 2))
+        return out
+
+    monkeypatch.setattr(ins, "synthesize", spy)
+    return seen
+
+
+def test_two_scopes_behind_one_laser_see_the_same_light(monkeypatch):
+    """With the same settings to the last bit. In bins ten times as long it is the same
+    light too, as near as the centers of their bins lie together."""
+    s, c = bench("walk", 1e6, arm=101.0)
+    pd = photodiode(s, c.b1)
+    seen, slow = watched(s, monkeypatch), dict(bandwidth=1e8, sample_rate=1e9)
+    for k, settings in enumerate(({}, {}, slow)):
+        osc = s.add(Oscilloscope(f"OSC-{k}", trigger="free", timebase=1e-7))
+        s.disconnect(pd.rf)
+        s.connect(pd.rf, osc.set(**settings).ch1)
+        osc.acquire(trace(s), np.random.default_rng(k))
+    (t, first), (_, second), (coarse, third) = seen
+    assert np.array_equal(first, second) and np.ptp(first) > 0.5 * first.max()
+    inside = (coarse.after > 0) & (coarse.after < 1e-6)
+    near = np.searchsorted(t.after, coarse.after[inside])
+    assert near.size == 1000 and np.std(third[inside] - first[near]) < 0.03 * np.ptp(
+        first
+    )
+
+
+def test_the_phase_goes_on_from_sweep_to_sweep():
+    """20 km between the arms and 3 kHz of linewidth take the light through its fringe
+    in 0.1 ms, and only some 0.2 rad further in the 1 µs from one sweep to the next. The
+    phase used to jump anywhere."""
+    s, c = bench("walk", 3e3, arm=20e3)
+    pd = photodiode(s, c.b1)
+    osc = s.add(Oscilloscope("OSC", trigger="free", timebase=1e-7, adc_bits=0))
+    s.connect(pd.rf, osc.ch1)
+    runner, means, light = Runner(s, seed=3), [], []
+    for k in range(200):
+        means.append(runner.acquire(osc)["ch1"].data.mean())
+        t = LabTimes(k * 1e-6, np.arange(20) * 5e-8)
+        light.append(np.mean(np.abs(field(s, t)) ** 2))
+    assert np.ptp(means) > 0.5 * max(means)
+    assert np.std(np.diff(means)) < 0.12 * np.ptp(means)
+    assert np.corrcoef(means, light)[0, 1] > 0.999  # as the light does without a scope
+
+
+def test_a_scope_and_an_analyzer_see_one_intensity_noise(monkeypatch):
+    """Two instruments on one photodiode's light, at the same lab time."""
+    s = Setup("rin", seed=5)
+    ld = s.add(Laser("LD", mode="cw", power_dbm=0.0, rin_db_hz=-110.0))
+    pd = s.add(Photodiode("PD"))
+    s.connect(ld.out, pd.inp)
+    esa = s.add(SpectrumAnalyzer("ESA", start_freq=0.0, stop_freq=1e9, rbw=1e6))
+    s.connect(pd.rf, esa.inp)
+    seen = watched(s, monkeypatch)
+    esa.acquire(trace(s), np.random.default_rng(1))
+    s.disconnect(pd.rf)
+    osc = s.add(Oscilloscope("OSC", trigger="free", timebase=1e-7, adc_bits=0))
+    s.connect(pd.rf, osc.ch1)
+    osc.acquire(trace(s), np.random.default_rng(2))
+    (t1, p1), (t2, p2) = seen
+    grid = np.arange(0.0, 9e-7, 4e-9)
+    both = [
+        np.array([p[(a <= x) & (x < a + 4e-9)].mean() for a in grid])
+        for x, p in ((np.asarray(t1), p1), (np.asarray(t2), p2))
+    ]
+    assert np.std(both[0]) > 0.005 * both[0].mean()
+    assert np.corrcoef(both)[0, 1] > 0.9
+
+
+def test_a_rewound_bench_shows_the_same_light(monkeypatch):
+    s, c = bench("walk", 1e6, arm=101.0)
+    pd = photodiode(s, c.b1)
+    osc = s.add(Oscilloscope("OSC", trigger="free", timebase=1e-7))
+    s.connect(pd.rf, osc.ch1)
+    runner, seen = Runner(s), watched(s, monkeypatch)
+    for _ in range(3):
+        runner.acquire(osc)
+    s.rewind()
+    for _ in range(3):
+        runner.acquire(osc)
+    first, again = seen[:3], seen[3:]
+    for (_, p), (_, q) in zip(first, again, strict=True):
+        assert np.array_equal(p, q)
+    assert not np.allclose(first[0][1], first[1][1])
 
 
 # ---- the time tagger -----------------------------------------------------------------
 @pytest.mark.parametrize("light", KINDS)
-def test_a_time_tagger_reads_the_same_in_chunks(light):
+def test_a_time_tagger_reads_the_same_in_chunks(light, monkeypatch):
     """4 ms of light that changes twice a millisecond, in chunks of 0.1 ms."""
-    s, c = bench(light, 500.0)
+    s, c = bench(light, 500.0, arm=40e3 if light == "walk" else 11.0)
     d = clicker(s, c.b2, 77.0)
     tagger = s.add(PhotonCounter("T", bin_rate=1e7, slots=40_000))
     s.connect(d.out, tagger.ch1)
+    seen = watched(s, monkeypatch)
+    for tagger.chunk in (10**6, 1_000):
+        tagger.acquire(trace(s), np.random.default_rng(1), at=0)
+    (_, whole), *parts = seen
+    assert len(parts) == 40 and np.ptp(whole) > 0.3 * whole.max()
+    assert np.array_equal(np.concatenate([p for _, p in parts]), whole)
 
-    def clicks(chunk: int) -> np.ndarray:
-        """Clicks per bin in every 0.1 ms."""
-        tagger.chunk = chunk
-        res = tagger.acquire(trace(s), np.random.default_rng(1), at=0)
-        return res.clicks["ch1"].reshape(40, -1).mean(axis=1)
 
-    whole, parts = clicks(10**6), clicks(1_000)
-    assert np.ptp(whole) > 0.1 and abs(parts - whole).max() < 0.08
-    assert np.corrcoef(whole, parts)[0, 1] > 0.98
+def test_a_protocols_tagger_sees_the_phase_that_the_labs_scope_sees(monkeypatch):
+    """It works on a copy of the bench, in one bin of 1 µs per pulse, and the scope in
+    bins of 0.2 ns. Both look at a 1 MHz laser behind arms five pulses apart, one at
+    each output of the last coupler: where a pulse is bright for one, it is dark for the
+    other."""
+    s, c = bench("walk", 1e6, arm=1021.0)
+    early, late = sorted(trace_delays(s, photodiode(s, c.b1)))
+    rate = 5 / (late - early)
+    s["L1"].set(mode="pulsed", rep_rate=rate, pulse_width=10e-9)
+    s.disconnect(c.b2)
+    d = clicker(s, c.b2, 77.0)
+    tagger = s.add(PhotonCounter("T", slots=60, compensate_delay=True))
+    osc = s.add(Oscilloscope("OSC", trigger="free", timebase=1e-6, adc_bits=0))
+    s.connect(d.out, tagger.ch1)
+    s.connect(s["PD"].rf, osc.ch1)
+    seen, twin = watched(s, monkeypatch), s.copy()
+    twin["T"].acquire(trace(twin), np.random.default_rng(1), at=0)
+    runner = Runner(s)
+    for _ in range(5):
+        runner.acquire(osc)
+    (pulses, tagged), *shown = seen
+    later = min(trace_delays(s, s["PD"])) - min(trace_delays(s, d))
+    at, power = (
+        np.concatenate(x) for x in zip(*((np.asarray(t), p) for t, p in shown))
+    )
+    near = [np.argmin(np.abs(at - x - later)) for x in np.asarray(pulses)[10:45]]
+    scoped, tagged = power[near], tagged[10:45]
+    assert np.ptp(scoped) > 0.5 * scoped.max()
+    assert np.corrcoef(tagged, scoped)[0, 1] < -0.998
 
 
 # ---- the oscilloscope ----------------------------------------------------------------
@@ -239,34 +368,12 @@ def test_a_beat_keeps_its_phase_from_the_trigger_however_far_the_record_is():
         assert res.triggered and abs(np.angle(turn * 1j)) < 0.15
 
 
-def test_a_search_for_the_edge_starts_a_generator_once(monkeypatch):
-    """The scope waits on through one stretch of signal after the other."""
-    s = Setup("search", seed=1)
-    fg = s.add(ArbitraryWaveformGenerator("FG", trigger="free", ch1_shape="square"))
-    osc = s.add(Oscilloscope("OSC", timebase=1e-8, trigger="edge", trigger_level=0.0))
-    s.connect(fg.ch1, osc.ch1)
-    fg.ch1_freq = 5e4  # an edge every 20 µs
-    starts, stretches, real = [], [], Oscilloscope._simulate
-    monkeypatch.setattr(
-        ArbitraryWaveformGenerator,
-        "start",
-        lambda self, rng: starts.append(self) or setattr(self, "_epoch", 1e-6),
-    )
-    monkeypatch.setattr(
-        Oscilloscope,
-        "_simulate",
-        lambda self, *args: stretches.append(1) or real(self, *args),
-    )
-    osc.acquire(trace(s), np.random.default_rng(3))
-    assert len(stretches) > 2 and len(starts) == 1
-
-
 @pytest.mark.parametrize("light", KINDS)
 def test_a_sweep_that_pauses_shows_the_same(light, monkeypatch):
     """In the lab a long sweep of clicks goes on frame after frame. In between, another
-    scope starts the generator for a record of its own, and the lab clock moves on."""
+    scope records the bench, and the lab clock moves on."""
     monkeypatch.setattr(ins, "PIECE", 20_000)
-    s, c = bench(light, 2e4)
+    s, c = bench(light, 2e4, arm=1001.0 if light == "walk" else 11.0)
     d = clicker(s, c.b2, 74.0)
     osc = s.add(Oscilloscope("OSC", timebase=2e-5, trigger="free", adc_bits=0))
     s.connect(d.out, osc.ch1)

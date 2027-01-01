@@ -326,7 +326,7 @@ different epoch), checks the carving table's depths, and runs the analysis on ha
 
 `examples/clock_sync_dli.py` runs the same synchronization on the receiver of a COW link, at one
 setting: 1 GHz symbols (250 ps pulses) over 25 km, SPADs held off 10 µs as free-running InGaAs
-SPADs are, and a 10 ms record in 250 ps tagger bins (`LONG`). It takes about 20 s.
+SPADs are, and a 10 ms record in 250 ps tagger bins (`LONG`). It takes about a minute.
 
 - Bob's 90:10 tap sends 90 % of the light to the direct line's SPAD and the rest through a
   delay-line interferometer (DLI) to the bright and the dark line's SPADs, all on one tagger, every

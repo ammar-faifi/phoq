@@ -55,12 +55,16 @@ class Sweep:
 
 
 class Runner:
-    """Runs a :class:`Setup` headlessly, with one random generator per runner (seed for
-    repeatability). Every acquisition of an instrument goes on where its last one ended,
-    or at the lab clock if that is later: a runner never rewinds the bench."""
+    """Runs a :class:`Setup` headlessly, with one random generator per runner for what
+    the detectors do. With a ``seed`` all of it repeats, as the bench's lasers and
+    generators then follow it too (``setup.history_seed``). Every acquisition of an
+    instrument goes on where its last one ended, or at the lab clock if that is later: a
+    runner never rewinds the bench."""
 
     def __init__(self, setup: Setup, seed: int | None = None):
         self.setup = setup
+        if seed is not None:
+            setup.history_seed = seed
         self.rng = np.random.default_rng(seed)
         self.wait = math.inf
         """How long measuring the mean powers may take [s]; the lab sets a limit."""

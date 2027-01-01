@@ -29,10 +29,11 @@ flowchart LR
     EN -.-> I
 ```
 
-The laser emits $`E(t) = \sqrt{P(t)\,(1+\delta(t))}\;e^{i\varphi(t)}`$. Both noises in it are drawn
-once per acquisition and per laser. Every path through the setup reads the same realization at its
-own emission time. That is what makes interference, and the cancellation in a balanced detector,
-come out right. Shot noise is added later, at detection, and electronic noise after it.
+The laser emits $`E(t) = \sqrt{P(t)\,(1+\delta(t))}\;e^{i\varphi(t)}`$. Both noises in it are the
+laser's own, for all lab time ([docs/engine.md](../docs/engine.md#4-the-lasers-field), "History").
+Every path through the setup, and every instrument, reads them at the time the light was emitted.
+That is what makes interference, and the cancellation in a balanced detector, come out right. Shot
+noise is added later, at detection, and electronic noise after it.
 
 ## Phase noise
 
@@ -86,10 +87,10 @@ $`S(f) = (2/\bar P^2)\int\langle\delta P(t)\,\delta P(t+\tau)\rangle e^{i2\pi f\
 rms value over a band is $`\sqrt{\int S\,df}`$. It is the "simple approach" of Seimetz (2009),
 Eq. (2.8): Gaussian statistics with a white spectrum. `Laser.intensity_factor` multiplies the
 field by $\sqrt{1+\delta}$. δ is averaged over each time bin of width Δt, so its variance is
-$S/2\Delta t$, which is $S$ over the bin's bandwidth $1/2\Delta t$. δ is drawn on one
-grid of bins, so two paths leaving in the same bin carry the same δ. The noise is therefore common
+$S/2\Delta t$, which is $S$ over the bin's bandwidth $1/2\Delta t$. Light emitted at the same time
+carries the same δ, whichever path it takes. The noise is therefore common
 to everything the laser lights, and a balanced detector can cancel it. The default,
-−200 dBc/Hz, draws nothing at all.
+−200 dBc/Hz, means none at all.
 
 A photodiode then reads
 

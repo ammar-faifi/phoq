@@ -91,7 +91,7 @@ def test_heterodyne_beat_and_its_shot_noise_limited_snr():
     tone = np.vstack(
         [np.ones(N), np.cos(2 * math.pi * 100e6 * t), np.sin(2 * math.pi * 100e6 * t)]
     ).T
-    fields = synthesize(net, [pd], t, DT, rng)[pd]
+    fields = synthesize(net, [pd], t, DT)[pd]
     r = pd.responsivity(WL)
     c, *_ = np.linalg.lstsq(tone, r * np.abs(sum(fields.values())) ** 2, rcond=None)
     assert c[0] == pytest.approx(r * (p_lo + p_s), rel=1e-6)

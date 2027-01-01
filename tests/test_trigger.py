@@ -92,8 +92,8 @@ def test_normal_mode_waits_for_rare_clicks():
 
 
 def test_a_free_running_generator_runs_on_while_the_scope_waits():
-    """Its edge comes once per period. If it started again at random with every sweep,
-    a third of the waits would pass over one."""
+    """Its edge comes once per period, and none is passed over. When the generator
+    started again at random with every sweep, a third of the waits missed one."""
     s = Setup("generator", seed=1)
     awg = s.add(
         ArbitraryWaveformGenerator(
@@ -102,11 +102,9 @@ def test_a_free_running_generator_runs_on_while_the_scope_waits():
     )
     osc = Oscilloscope("OSC", trigger="edge", trigger_level=0.2, trigger_mode="normal")
     s.connect(awg.ch1, s.add(osc).ch1)
-    runner, waits = Runner(s, seed=2), []
-    for _ in range(20):
-        began = float(osc.next_start())
-        waits.append(runner.acquire(osc).lab_time - began)
-    assert max(waits) < 0.5e-3 + 1e-6 and max(waits) > 2 * min(waits)
+    runner = Runner(s, seed=2)
+    edges = [runner.acquire(osc).lab_time for _ in range(20)]
+    assert np.allclose(np.diff(edges), 0.5e-3, rtol=0, atol=osc.record()[2])
 
 
 def click_gaps(rate, dead, timebase, n, jitter=0.0, **scope) -> np.ndarray:

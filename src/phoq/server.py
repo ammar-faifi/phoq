@@ -162,6 +162,8 @@ class LabSession:
         """Send every console's whole buffer on the next tick."""
 
         self.save_path = save_path
+        if seed is not None:
+            setup.history_seed = seed
         self.rng = np.random.default_rng(seed if seed is not None else setup.seed)
         self.clients: set[WebSocket] = set()
         self.outbox: deque[dict] = deque()

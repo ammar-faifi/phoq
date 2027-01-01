@@ -7,7 +7,7 @@ room's motion over the record, the modulator's drive_voltage() and transmission(
 Photodiode.detect() with its load at the room's temperature, every intermediate value
 kept. trace() runs as it is, with every _enter() call recorded and tagged with the
 trace it belongs to; the rest is replayed line by line with the scope's own time grid
-and random draws, checked against each function and, at the end, against the CH1 and
+and noise draws, checked against each function and, at the end, against the CH1 and
 CH2 traces setup.run() itself returns. Last, fresh runs at other lab clocks show the
 room's drift in the scope's traces."""
 
@@ -63,10 +63,10 @@ ANCHORS = {
     "traced": ("trace", "if setup.room is not None:", "_mark_room(setup, net)", 0),
     "held": ("_mark_room", "if setup._held is not None:", "setup._room_traces =", 0),
     "marks": ("_mark_room", "ref, warm = setup._room_traces", "a1 - a0 for", 1),
-    "grid": ("synthesize", "out = {d: {} for d in detectors}", "run_on(gen, rng", 0),
+    "grid": ("synthesize", "t = LabTimes.of(t)", "by_source[p.source].append(", 0),
     "motion": ("_room_motion", "if net.room is None:", "return setup.room.", 0),
-    "slide": ("synthesize", "warming = _room_motion(", "p.delay_per_kelvin", 1),
-    "emit": ("synthesize", "delays = np.array(", "mid = emit + dt / 2", 0),
+    "slide": ("synthesize", "warming = _room_motion(", "slide = 0.0 if warming", 0),
+    "emit": ("synthesize", "emit = t[None, :]", "mid = emit + dt / 2", 0),
     "field": (
         "synthesize",
         "field_ = src.envelope(emit, dt)",
@@ -256,8 +256,8 @@ def capture() -> dict:
     assert path.mod_drifts == (at - a0,) and path.mod_delay_per_kelvin == (a1 - a0,)
     (drift_im,), (slope_im,) = path.mod_drifts, path.mod_delay_per_kelvin
 
-    # OSC-1.acquire() up to synthesize(): its grid and its first random draw (the
-    # oscilloscope walkthrough follows these lines)
+    # OSC-1.acquire() up to synthesize(): its grid (the oscilloscope walkthrough follows
+    # these lines)
     # setup.run() seeds its Runner with the setup's seed
     rng = np.random.default_rng(setup.seed)
     fs, n, dt = osc.record()
@@ -275,11 +275,7 @@ def capture() -> dict:
     warm = ahead.size
     t, _, at_samples = I._time_grid(t0, n, dt, bins, ahead)
 
-    # synthesize(net, {PD-1}, t, dts, rng)
-    before = rng.bit_generator.state
-    gens = E.driving_generators(net, [pd])
-    for gen in gens:
-        gen.start(rng)
+    # synthesize(net, {PD-1}, t, dts)
     # _room_motion(): the grid's times are lab times
     warming = room.temperatures_at(t) - net.room
     assert np.array_equal(warming, E._room_motion(net, [pd], t))
@@ -289,9 +285,9 @@ def capture() -> dict:
     emit = t[None, :] - delays[:, None] - slide
     mid = emit + dts / 2
     env = ld.envelope(emit, dts)
-    phi = ld.phase(mid, rng)
+    phi = ld.phase(mid)
     field_ = env * np.exp(1j * phi)
-    assert ld.intensity_factor(emit, dts, rng) is None  # no excess RIN
+    assert ld.intensity_factor(emit, dts) is None  # no excess RIN
     f0 = path.amp * field_[0]
     # the carrier lags with the slide
     f0 = f0 * np.exp(-2j * math.pi * (C0 / ld.wavelength) * slide[0])
@@ -310,9 +306,7 @@ def capture() -> dict:
     assert np.array_equal(trans, im.transmission(volts))
     field = f0 * np.sqrt(trans)
     assert np.array_equal(field, f0 * mod.factor(t_mod, t_emit))
-    check = np.random.default_rng()
-    check.bit_generator.state = before
-    ref = E.synthesize(net, {pd}, t, dts, check)
+    ref = E.synthesize(net, {pd}, t, dts)
     assert np.array_equal(
         ref[pd][ld.wavelength], field
     ), "replay differs from synthesize()"
@@ -338,6 +332,7 @@ def capture() -> dict:
     out, _ = lfilter([alpha], [1.0, alpha - 1.0], noisy, zi=[(1 - alpha) * current[0]])
     pos = out > 0
     out[pos] = out[pos] / (1 + (out[pos] / pd.saturation) ** 4) ** 0.25
+    check = np.random.default_rng()
     check.bit_generator.state = before
     assert np.array_equal(pd.detect(fields, dts, check, nsim), out)
     # load_temperature: the photodiode's own temperature plus the room's offset
@@ -374,8 +369,8 @@ def capture() -> dict:
     assert abs(lag - (behind - periods * period)) < LAG_TOLERANCE
 
     # the same bench at other lab clocks over one swing of FG-2, each run with the
-    # setup's seed, so only the room changes: CH1's lag behind CH2 fitted to the scope's
-    # traces, against the run at 0 s, where the room is at 23 °C, and what the traced
+    # setup's seed, so the noise repeats and the room changes: CH1's lag behind CH2
+    # fitted to the scope's traces, against the run at 0 s, where the room is at 23 °C, and what the traced
     # paths predict, the drift after IM-1
     swing_bench = bench()
     fit_ref = None
@@ -441,7 +436,6 @@ def capture() -> dict:
             "returned": [[where, w] for (own, where), w in returned.items()],
             "returned_total": sum(returned.values()),
             "port_power": dict(net.port_power),
-            "gens": sorted(g.name for g in gens),
             "fs": fs,
             "n": n,
             "dt": dt,

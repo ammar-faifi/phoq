@@ -457,6 +457,8 @@ class Session:
         self, setup: Setup, tasks: list[Task] | None = None, seed: int | None = None
     ):
         self.setup = setup
+        if seed is not None:
+            setup.history_seed = seed
         self.rng = np.random.default_rng(seed if seed is not None else setup.seed)
         self.workers = [
             TaskWorker(t) for t in (list(REGISTRY) if tasks is None else tasks)

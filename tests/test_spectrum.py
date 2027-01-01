@@ -440,6 +440,7 @@ def test_dbc_per_hz_needs_a_dc_above_the_ac():
 
 def test_the_lab_streams_and_clears_spectra():
     from fastapi.testclient import TestClient
+
     from phoq.server import create_app
 
     s, a = tone()
@@ -503,7 +504,7 @@ def test_sub_coherence_delay_matches_the_review_eq_28_to_31():
     dnu, n = 100e3, 4
     psd = None
     for k in range(n):  # θ = kπ/4 cancels the cos 2θ and sin 2θ terms
-        s = Setup("dsh", seed=7)
+        s = Setup("dsh", seed=k)  # each sees the laser at another time
         ld = s.add(Laser("LD", mode="cw", power_dbm=0.0, linewidth=dnu))
         bs1, bs2 = s.add(Coupler("BS-1"), Coupler("BS-2"))
         spl = s.add(FiberSpool("SPL", length=300.0))

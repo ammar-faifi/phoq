@@ -100,7 +100,7 @@ def capture() -> dict:
     warm = ahead.size
     t_sim, width, at = I._time_grid(t0, total, dt, bins, ahead)
     assert width == dts and at == slice(warm, None, k)
-    fields = synthesize(net, set(dets), t_sim, dts, rng)
+    fields = synthesize(net, set(dets), t_sim, dts)
     popt = sum(np.abs(E) ** 2 for E in fields[pd].values())
     raw = pd.detect(fields[pd], dts, rng, t_sim.size)
     fe = osc._front_end(raw, dts)
@@ -123,6 +123,7 @@ def capture() -> dict:
     # measure() internals
     mn, mx = float(data.min()), float(data.max())
     noise = float(np.median(np.abs(np.diff(data)))) / (0.6745 * math.sqrt(2))
+    lines = np.abs(np.fft.rfft(data - data.mean())) ** 2
     mid, h = (mx + mn) / 2, (mx - mn) * 0.2
     lo, hi = data < mid - h, data > mid + h
     rises, armed = [], False
@@ -209,6 +210,8 @@ def capture() -> dict:
             "seed": SEED,
             "peak": peak,
             "noise": noise,
+            "still": float(np.mean(np.diff(data) == 0)),
+            "share": float((lines[1:] / lines[1:].sum()).max()),
             "mid": mid,
             "h": h,
             "rises": rises,

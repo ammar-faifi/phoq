@@ -42,8 +42,9 @@ def bench() -> Setup:
     """1 GHz pulses of 60 ps through a pattern, beating with a laser 100 GHz away, on a
     photodiode and a single-photon detector."""
     s = Setup("late", seed=1)
-    pulses = s.add(Laser("L1", rep_rate=1e9, pulse_width=60e-12, power_dbm=0.0))
-    cw = s.add(Laser("L2", mode="cw", detuning=100e9, power_dbm=0.0))
+    laser = dict(power_dbm=0.0, linewidth=0.0)  # a phase that walks is never the same
+    pulses = s.add(Laser("L1", rep_rate=1e9, pulse_width=60e-12, **laser))
+    cw = s.add(Laser("L2", mode="cw", detuning=100e9, **laser))
     im, c = s.add(IntensityModulator("IM"), Coupler("C"))
     fg = s.add(ArbitraryWaveformGenerator("FG", rise_time=80e-12, ch2_shape="square"))
     fg.set_pattern("ch1", np.random.default_rng(2).uniform(0, im.v_pi, 640), rate=1e9)
@@ -119,7 +120,6 @@ def generators():
         fg = ArbitraryWaveformGenerator(trigger=trigger, rise_time=edges, jitter=edges)
         fg.set_pattern("ch1", np.random.default_rng(5).normal(size=997), rate=5e9)
         fg.set(ch1_shape=shape, ch1_duty=0.3, ch1_phase=77.0, ch1_delay=3e-11)
-        fg.start(np.random.default_rng(6))
         yield fg
 
 
@@ -129,8 +129,8 @@ def lasers():
 
 
 def test_a_part_reads_a_day_later_as_at_the_clocks_zero():
-    """To the last bit, since a day is a whole number of periods. An edge of a generator
-    has a time error of its own, so those of other edges are left out here."""
+    """To the last bit, since a day is a whole number of periods. A generator's edges
+    each have a time error of their own, and a laser's phase walks on: without these."""
     late = LabTimes(DAY, X)
     for fg in generators():
         fg.jitter = 0.0
@@ -142,15 +142,15 @@ def test_a_part_reads_a_day_later_as_at_the_clocks_zero():
     for ld in lasers():
         for dt in (3e-12, np.linspace(1e-12, 9e-12, X.shape[1])):
             assert np.array_equal(ld.envelope(X, dt), ld.envelope(late, dt))
-        now, then = (ld.phase(t, np.random.default_rng(7)) for t in (X, late))
-        assert np.array_equal(now, then)
+        ld.linewidth = 0.0
+        assert np.array_equal(ld.phase(X), ld.phase(late))
 
 
 @pytest.mark.parametrize("start", [0, DAY + Fraction(1, 7), 10**9])
 def test_a_moment_is_the_same_whichever_start_it_is_counted_from(start):
     """The pulse, symbol and edge numbers come out alike, and with them each edge's own
-    time error, so two records see one bench. Moving X by 2⁻³⁰ s rounds it by 2·10⁻²⁴ s
-    at most."""
+    time error and a laser's phase, so two records see one bench. Moving X by 2⁻³⁰ s
+    rounds it by 2·10⁻²⁴ s at most."""
     one = LabTimes(start, X)
     two = LabTimes(Fraction(start) - Fraction(1, 2**30), X + 2.0**-30)
     for fg in generators():
@@ -161,9 +161,7 @@ def test_a_moment_is_the_same_whichever_start_it_is_counted_from(start):
     for ld in lasers():
         a, b = ld.envelope(one, 3e-12), ld.envelope(two, 3e-12)
         assert np.allclose(a, b, rtol=0, atol=1e-6 * math.sqrt(ld.peak_power))
-        a, b = (ld.phase(t, np.random.default_rng(7)) for t in (one, two))
-        ld.linewidth = 0.0
-        a, b = (ld.phase(t, np.random.default_rng(7)) for t in (one, two))
+        a, b = ld.phase(one), ld.phase(two)
         assert np.allclose(np.exp(1j * (a - b)), 1.0, rtol=0, atol=1e-6)
 
 
@@ -184,7 +182,7 @@ def test_a_part_of_ones_own_gets_absolute_times():
     s.connect(s.add(Own("FG")).ch1, im.rf)
     t = np.arange(100) * 1e-5
     fields = [
-        synthesize(trace(s), [s["PD"]], at, 1e-9, np.random.default_rng(1))[s["PD"]]
+        synthesize(trace(s), [s["PD"]], at, 1e-9)[s["PD"]]
         for at in (t, LabTimes(DAY, t))
     ]
     now, then = (np.abs(f[1550e-9]) ** 2 for f in fields)
@@ -197,9 +195,8 @@ def test_a_bench_shines_a_day_later_as_at_the_clocks_zero():
     s, t = bench(), np.arange(2000) * 3e-12
     seen = []
     for at in (t, LabTimes(0, t), LabTimes(DAY, t)):
-        rng, carry = np.random.default_rng(1), {}
         fields = [
-            synthesize(trace(s), [s["PD"]], part, 3e-12, rng, carry=carry)[s["PD"]]
+            synthesize(trace(s), [s["PD"]], part, 3e-12)[s["PD"]]
             for part in (at[:900], at[900:])
         ]
         seen.append(np.concatenate([f[1550e-9] for f in fields]))
@@ -211,8 +208,8 @@ def test_a_bench_shines_a_day_later_as_at_the_clocks_zero():
 
 def test_a_room_swings_a_day_later_as_at_the_clocks_zero():
     s = Setup("room")
-    ld, a, b = s.add(Laser("LD", mode="cw"), Coupler("A"), Coupler("B"))
-    pd = s.add(Photodiode("PD"))
+    ld = s.add(Laser("LD", mode="cw", linewidth=0.0))
+    a, b, pd = s.add(Coupler("A"), Coupler("B"), Photodiode("PD"))
     s.connect(ld.out, a.a1)
     s.connect(a.b1, b.a1, length=1.0)
     s.connect(a.b2, b.a2, length=11.0)
@@ -222,8 +219,7 @@ def test_a_room_swings_a_day_later_as_at_the_clocks_zero():
     s.connect(fg.ch1, room.mod)
     t, seen = np.arange(500) * 1e-5, []
     for s.clock in (0.0, float(DAY)):
-        rng = np.random.default_rng(1)
-        fields = synthesize(trace(s), [pd], LabTimes(s.clock, t), 1e-9, rng)[pd]
+        fields = synthesize(trace(s), [pd], LabTimes(s.clock, t), 1e-9)[pd]
         seen.append(np.abs(fields[1550e-9]) ** 2)
     assert np.ptp(seen[0]) > 0.3 * seen[0].max()
     assert np.allclose(*seen, rtol=0, atol=1e-6 * seen[0].max())

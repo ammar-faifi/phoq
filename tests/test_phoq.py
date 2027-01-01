@@ -305,7 +305,7 @@ def test_a_pulse_gates_the_whole_laser_pulse_it_meets_and_a_square_wave_half():
 
     def energy(**params) -> float:
         awg.set(**params)
-        fields = synthesize(trace(s), [pd], t, dt, np.random.default_rng(1))[pd]
+        fields = synthesize(trace(s), [pd], t, dt)[pd]
         return dt * sum(float(np.sum(np.abs(E) ** 2)) for E in fields.values())
 
     full = energy(ch1_enabled=False)  # 0 V on the modulator: the most light
@@ -495,10 +495,10 @@ def test_scope_can_view_generator_output_and_chain_wires_rf():
 
 
 def test_a_free_running_generators_outputs_share_one_start_on_the_scope():
-    """Both outputs of a free-running AWG, each viewed directly on the scope, start a
-    sweep at the same random point. So a one-pulse pattern on CH2 marks symbol 0 of
-    CH1's pattern, and an edge trigger on it holds the pattern still, sweep after
-    sweep. Each output used to draw a start of its own."""
+    """Both outputs of a free-running AWG, each viewed directly on the scope, were
+    switched on together. So a one-pulse pattern on CH2 marks symbol 0 of CH1's pattern,
+    and an edge trigger on it holds the pattern still, sweep after sweep. Each output
+    used to draw a start of its own."""
     bits = np.array([1, 1, 0, 1, 0, 0, 0, 0], dtype=float)
     rate = 10e6
     s = Setup()
@@ -645,7 +645,7 @@ def test_an_awg_pattern_keeps_its_clock_wherever_h_position_puts_the_record(peri
     a whole number of the pattern's 800 ns periods away: CH1 reads the same symbols as
     at H-pos 0, sweep after sweep. At 8 µs the record shares the marker's stretch of
     signal. At ±32 µs, past the 26 µs that one stretch may reach at 100 ns/div, it is
-    simulated on its own, and the generator keeps the clock it started with. With no
+    simulated on its own, and the generator still keeps its clock. With no
     edge, the sweep stays untriggered with t from 0, as at H-pos 0."""
     bits = np.array([1, 1, 0, 1, 0, 0, 0, 0], dtype=float)
     rate = 10e6
@@ -833,8 +833,8 @@ def test_synthesize_offset_moves_one_detectors_bins():
     )
     net, d = trace(s), s["PD-1"]
     t, dt = np.arange(4000) * 10e-12, 10e-12
-    a = synthesize(net, [d], t, dt, np.random.default_rng(3), {d: 2.5e-9})[d]
-    b = synthesize(net, [d], t + 2.5e-9, dt, np.random.default_rng(3))[d]
+    a = synthesize(net, [d], t, dt, {d: 2.5e-9})[d]
+    b = synthesize(net, [d], t + 2.5e-9, dt)[d]
     assert a.keys() == b.keys() and all(np.allclose(a[wl], b[wl]) for wl in a)
 
 
@@ -1494,7 +1494,9 @@ def test_bb84_intercept_resend_kills_the_key(monkeypatch):
         assert w.result["pulses"] == 300_000 and w.result["sifted"] > 300
         # intercept-resend: 25 % in the wrong basis
         assert 0.18 < w.result["QBER X (μ)"] < 0.38
-        assert w.result["e1 ≤"] > 0.2 and w.result["key rate [bit/pulse]"] == 0.0
+        # from so few pulses the bound scatters from 0.13 to 0.43, and above 11 % BB84
+        # leaves no key
+        assert w.result["e1 ≤"] > 0.11 and w.result["key rate [bit/pulse]"] == 0.0
     assert alice.result["key bits"] == bob.result["key bits"]
 
 

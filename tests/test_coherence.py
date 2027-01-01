@@ -47,7 +47,7 @@ def light(s, n: int = 20_000) -> np.ndarray:
     """The simulated light's mean power at both meters, over one period."""
     meters = [s["M1"], s["M2"]]
     t = np.arange(n) / (n * RATE)
-    fields = synthesize(trace(s), meters, t, 1 / (n * RATE), np.random.default_rng(1))
+    fields = synthesize(trace(s), meters, t, 1 / (n * RATE))
     return np.array([np.mean(np.abs(fields[m][1550e-9]) ** 2) for m in meters])
 
 

@@ -128,10 +128,11 @@ def test_bench_shot_noise_qcnr_and_correlations():
 
 
 def _volts(setup, sweeps, monkeypatch, shot=True):
-    """The scope's unquantized samples over ``sweeps`` records (``record``'s streams).
-    ``shot=False`` zeroes the BPD's shot-noise draw but still makes it, so every other
-    random number (trigger, RIN, TIA noise) is the same: what is left is each sample's
-    classical part."""
+    """The scope's unquantized samples over ``sweeps`` records (``record``'s streams),
+    from the same lab time on in every call. ``shot=False`` zeroes the BPD's shot-noise
+    draw but still makes it, so all the other noise (RIN, TIA) is the same: what is left
+    is each sample's classical part."""
+    setup.rewind()
     osc = setup["OSC-1"]
     bits, osc.adc_bits = osc.adc_bits, 0
     try:

@@ -187,9 +187,11 @@ stretch of it. An instrument's next record starts at the lab clock or, if that i
 last one ended, so its records follow one another. A scope that waits for its trigger searches on
 from where it stopped, however far the clock has run on ([Triggering](#oscilloscope)). Which pulse
 the laser sends at a time t, which symbol an AWG is at and how warm the room is depend on t alone.
-Noise, clicks, a laser's phase and the start of a free-running AWG are drawn anew for every record.
-A result says when it was taken: `lab_time` is the time of a scope's trigger or of the start of an
-analyzer's sweep, and `t0` that of a tagger's first bin.
+So do a laser's phase and intensity noise and the place of a free-running AWG: the bench's seed
+fixes them for all lab time. Two instruments that look at one moment see the same light. A
+detector's noise and clicks are still drawn anew for every record. A result says when it was taken:
+`lab_time` is the time of a scope's trigger or of the start of an analyzer's sweep, and `t0` that of
+a tagger's first bin.
 
 ```python
 runner = Runner(setup, seed=1)
@@ -210,11 +212,17 @@ Where the clock comes from:
 
 **Going back.** `setup.rewind(t)` goes back to the lab time t, 0 by default, to look at the same
 stretch again. The clock reads t, every instrument's next record starts there, and a spectrum
-analyzer's averaged trace starts anew. It only goes back; `setup.clock = t` goes forward, and set to
-an earlier time it takes the instruments back too. `setup.run()` rewinds to the lab clock before it
-starts, so with a seed it gives the same results every time. `run()` and `acquire()` of a `Runner`
-never do, and their random numbers run on as well: to repeat a record, noise and all, rewind and
-take a new `Runner` with the same seed. While a protocol runs, nobody can rewind.
+analyzer's averaged trace starts anew. The light is the same again, and the detectors' noise and
+clicks are new. It only goes back; `setup.clock = t` goes forward, and set to an earlier time it
+takes the instruments back too. While a protocol runs, nobody can rewind.
+
+**Seeds.** `Setup("bench", seed=7)` or `setup.seed = 7` fixes all that is random on the bench.
+`setup.run()` rewinds to the lab clock before it starts, so with a seed it gives the same results
+every time. Without a seed every run draws new noise. `run()` and `acquire()` of a `Runner` never
+rewind, and the detectors' random numbers run on: to repeat a record, noise and all, rewind and take
+a new `Runner` with the same seed. A seed given to `setup.run()`, a `Runner`, a protocol or
+`phoq serve` takes the place of the bench's from then on. `setup.history_seed` says which one the
+lasers and generators follow, also when phoq drew it.
 
 The lab's top bar shows two times. The clock face stands for the **wall clock**: real time, the
 computer's, since the session started. The flask stands for the **lab time**: what the lab clock
@@ -391,7 +399,8 @@ base (`trigger`) is *aligned* by default: symbol k reaches the modulator togethe
 the laser feeding it, as an AWG calibrated at the reference temperature would. In a warmer room
 (see [Room temperature](#room-temperature)) the pulses arrive later by what the room adds to the
 fibers' delay and meet the pattern that much off. Use *laser* to set `chN_delay` yourself, or
-*free* for a free-running generator. A generator output can also go straight to an oscilloscope
+*free* for a free-running generator, on a clock of its own that is off by `freq_error`
+([Time base](#electro-optic-modulators)). A generator output can also go straight to an oscilloscope
 channel to look at the drive. Patterns are data, not parameters: they are not saved in the JSON
 setup and have to be loaded by code.
 
@@ -413,7 +422,7 @@ fg.set(ch1_shape="pulse", ch1_freq=laser.rep_rate, ch1_duty=0.2,
 The generator's edges are ideal unless you give it a `rise_time` and a `jitter`. The rise time
 (10–90 %) turns every edge of a pattern, a square wave or a pulse into an error-function step,
 rising and falling alike, around the edge's nominal time. The jitter (RMS) moves every edge by its
-own Gaussian time error, drawn anew for each acquisition. A modulator takes the drive at the
+own Gaussian time error, the same for everyone who looks at it. A modulator takes the drive at the
 center of each simulated bin, so the edges show wherever the bins are finer than they are: on a
 scope, or on a photon counter with sub-bins (`oversample`).
 
@@ -555,10 +564,10 @@ detector dead time across records, and what long dead times do to the clicks.
   their wavelengths match. One reflection is followed per path; a second (a Fabry–Pérot pass
   between two connectors) is ≤ −80 dB for matching ones.
 - **Lasers:** the envelope is averaged over each sample bin, so a 100 ps pulse is exact at any
-  timebase. Phase is a Wiener process from the linewidth, drawn once per acquisition and shared
-  by all paths. That makes interferometer visibility and Alice/Bob phase drift physical. A white
-  excess RIN (`rin_db_hz`, **Excess RIN** in the lab) can be added, also one realization shared by
-  all paths; shot noise comes on top at detection. See
+  timebase. Phase is a Wiener process from the linewidth. It belongs to the laser, for all lab
+  time, and is shared by all paths and all instruments. That makes interferometer visibility and
+  Alice/Bob phase drift physical. A white excess RIN (`rin_db_hz`, **Excess RIN** in the lab) can be
+  added, which is shared in the same way; shot noise comes on top at detection. See
   [examples/laser_noise.md](../examples/laser_noise.md).
 - **Photodiode:** I = Σ R(λ)·P + I_dark plus white shot noise (density 2qI) and thermal noise
   (4kT/R), all through a one-pole bandwidth: the noise RMS is √(2qIB) and √(4kTB/R) with
@@ -665,9 +674,13 @@ code can ask for a transmission. Asking for 0 or 1 gives the null or the maximum
 **Time base.** An AWG pattern has one value per symbol, symbol $k$ centered on
 $t = k/f_\mathrm{sym}$. With the default *aligned* time base the generator is treated as a
 calibrated AWG locked to the laser clock: the voltage a pulse sees is evaluated at the pulse's
-emission time, so pulse $k$ meets symbol $k$ in whichever modulator the channel drives, whatever
-the fiber length before it. The *laser* time base uses the time of arrival at the modulator minus
-`chN_delay` (you calibrate the delay), and *free* adds a random start each acquisition.
+emission time, so pulse $k$ meets symbol $k$ in whichever modulator the channel drives, whatever the
+fiber length before it. The *laser* time base uses the time of arrival at the modulator minus
+`chN_delay` (you calibrate the delay). *free* runs on a clock of its own: it starts at a random
+point, once for all lab time, and its rate is off by its **Frequency error** (`freq_error`, in ppm).
+At 1 ppm and 1 GBd the pattern gains a symbol on the laser's pulses every millisecond. At 0, the
+default, the two clocks stand still against each other. On a bench they drift apart, so the report
+warns until you set an error.
 
 **Mean powers.** Behind a driven modulator the live power read-outs come from what a power meter does:
 short looks at the light that arrives, averaged. It is the same light as on the oscilloscope, so paths
@@ -999,9 +1012,9 @@ channel's `chN_delay`.
 ±1 K every 1000 s. The spool delays the light by 374 ps more per kelvin, so CH1's photocurrent
 slides against the drive on CH2 by ±374 ps over a swing. That is 0.4 % of a division at the scope's
 100 ns/div, too little to see on the screen, but sine fits to the scope's traces at nine lab clocks
-follow the traced paths' drift; every run repeats the setup's seed, so only the room changes between
-them. The engine walkthrough in the lab's Help (?) window steps through each line where the room
-enters that run.
+follow the traced paths' drift; every run repeats the setup's seed, so the photodiode's noise is the
+same and what differs is the room. The engine walkthrough in the lab's Help (?) window steps through
+each line where the room enters that run.
 
 With the controller at its setpoint and nothing on MOD IN, nothing moves at all, and every example
 gives the same numbers as without it. `tests/test_room.py` checks this on the QRNG, a modulated
@@ -1238,7 +1251,7 @@ of a single-photon detector's 5 ns click pulses shows, at its full 1 V.
 
 **Time bins for clicks.** A single-photon detector is simulated in equal time bins over the whole
 record, `time_bin` long (1 ns by default). Fast time bases use shorter ones by themselves. Shorter
-bins are more accurate for fast light and short dead times, and slower: a sweep takes about 1 s at
+bins are more accurate for fast light and short dead times, and slower: a sweep takes about 4 s at
 1 ms/div. For a pattern, set half a symbol or less, 0.5 ns at 1 GBd. From 2 ms/div on, a sweep has as
 many bins as phoq allows, 20 million, so they get longer. The report then warns that clicks may be
 missing.
@@ -1296,8 +1309,8 @@ real scope:
   scope misses signal while it rearms.
 
 The search is far slower than real time, since every point of the signal is simulated. In a second
-the lab searches some 0.5 ms of signal behind one photodiode and 2 ms behind a single-photon
-detector: a 500 Hz laser triggers about every 2 s, and dark counts of 3 kHz three times a second.
+the lab searches some 0.2 ms of signal behind one photodiode and 2 ms behind a dark single-photon
+detector: a 500 Hz laser triggers about every 7 s, and dark counts of 3 kHz three times a second.
 More channels, light that interferes, and a higher bandwidth and sample rate slow it down, to 0.1 ms
 behind a delay-line interferometer and 0.01 ms at 20 GHz and 50 GS/s.
 
@@ -1628,8 +1641,8 @@ backscattering in the spool (§5 notes double Rayleigh scattering distorts the l
 ### Laser intensity noise and shot noise
 
 `Laser(rin_db_hz=…)` gives a laser relative intensity noise above the shot noise limit, its excess
-RIN (**Excess RIN** in the lab): a white one-sided PSD of δP/P̄ in dBc/Hz, one realization per
-laser shared by all its paths. Shot noise is drawn at
+RIN (**Excess RIN** in the lab): a white one-sided PSD of δP/P̄ in dBc/Hz. The noise is the laser's
+own, the same on all its paths and for every instrument. Shot noise is drawn at
 detection, so a photodiode reads $`S_I = \mathcal R^2\bar P^2\,\mathrm{RIN} + 2q\bar I + 4k_BT/R`$.
 `examples/laser_noise.py` measures both with a PDB450C at 10⁵ V/A and the spectrum analyzer:
 

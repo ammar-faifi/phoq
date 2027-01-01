@@ -21,7 +21,7 @@ from .detectors import (
     _Detector,
     two_poles,
 )
-from .engine import Network, run_on, synthesize
+from .engine import Network, synthesize
 from .generators import ArbitraryWaveformGenerator, DCPowerSupply
 from .labtime import LabTimes
 from .sources import Laser
@@ -54,11 +54,11 @@ FULL_GRID = 200_000
 is too coarse, only what its samples depend on is resolved (``Oscilloscope._bins``)."""
 
 CLICK_BINS = 20_000_000
-"""Most time bins of a record with a single-photon detector, which take about 2 s. A
+"""Most time bins of a record with a single-photon detector, which take about 8 s. A
 longer record gets longer bins, and the report says so."""
 
 PIECE = 100_000
-"""How many of those bins are simulated at once, in some 10 ms. A long record then takes
+"""How many of those bins are simulated at once, in some 40 ms. A long record then takes
 no more memory than a short one, and the lab goes on between two pieces."""
 
 WARM_UP = 4000
@@ -106,18 +106,13 @@ def _finish(sweep):
             return end.value
 
 
-def _clicks(net, spds, t0, n, k, dt, rng, seen, carry, beside=(), outputs=None):
+def _clicks(net, spds, t0, n, k, dt, rng, seen, outputs=None):
     """``n`` samples of the click outputs of the single-photon detectors ``spds``, each
     of ``k`` time bins ``dt`` long, from ``t0`` on: what ``seen(d, v)`` makes of the
     voltages ``v`` of a detector ``d``. A generator that yields between pieces of PIECE
-    bins and returns a dict of the samples. Dead times, pulses and all that moves on the
-    bench (``carry``, :func:`~phoq.engine.synthesize`) run on from piece to piece, and
-    from call to call where one dict of ``outputs`` goes to all of them: it keeps each
-    detector's last one.
-
-    ``beside`` holds what other detectors of the same sweep need, as they have to see
-    the same light: the starts and widths of their bins, and a dict that takes the
-    fields of each."""
+    bins and returns a dict of the samples. Dead times and pulses run on from piece to
+    piece, and from call to call where one dict of ``outputs`` goes to all of them: it
+    keeps each detector's last one."""
     t0 = LabTimes.of(t0)
     outputs = {} if outputs is None else outputs
     for d in spds:
@@ -125,32 +120,15 @@ def _clicks(net, spds, t0, n, k, dt, rng, seen, carry, beside=(), outputs=None):
         if d in outputs:
             out.go_on(outputs[d])
         outputs[d] = out
-    samples = {}
-    starts, widths, light = beside or (np.zeros(0), np.zeros(0), {})
-    starts = LabTimes.of(starts).since(t0.start)
-    done, size = 0, max(1, PIECE // k)
+    samples, size = {}, max(1, PIECE // k)
     for a in range(0, n, size):
         if a:
             yield
         b = min(a + size, n)
         t = t0 + np.arange(a * k, b * k) * dt
-        bins, width = t.size, dt
-        if light:
-            # the others' bins up to the end of this piece, or all that are left
-            upto = t0.after + b * k * dt
-            end = np.searchsorted(starts, upto) if b < n else starts.size
-            others = slice(done, max(done, int(end)))
-            t = LabTimes(t0.start, np.append(t.after, starts[others]))
-            width, done = np.append(np.full(bins, dt), widths[others]), others.stop
-        fields = synthesize(net, {*spds, *light}, t, width, rng, carry=carry)
-        for d, whole in light.items():
-            for key, E in fields[d].items():
-                if key not in whole:
-                    whole[key] = np.zeros(starts.size, dtype=complex)
-                whole[key][others] = E[bins:]
+        fields = synthesize(net, set(spds), t, dt)
         for d in spds:
-            light_in = {key: E[:bins] for key, E in fields[d].items()}
-            part = seen(d, outputs[d].piece(light_in, bins))
+            part = seen(d, outputs[d].piece(fields[d], t.size))
             per = part.size // (b - a)
             if not a:
                 samples[d] = np.empty(n * per, dtype=part.dtype)
@@ -574,10 +552,6 @@ class Oscilloscope(Recorder, Component):
         """Its detectors' click outputs in the last stretch of signal, which go on in
         the next one."""
 
-        self._carried: dict[int, dict] = {}
-        """What moves on the bench, for the next sweep of a wait: ``carry`` of
-        :func:`~phoq.engine.synthesize`, by the bench's ``changes`` it belongs to."""
-
         super().__init__(name, **params)
 
     def _build(self):
@@ -732,32 +706,22 @@ class Oscilloscope(Recorder, Component):
             )
         return told
 
-    def _simulate(
-        self, net, inputs, dets, t0, total, dt, bins, warm, rng, carry, every=False
-    ):
+    def _simulate(self, net, inputs, dets, t0, total, dt, bins, warm, rng, every=False):
         """Each wired channel's ``total`` samples from ``t0`` on, and how many points it
         has per sample, one. That is the analog signal, simulated in ``bins`` from
         sample to sample and in those of ``warm`` ahead of the first so that every
-        filter has settled, through the front end, then point-sampled. Each call is a
-        fresh stretch of signal, with new noise. All that moves on the bench runs on in
-        ``carry`` (:func:`~phoq.engine.synthesize`). Single-photon detectors have bins
-        of their own, for which this is a generator (:meth:`_click_samples`).
+        filter has settled, through the front end, then point-sampled. Each call draws
+        new noise for the detectors. Single-photon detectors have bins of their own, for
+        which this is a generator (:meth:`_click_samples`).
 
         With ``every`` a channel also keeps what is simulated between its samples, if
         its bins are equal: ``bins.size`` points per sample, or as many as the clicks
         have bins."""
         t_sim, dts, at = _time_grid(t0, total, dt, bins, warm)
-        spds = self._spds()
+        spds, clicks = self._spds(), {}
         if spds:
-            fields = {d: {} for d in dets if d not in spds}
-            beside = (
-                (t_sim, np.broadcast_to(dts, t_sim.shape), fields) if fields else ()
-            )
-            clicks = yield from self._click_samples(
-                net, spds, t0, total, rng, carry, beside, every
-            )
-        else:
-            fields = synthesize(net, set(dets), t_sim, dts, rng, carry=carry)
+            clicks = yield from self._click_samples(net, spds, t0, total, rng, every)
+        fields = synthesize(net, {d for d in dets if d not in spds}, t_sim, dts)
         per = bins.size if every and np.all(bins == bins[0]) else 1
         if per > 1:
             at = slice(warm.size, None)
@@ -774,12 +738,11 @@ class Oscilloscope(Recorder, Component):
                 signals[ch] = clicks[d]
                 continue
             else:  # a generator or supply output viewed directly
-                run_on(d, rng, carry)
                 raw = d.voltage(port, t_sim)
             signals[ch] = self._front_end(raw, dts)[at], per
         return signals
 
-    def _click_samples(self, net, spds, t0, total, rng, carry, beside, every):
+    def _click_samples(self, net, spds, t0, total, rng, every):
         """The ``total`` samples from ``t0`` on of the single-photon detectors ``spds``,
         through the front end (:func:`_clicks`), or with ``every`` all their bins, and
         how many points that is per sample."""
@@ -806,9 +769,7 @@ class Oscilloscope(Recorder, Component):
         early = max(d.reach - d.pulse_width for d in spds)
         t0, n = t0 - ahead * k * width, ahead + math.ceil(total / share)
         n += math.ceil(early / width / k)
-        shown = yield from _clicks(
-            net, spds, t0, n, k, width, rng, seen, carry, beside, self._outputs
-        )
+        shown = yield from _clicks(net, spds, t0, n, k, width, rng, seen, self._outputs)
         shown = {d: v[ahead * per :] for d, v in shown.items()}
         if share > 1:
             shown = {d: np.repeat(v, share) for d, v in shown.items()}
@@ -924,17 +885,11 @@ class Oscilloscope(Recorder, Component):
             if isinstance(d, (Photodiode, BalancedPhotodetector))
         ] + [6 / (2 * math.pi * self.bandwidth)]
         warm = _warm_up(max(settle), bins[0])
-        # What moves on the bench runs on from stretch to stretch and, while the scope
-        # waits, from sweep to sweep: a free-running generator that started again at
-        # random could pass over its edge. A changed bench starts anew.
-        changes, carry = self.setup.changes, {}
-        if self.waiting_since is not None:
-            carry = self._carried.get(changes, carry)
         # The trigger sees every sample of the ADC. On slow time bases the memory keeps
         # fewer, and what lies between them counts as well.
         every = edge and fs < 0.999 * self.sample_rate
         signals = yield from self._simulate(
-            net, inputs, dets, t0, total, dt, bins, warm, rng, carry, every
+            net, inputs, dets, t0, total, dt, bins, warm, rng, every
         )
         start, end = 0, n
         if edge:
@@ -961,7 +916,7 @@ class Oscilloscope(Recorder, Component):
                 total = before + span + after
                 yield
                 signals = yield from self._simulate(
-                    net, inputs, dets, t0, total, dt, bins, warm, rng, carry, every
+                    net, inputs, dets, t0, total, dt, bins, warm, rng, every
                 )
                 spent += warm.size + (span + n) * k
             self._unseen = 0.0
@@ -971,10 +926,11 @@ class Oscilloscope(Recorder, Component):
             # two of them, where some input may have no point.
             lacks = any(per == 1 for _, per in signals.values())
             if triggered and (not near or (trig % 1 and lacks)):
-                # a stretch of its own, from H-pos after the trigger: noise is new
+                # a stretch of its own, from H-pos after the trigger: the detectors'
+                # noise is new
                 t0, start, end = t_trig + lead * dt, 0, n
                 signals = yield from self._simulate(
-                    net, inputs, dets, t0, n, dt, bins, warm, rng, carry
+                    net, inputs, dets, t0, n, dt, bins, warm, rng
                 )
         # after a search in vain, the screen up to the trigger stays full
         until = t0.after + end * dt - (0.0 if triggered else fill)
@@ -1028,10 +984,8 @@ class Oscilloscope(Recorder, Component):
         )
         if triggered or not self.waits:
             self.screen, self.waiting_since = res, None
-        else:
-            self._carried = {changes: carry}
-            if self.waiting_since is None:
-                self.waiting_since = began
+        elif self.waiting_since is None:
+            self.waiting_since = began
         return res
 
     # ---- single shot -----------------------------------------------------------------
@@ -1362,7 +1316,6 @@ class PhotonCounter(Recorder, Component):
         blind = {ch: carried.get(ch, 0) for ch in inputs}
         m = self.oversample
         step = max(1, self.chunk // m)
-        carry = {}  # what moves on the bench runs on from chunk to chunk
         for a in range(0, self.slots, step):
             b = min(self.slots, a + step)
             # bins centered on the pulses
@@ -1370,9 +1323,7 @@ class PhotonCounter(Recorder, Component):
             if m > 1:
                 t = (t[:, None] + np.arange(m) * (dt / m)).ravel()
             t = LabTimes(began, t)
-            fields = synthesize(
-                net, set(inputs.values()), t, dt / m, rng, offsets, carry=carry
-            )
+            fields = synthesize(net, set(inputs.values()), t, dt / m, offsets)
             for ch, d in inputs.items():
                 c = clicks[ch][a:b] = d.detect(
                     fields[d], dt, rng, b - a, sub=m, blind=blind[ch]
@@ -2298,9 +2249,9 @@ class SpectrumAnalyzer(Recorder, Component):
         if isinstance(d, SinglePhotonDetector):
             k, width = self._click_bins()
             mean = lambda d, v: v.reshape(-1, k).mean(axis=1)  # noqa: E731
-            x = (yield from _clicks(net, [d], t0, n, k, width, rng, mean, {}))[d]
+            x = (yield from _clicks(net, [d], t0, n, k, width, rng, mean))[d]
         elif isinstance(d, (Photodiode, BalancedPhotodetector)):
-            fields = synthesize(net, {d}, t, dts, rng)
+            fields = synthesize(net, {d}, t, dts)
             # a voltage source behind its output impedance
             if isinstance(d, BalancedPhotodetector):
                 r = self.input_impedance
@@ -2313,7 +2264,6 @@ class SpectrumAnalyzer(Recorder, Component):
                 # current → volts
                 x = d.detect(fields[d], dts, rng, t.size) * self.input_impedance
         else:  # a generator or supply output straight into the analyzer
-            d.start(rng)
             x = np.asarray(d.voltage(port, t), dtype=float)
         x = resample_poly(x[at], 1, DECIMATE)  # anti-alias low-pass + decimation
         return x[pad : pad + total]

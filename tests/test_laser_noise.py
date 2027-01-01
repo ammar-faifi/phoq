@@ -30,7 +30,7 @@ def test_photodiode_reads_shot_thermal_and_intensity_noise(rin):
             stop_freq=20e6,
             rbw=30e3,
             auto_vbw=False,
-            vbw=300.0,
+            vbw=100.0,  # so that the reading scatters by 0.02 dB from seed to seed
             detector="rms",
             noise_floor=-200.0,
         )
@@ -50,22 +50,13 @@ def test_photodiode_reads_shot_thermal_and_intensity_noise(rin):
     assert 10 * math.log10(s_i / want) == pytest.approx(0.0, abs=0.1)
 
 
-def test_without_intensity_noise_nothing_is_drawn():
-    """The default draws no random numbers, so every seeded result from before stays the
-    same."""
-    laser = Laser("LD")
-    assert (
-        laser.intensity_factor(np.arange(10) * 1e-9, 1e-9, np.random.default_rng(0))
-        is None
-    )
-    a, b = np.random.default_rng(5), np.random.default_rng(5)
-    laser.intensity_factor(np.arange(10) * 1e-9, 1e-9, a)
-    assert a.random() == b.random()
+def test_by_default_a_laser_has_no_intensity_noise():
+    assert Laser("LD").intensity_factor(np.arange(10) * 1e-9, 1e-9) is None
 
 
 def test_intensity_noise_per_bin_and_shared_by_every_path():
-    """δ averaged over a bin has variance S/(2Δt), and two paths that leave in the same
-    bins carry the same δ: the ratio of the powers at a coupler's two outputs does not
+    """δ averaged over a bin has variance S/(2Δt), and light that left at the same time
+    carries the same δ: the ratio of the powers at a coupler's two outputs does not
     fluctuate.
     """
     s = Setup("shared")
@@ -79,9 +70,7 @@ def test_intensity_noise_per_bin_and_shared_by_every_path():
     s.connect(bs.b2, pd2.inp, length=1.0)
     s.terminate(bs.a2)
     dt, n = 1e-9, 200_000
-    fields = synthesize(
-        trace(s), [pd1, pd2], np.arange(n) * dt, dt, np.random.default_rng(2)
-    )
+    fields = synthesize(trace(s), [pd1, pd2], np.arange(n) * dt, dt)
     p1, p2 = (sum(np.abs(e) ** 2 for e in fields[d].values()) for d in (pd1, pd2))
     rel = p1 / p1.mean() - 1
     assert rel.var() == pytest.approx(10 ** (-120 / 10) / (2 * dt), rel=0.02)

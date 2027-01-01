@@ -27,7 +27,6 @@ def waveform_of(gen, channel: str) -> np.ndarray:
     that has no ``waveform()``, such as noise."""
     if hasattr(gen, "waveform"):
         return gen.waveform(channel)
-    gen.start(np.random.default_rng(0))
     return gen.voltage(channel, (np.arange(20_000) + 0.5) / 20_000 * 1e-3)
 
 

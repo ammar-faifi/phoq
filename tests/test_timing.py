@@ -96,15 +96,9 @@ def test_awg_pulse_takes_the_rise_time_on_both_edges_around_its_center():
 
 
 def test_awg_jitter_moves_every_edge_by_its_own_gaussian():
-    awg = ArbitraryWaveformGenerator(jitter=5e-12)
+    awg = Setup(seed=1) << ArbitraryWaveformGenerator("FG", jitter=5e-12)
     awg.set_pattern("ch1", np.tile([0.0, 1.0], 3000), rate=2e9)
     awg.set_pattern("ch2", np.tile([0.0, 1.0], 3000), rate=2e9)
-    rng = np.random.default_rng(1)
-    state = rng.bit_generator.state
-    awg.start(rng)
-    # the realization comes from a stream of its own: the run's draws are as they were
-    assert rng.bit_generator.state == state
-
     t = np.arange(-0.25e-9, 3000e-9, 0.5e-12)
 
     def errors(ch):
@@ -121,9 +115,9 @@ def test_awg_jitter_moves_every_edge_by_its_own_gaussian():
     # one edge's error says nothing about the next one's, or about the other output's
     assert abs(np.corrcoef(e1[:-1], e1[1:])[0, 1]) < 0.05
     assert abs(np.corrcoef(e1, e2)[0, 1]) < 0.05
-    # asked again, an edge is where it was; a new acquisition moves them all
+    # asked again, an edge is where it was; with another seed they all move
     assert np.array_equal(awg.voltage("ch1", t), v1)
-    awg.start(rng)
+    awg.setup.seed = 2
     assert not np.array_equal(awg.voltage("ch1", t), v1)
 
 

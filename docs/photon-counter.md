@@ -60,21 +60,14 @@ chunks of a million bins (fewer with sub-bins). Each chunk is one call to `synth
 the complex field of every input detector on that chunk's grid. With $m$ sub-bins per bin it
 computes $m$ times as many points, and the detector adds their photons.
 
-**Within a chunk.** All channels are synthesized together, so they share the lasers' phase walks
-and a generator's pattern: coincidences and interference between channels are physical.
+**Within a chunk.** All channels see the same lasers' phases and the same generators: coincidences
+and interference between channels are physical.
 
-**At a cut.** The record goes on, so what moves on the bench crosses the cut:
-
-- the lasers' phases, whose walks go on from where they were. A beat between two lasers keeps its
-  phase through the whole record;
-- the generators, also a free-running one, which starts once per record;
-- the room's temperature, in the record's own time;
-- the detector's dead time (section 4).
-
-`synthesize` keeps the first three in `carry`, a dict that `acquire` hands to every chunk
-([engine.md](engine.md#5-synthesize-paths-on-a-time-grid), "A record in several calls"). Only where a
-laser's light takes paths of different length is its phase over the difference drawn anew: behind a
-delay of 1 ns, that is one bin in a million.
+**At a cut.** The record goes on. The lasers' phases, the generators and the room are at each lab
+time where they are, whoever asks and in however many pieces
+([engine.md](engine.md#4-the-lasers-field), "History"). So a beat between two lasers keeps its phase
+through the whole record, and the light is the same at any chunk size. Only the detector's dead time
+has to be handed on (section 4).
 
 ## 3. From fields to clicks
 
@@ -310,13 +303,12 @@ comparable to the clicks' own spread within the pulse.
 **Cost and long records.** Synthesis time and memory grow with bins × paths × sub-bins, while the
 statistics depend on the clicks. In the clock example:
 
-- 2 ms at 20 ps bins is 10⁸ bins and takes about 12 s;
-- 2 ms at 250 ps is 8·10⁶ bins and takes about 4 s, analysis included.
+- 2 ms at 20 ps bins is 10⁸ bins and takes about 40 s;
+- 2 ms at 250 ps is 8·10⁶ bins and takes about 4 s.
 
 An acquisition holds at most 10⁸ bins. `clock_sync.build` splits longer records into acquisitions
 taken back to back, and `record` joins their time stamps. Section 4's carry keeps the detector dead
-across the joins, so the clicks are one continuous record. The lasers' phases are new in each
-acquisition, which this bench, with one laser and no interferometer, does not notice.
+across the joins, and the lasers and generators run on, so the clicks are one continuous record.
 
 ## 7. What the counter leaves out
 
@@ -326,5 +318,5 @@ acquisition, which this bench, with one laser and no interferometer, does not no
 - No detector afterpulsing, twilight events or gating; the dead time is non-paralyzable. The
   detector's timing jitter is a Gaussian, 0 by default.
 - One click per bin and channel: two photons in one bin are one click.
-- Each acquisition is a record of its own, with new laser phases and a new start of a free-running
-  generator. Only the dead time carries across, if it starts where the last one ended.
+- Each acquisition draws its own clicks. Two records of the same lab time see the same light and
+  click at other moments. The dead time carries across if a record starts where the last one ended.

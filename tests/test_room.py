@@ -233,7 +233,7 @@ def unbalanced_mzi(lapse: float = 1e5):
 def powers(setup: Setup, t: np.ndarray, dt: float) -> np.ndarray:
     """PD-1's power over the record t, synthesized."""
     pd = setup["PD-1"]
-    fields = synthesize(trace(setup), [pd], t, dt, np.random.default_rng(2))[pd]
+    fields = synthesize(trace(setup), [pd], t, dt)[pd]
     return sum(np.abs(E) ** 2 for E in fields.values())
 
 
@@ -465,8 +465,7 @@ def test_an_aligned_awg_is_calibrated_at_the_reference():
         net = trace(setup)
         t0, dt = min(net.delays(pd)) - 2e-9, 50e-12
         t = t0 + np.arange(800) * dt
-        rng = np.random.default_rng(1)
-        e = np.abs(synthesize(net, [pd], t, dt, rng)[pd][laser.wavelength]) ** 2
+        e = np.abs(synthesize(net, [pd], t, dt)[pd][laser.wavelength]) ** 2
         return e.reshape(4, 200).sum(axis=1)
 
     period = 1e-8 / (FIBER_TCD * 10_002)  # the spool and the cord in front of it

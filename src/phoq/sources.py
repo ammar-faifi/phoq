@@ -38,18 +38,6 @@ def _erf(u: np.ndarray) -> np.ndarray:
     return out
 
 
-def _walk(t: np.ndarray, rate: float, rng: np.random.Generator) -> np.ndarray:
-    """One random walk whose variance grows by ``rate`` per second, read at any times
-    ``t``, in any order and possibly repeated."""
-    flat = np.ravel(t)
-    order = np.argsort(flat, kind="stable")
-    ts = flat[order]
-    steps = np.sqrt(rate * np.diff(ts, prepend=ts[0])) * rng.standard_normal(ts.size)
-    walk = np.empty_like(ts)
-    walk[order] = np.cumsum(steps)
-    return walk.reshape(np.shape(t))
-
-
 class Laser(FiberConnectors, Component):
     """Fiber-coupled DFB laser module with an internal isolator.
 
@@ -60,6 +48,9 @@ class Laser(FiberConnectors, Component):
     limit, white at ``rin_db_hz``: the excess RIN, in Obarski and Hale's terms (Laser
     Focus World, 1999). Shot noise is not part of δ: phoq draws it at detection, so a
     detector measures RIN = rin + 2hν/(ηP), the excess RIN plus the shot-noise RIN.
+
+    φ and δ are the laser's own history: the same at a given lab time for every path of
+    its light and every instrument. A changed linewidth or RIN applies to all of it.
     """
 
     category = "source"
@@ -167,6 +158,9 @@ class Laser(FiberConnectors, Component):
     @property
     def period(self) -> float | None:
         return None if self.mode == "cw" else 1.0 / self.rep_rate
+
+    def clock_error(self) -> float | None:
+        return 0.0 if self.power > 0 and self.period else None
 
     @property
     def sigma(self) -> float:
@@ -292,44 +286,29 @@ class Laser(FiberConnectors, Component):
             acc = acc + 0.5 * (1 + _erf((x - (k0 + j) / f) / (s * math.sqrt(2))))
         return acc
 
-    def intensity_factor(
-        self, t: np.ndarray, dt: float | np.ndarray, rng: np.random.Generator
-    ) -> np.ndarray | None:
-        """√(1 + δ) at emission times ``t`` (bin starts, any shape), or None without
-        intensity noise.
-
-        δ is white with one-sided PSD S = 10^(rin_db_hz/10): its average over a bin of
-        ``dt`` has variance S/(2·dt). The bins sit on one grid of ``dt``, so every path
-        of this laser that leaves in the same bin carries the same δ, as the phase walk
-        is shared. Bins of different widths (an array ``dt``) share no such grid: each
-        reads the running integral of one noise at both its ends."""
+    def intensity_factor(self, t, dt: float | np.ndarray) -> np.ndarray | None:
+        """√(1 + δ) in the bins that start at the emission times ``t`` and last ``dt``
+        [s], or None without intensity noise. δ is white with the one-sided PSD
+        S = 10^(rin_db_hz/10), so its average over a bin has the variance S/(2·dt)."""
         if self.rin_db_hz <= RIN_OFF:
             return None
-        t = LabTimes.of(t).after
-        if np.ndim(dt):
-            ends = _walk(np.stack((t, t + dt)), 10 ** (self.rin_db_hz / 10) / 2, rng)
-            return np.sqrt(np.clip(1.0 + (ends[1] - ends[0]) / dt, 0.0, None))
-        k = np.floor(t / dt).astype(np.int64)
-        if k.size == 0:
-            return np.ones(k.shape)
-        k0 = int(k.min())
-        delta = rng.standard_normal(int(k.max()) - k0 + 1) * math.sqrt(
-            10 ** (self.rin_db_hz / 10) / (2 * dt)
-        )
-        return np.sqrt(np.clip(1.0 + delta[k - k0], 0.0, None))
+        density = 10 ** (self.rin_db_hz / 10) / 2  # two-sided
+        delta = math.sqrt(density) * self.history.white("intensity", t, dt)
+        return np.sqrt(np.clip(1.0 + delta, 0.0, None))
 
-    def phase(self, t: np.ndarray, rng: np.random.Generator) -> np.ndarray:
-        """One joint phase realization evaluated at arbitrary (possibly repeated)
-        times."""
+    def phase(self, t) -> np.ndarray:
+        """The phase φ [rad] at the emission times ``t``, in any order and possibly
+        repeated. It depends on the time alone, so all instruments see the same."""
         t = LabTimes.of(t)
-        phi = np.full(t.shape, rng.uniform(0, 2 * np.pi))
-        if self.linewidth > 0 and t.size:
-            phi += _walk(t.after, 2 * np.pi * self.linewidth, rng)
+        phi = np.full(t.shape, 2 * np.pi * self.history.uniform("start"))
+        if self.linewidth > 0:
+            rate = 2 * np.pi * self.linewidth  # of the variance [rad²/s]
+            phi += math.sqrt(rate) * self.history.walk("phase", t)
         if self.detuning:
             _, x = t.periods(self.detuning)
             phi += 2 * np.pi * self.detuning * x
         if self.phase_randomized and self.mode == "pulsed":
-            _, x = t.periods(self.rep_rate)
-            uniq, pulse = np.unique(np.rint(x * self.rep_rate), return_inverse=True)
-            phi += rng.uniform(0, 2 * np.pi, uniq.size)[pulse.reshape(t.shape)]
+            n, x = t.periods(self.rep_rate)
+            pulse = np.rint(x * self.rep_rate).astype(np.int64)
+            phi += 2 * np.pi * self.history.uniform("pulse", pulse, start=n)
         return phi

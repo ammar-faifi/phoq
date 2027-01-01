@@ -213,12 +213,18 @@ def test_a_switch_sends_the_light_one_way_at_a_time():
 
 
 def test_a_free_running_generator_drifts_through_every_phase():
-    """Locked to nothing, it shows the pulses its mean."""
+    """One part per million off, it passes a pulse every millisecond and shows the meter
+    its mean. Without a frequency error it stands still: each bench's meter reads the
+    power at one place of its sine."""
     im = IntensityModulator("IM", extinction_db=60.0)
     s = straight(laser(mode="pulsed", rep_rate=RATE, pulse_width=20e-12), im)
-    drive(s, im.rf, trigger="free", ch1_freq=RATE, **half(im))
+    fg = drive(s, im.rf, trigger="free", ch1_freq=RATE, freq_error=1.0, **half(im))
     s.time_bin = 1e-7
     check(read(s), sent(s) * (im.t_max + im.t_min) / 2, 0.1)
+    fg.freq_error, still = 0.0, []
+    for s.seed in range(12):
+        still.append(float(read(s) / sent(s)))
+    assert min(still) < 0.25 * im.t_max and max(still) > 0.75 * im.t_max
 
 
 def test_what_is_slower_than_the_averaging_time_shows_as_it_is_now():
@@ -268,9 +274,6 @@ class Volts(Component):
 
     def _build(self):
         self.add_port("out", "electrical", "out", "Out")
-
-    def start(self, rng):
-        pass
 
     def is_static(self, channel):
         return False
@@ -360,9 +363,9 @@ class Chirped(Laser):
     """Pulses of 100 ps whose frequency sweeps κ = 3·10²⁰ Hz/s, with σ of their power:
     arms τ apart keep exp(−τ²/8σ² − 2(πκτσ)²)."""
 
-    def phase(self, t, rng):
+    def phase(self, t):
         x = np.asarray(t) - np.rint(np.asarray(t) * RATE) / RATE
-        return super().phase(t, rng) + np.pi * 3e20 * x**2
+        return super().phase(t) + np.pi * 3e20 * x**2
 
     @staticmethod
     def meet(tau):
@@ -376,7 +379,7 @@ class ModeHops(Laser):
 
     at = np.cumsum(np.random.default_rng(2).exponential(2e-6, 60_000)) - 1e-3
 
-    def phase(self, t, rng):
+    def phase(self, t):
         i = np.searchsorted(self.at, t)
         since = np.asarray(t) - self.at[np.minimum(i, self.at.size - 1)]
         return 2 * np.pi * 7e9 * since * (i % 2)
@@ -397,7 +400,7 @@ class Comb(Laser):
     def envelope(self, t, dt):
         return math.sqrt(self.power) * np.abs(self.field(t + dt / 2))
 
-    def phase(self, t, rng):
+    def phase(self, t):
         return np.angle(self.field(t))
 
     @staticmethod
@@ -461,16 +464,14 @@ def test_a_drive_that_knows_the_lasers_phase():
     class Wandering(Laser):
         walk = np.cumsum(np.random.default_rng(3).standard_normal(120_000)) * 0.25
 
-        def phase(self, t, rng):  # a line of 10 MHz, played again every 100 µs
+        def phase(self, t):  # a line of 10 MHz, played again every 100 µs
             x = np.asarray(t) * RATE % 100_000
             return np.interp(x, np.arange(self.walk.size), self.walk)
 
     pm = PhaseModulator("PM")
     s = arms(laser(Wandering, **CW), pm, apart=200e-9)
     ld, on = s["LD"], [0.0]
-    against = (
-        lambda t, emit: -on[0] * ld.phase(emit, None) * pm.v_pi / np.pi
-    )  # noqa: E731
+    against = lambda t, emit: -on[0] * ld.phase(emit) * pm.v_pi / np.pi  # noqa: E731
     s.connect(s.add(Volts("VS", against)).out, pm.rf)
     lost = read(s)
     on[0] = 1.0
@@ -484,7 +485,7 @@ def test_hum_in_the_lasers_power():
     """A slow change of the power comes through, white noise averages out."""
 
     class Humming(Laser):
-        def intensity_factor(self, t, dt, rng):
+        def intensity_factor(self, t, dt):
             return np.sqrt(1 + 0.3 * np.sin(2 * np.pi * 2.0 * np.asarray(t)))
 
     s = straight(laser(Humming, **CW))
@@ -652,36 +653,6 @@ def test_a_long_average_keeps_a_thousand_stretches(monkeypatch):
     check(power, sent(s) * (s["IM"].t_max + s["IM"].t_min) / 2)
 
 
-def test_a_reading_does_not_touch_the_generator():
-    s = modulated()
-    fg, t = s["FG"], np.arange(100) * 1e-9
-    synthesize(trace(s), [s["M1"]], t, 1e-9, np.random.default_rng(3))
-    held = fg._epoch, fg._jitter_key
-    read(s)
-    assert (fg._epoch, fg._jitter_key) == held
-
-
-def test_one_seed_one_record():
-    """Several free-running generators start in the order of their names, not in one
-    that depends on where they lie in memory."""
-
-    def record():
-        ims = [IntensityModulator(f"IM{k}") for k in range(6)]
-        s = straight(laser(**CW), *ims)
-        for k, im in enumerate(ims):
-            fg = s.add(ArbitraryWaveformGenerator(f"FG{k}", trigger="free"))
-            fg.set(ch1_freq=1e5 * (k + 1), ch1_vpp=im.v_pi)
-            s.connect(fg.ch1, im.rf)
-        t = np.arange(50) * 1e-6
-        meter = s["M1"]
-        fields = synthesize(trace(s), [meter], t, 1e-9, np.random.default_rng(1))
-        return np.abs(fields[meter][1550e-9])
-
-    first, *others = [record() for _ in range(5)]
-    for other in others:
-        assert np.array_equal(first, other)
-
-
 # ---- the bench's settings ---------------------------------------------------------------
 def test_the_settings_belong_to_the_bench(tmp_path):
     s = modulated()
@@ -715,7 +686,7 @@ def alike(answer) -> None:
     """``answer(t)`` is the same for some moments alone, out of order, as for all."""
     ones = np.ones(TIMES.size)
     whole, alone = answer(TIMES) * ones, answer(TIMES[SOME]) * ones[SOME]
-    np.testing.assert_allclose(alone, whole[SOME], rtol=0, atol=1e-9)
+    np.testing.assert_allclose(alone, whole[SOME], rtol=0, atol=1e-8)
 
 
 SHAPES = ArbitraryWaveformGenerator.param_specs()["ch1_shape"].choices
@@ -732,7 +703,6 @@ def test_a_generator_answers_for_any_moment(shape, trigger):
         fg.set(jitter=jitter, ch1_freq=1.7e9, ch1_vpp=2.0)
         fg.set_pattern("ch1", np.random.default_rng(5).normal(size=997), rate=5e9)
         fg.ch1_shape = shape
-        fg.start(np.random.default_rng(2))
         alike(lambda t: fg.voltage("ch1", t, t))
 
 
@@ -747,7 +717,6 @@ def test_a_modulator_answers_for_any_moment(cls):
     s.connect(light[-1], meter.inp)
     port = next(p for p in part.ports.values() if p.kind == "electrical")
     drive(s, port, rise_time=40e-12, jitter=5e-12, ch1_freq=1.7e9, ch1_vpp=2.0)
-    s["FG"].start(np.random.default_rng(2))
     s.terminate_spares()
     mods = {id(mod): mod for p in trace(s).paths[meter] for mod, _ in p.mods}
     assert mods
@@ -759,7 +728,7 @@ def test_a_modulator_answers_for_any_moment(cls):
 def test_a_laser_answers_for_any_moment(mode):
     ld = laser(mode=mode, rep_rate=RATE, pulse_width=60e-12, detuning=3e9)
     alike(lambda t: ld.envelope(t, np.full(t.size, LOOK)))
-    alike(lambda t: np.exp(1j * ld.phase(t, np.random.default_rng(3))))
+    alike(lambda t: np.exp(1j * ld.phase(t)))
 
 
 # ---- numbers that know their error ------------------------------------------------------

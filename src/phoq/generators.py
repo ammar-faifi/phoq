@@ -5,13 +5,14 @@ from __future__ import annotations
 
 import math
 import warnings
+from fractions import Fraction
 
 import numpy as np
-from scipy.special import ndtr, ndtri
+from scipy.special import ndtr
 
 from .core import Component, Param
 from .labtime import LabTimes
-from .units import GAUSS_RISE, fmt_si, seq125, side_stream
+from .units import GAUSS_RISE, fmt_si, seq125
 
 CHANNELS = ("ch1", "ch2")
 SHAPES = ("dc", "sine", "square", "pulse", "triangle", "ramp", "pattern")
@@ -21,17 +22,8 @@ DUTY_DOC = (
 )
 """The duty cycle's tooltip, the same on both outputs."""
 TRIGGERS = ("aligned", "laser", "free")
-
-
-def _edge_noise(key: int, edge: np.ndarray) -> np.ndarray:
-    """A standard normal number per edge index, the same however often an edge is asked
-    for (a hash, splitmix64): every sample near an edge sees it at one place."""
-    key = np.uint64(key % 2**64)
-    z = (edge.astype(np.uint64) + key) * np.uint64(0x9E3779B97F4A7C15)
-    z = (z ^ (z >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
-    z = (z ^ (z >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
-    z = z ^ (z >> np.uint64(31))
-    return ndtri(((z >> np.uint64(11)).astype(np.float64) + 0.5) / 2.0**53)
+DAY = 86_400.0
+"""A free-running generator was switched on within the last day before lab time 0 [s]."""
 
 
 class ArbitraryWaveformGenerator(Component):
@@ -52,9 +44,11 @@ class ArbitraryWaveformGenerator(Component):
     modulator the channel drives. The calibration holds at the reference temperature:
     in a warmer room the pulses reach the modulator later by what the room adds to the
     fibers' delay, and meet the pattern that much off. *laser* is locked to the laser
-    clock as it leaves the laser, and you set ``chN_delay`` yourself; *free* runs free
-    with a random start each acquisition. Symbol k of a pattern is centered on t = k /
-    rate.
+    clock as it leaves the laser, and you set ``chN_delay`` yourself. Symbol k of a
+    pattern is centered on t = k / rate. *free* runs on a clock of its own: it was
+    switched on at a random moment of the day before lab time 0, and its rate is off by
+    its ``freq_error``. At 0 ppm it stands still against a laser of the same rate, and
+    the report says so: on a bench two clocks drift apart.
 
     Square waves and pulses spend a fraction ``chN_duty`` of each period, the duty
     cycle, at the high level and the rest at the low level. A square wave rises at the
@@ -93,7 +87,20 @@ class ArbitraryWaveformGenerator(Component):
         doc=(
             "aligned: symbol k meets pulse k at the driven modulator, as calibrated at"
             " the reference temperature; laser: locked to the laser clock, set delays"
-            " by hand; free: free-running"
+            " by hand; free: on a clock of its own, from a random start"
+        ),
+    )
+    freq_error = Param(
+        0.0,
+        unit="ppm",
+        label="Frequency error",
+        min=-1000.0,
+        max=1000.0,
+        presets=(0.0, 0.1, 1.0, 10.0),
+        doc=(
+            "How much faster than it should the generator's clock runs while it is"
+            " free-running. At 1 ppm and 1 GBd it gains a symbol every millisecond on"
+            " the laser's clock; at 0 the two stand still"
         ),
     )
     rise_time = Param(
@@ -159,10 +166,6 @@ class ArbitraryWaveformGenerator(Component):
 
     def __init__(self, name: str | None = None, **params):
         self.patterns: dict[str, np.ndarray | None] = {ch: None for ch in CHANNELS}
-        self._epoch = 0.0
-        self._jitter_key = 0
-        """Which realization of the edges' jitter."""
-
         super().__init__(name, **params)
 
     def _build(self):
@@ -171,6 +174,8 @@ class ArbitraryWaveformGenerator(Component):
 
     def ui_fields(self):
         fields = ["trigger", "rise_time", "jitter"]
+        if self.trigger == "free":
+            fields.insert(1, "freq_error")
         for ch in CHANNELS:
             shape = getattr(self, f"{ch}_shape")
             fields += [f"{ch}_enabled", f"{ch}_shape"]
@@ -228,13 +233,6 @@ class ArbitraryWaveformGenerator(Component):
         return getattr(self, f"{ch}_offset") + 0.5 * getattr(self, f"{ch}_vpp") * pat
 
     # ---- signal ----------------------------------------------------------------------
-    def start(self, rng: np.random.Generator) -> None:
-        """Begin an acquisition: a free-running generator starts at a random point, and
-        a jittering one gets a new realization of its edges' time errors."""
-        self._epoch = float(rng.uniform(0, 1e-3)) if self.trigger == "free" else 0.0
-        if self.jitter > 0:
-            self._jitter_key = int(side_stream(rng).integers(1 << 62))
-
     def is_static(self, channel: str) -> bool:
         ch = self._check(channel)
         shape = getattr(self, f"{ch}_shape")
@@ -257,8 +255,13 @@ class ArbitraryWaveformGenerator(Component):
         """
         ch = self._check(channel)
         base = t_emit if (self.trigger == "aligned" and t_emit is not None) else t_mod
-        tau = LabTimes.of(base) - getattr(self, f"{ch}_delay") - self._epoch
-        return self._shape(ch, tau)
+        tau = LabTimes.of(base) - getattr(self, f"{ch}_delay")
+        f = getattr(self, f"{ch}_freq")
+        if self.trigger == "free":
+            on_for = Fraction(DAY * self.history.uniform("start"))
+            tau = LabTimes(tau.start + on_for, tau.after)
+            f *= 1 + 1e-6 * self.freq_error
+        return self._shape(ch, tau, f)
 
     def waveform(self, channel: str, n: int = 512) -> np.ndarray:
         """One period of the output (or every symbol of a pattern), for averaging and
@@ -269,11 +272,13 @@ class ArbitraryWaveformGenerator(Component):
             tau = np.arange(self.patterns[ch].size) / f
         else:
             tau = np.arange(n) / (n * f)
-        return self._shape(ch, tau)
+        return self._shape(ch, tau, f)
 
-    def _shape(self, ch: str, tau) -> np.ndarray:
+    def _shape(self, ch: str, tau, f: float) -> np.ndarray:
+        """The channel's output ``tau`` [s] after the generator was switched on, with
+        its clock at the frequency ``f``."""
         g = lambda key: getattr(self, f"{ch}_{key}")  # noqa: E731
-        shape, offset, amp, f = g("shape"), g("offset"), 0.5 * g("vpp"), g("freq")
+        shape, offset, amp = g("shape"), g("offset"), 0.5 * g("vpp")
         n, tau = LabTimes.of(tau).periods(f)  # from symbol or cycle n on
         if not g("enabled"):
             return np.zeros(tau.shape)
@@ -302,21 +307,17 @@ class ArbitraryWaveformGenerator(Component):
         return offset + amp * (2.0 * frac - 1.0)  # ramp
 
     # ---- the output's edges: rise time and jitter ------------------------------------
-    def _switched(self, u: np.ndarray, key: int, edge, f: float) -> np.ndarray:
+    def _switched(self, u: np.ndarray, ch: str, n: int, edge, f: float) -> np.ndarray:
         """How far an edge has switched ``u`` symbols (or cycles) after its nominal
         time: 0 well before it, 1 well after. An error-function step with the rise time,
-        around the edge's own jittered time; ``edge`` numbers the edges, each with its
-        own time error drawn by the ``key`` (:meth:`_edge_key`)."""
+        around the edge's own jittered time. The channel's edges are numbered, this one
+        ``n + edge``, and each has its own time error."""
         if self.jitter > 0:
-            u = u - self.jitter * f * _edge_noise(key, edge)
+            error = self.history.normal(f"{ch} edge", edge, start=n)
+            u = u - self.jitter * f * error
         if self.rise_time > 0:
             return ndtr(u * (GAUSS_RISE / (self.rise_time * f)))
         return (u >= 0).astype(float)
-
-    def _edge_key(self, ch: str, n: int) -> int:
-        """The key to the time errors of a channel's edges, numbered from edge ``n`` on.
-        The two outputs' edges jitter independently."""
-        return self._jitter_key + (CHANNELS.index(ch) << 44) + n
 
     def _reach(self, f: float) -> int:
         """Edges on either side of a symbol that can still be felt in it."""
@@ -327,13 +328,12 @@ class ArbitraryWaveformGenerator(Component):
         """The normalized pattern ``x`` symbols after symbol ``n`` with the output's
         edges: the symbol's own level, less what the edges before it have still to
         switch, plus what the edges after it have switched already."""
-        k = np.rint(x).astype(np.int64)
-        key, at = self._edge_key(ch, n), n % pat.size
+        k, at = np.rint(x).astype(np.int64), n % pat.size
         v = pat[(at + k) % pat.size].astype(float)
         for i in range(-self._reach(f), self._reach(f)):
             j = k + i  # the edge between symbols j and j + 1, at j + ½
             step = pat[(at + j + 1) % pat.size] - pat[(at + j) % pat.size]
-            s = self._switched(x - (j + 0.5), key, j, f)
+            s = self._switched(x - (j + 0.5), ch, n, j, f)
             v += step * (s if i >= 0 else s - 1.0)
         return v
 
@@ -342,12 +342,11 @@ class ArbitraryWaveformGenerator(Component):
         cycle j rises at j and falls at j + duty. A pulse is the same wave, half a duty
         cycle earlier."""
         k = np.floor(cycles).astype(np.int64)
-        key = self._edge_key(ch, 2 * n)
         v = np.full(np.shape(cycles), -1.0)
         for i in range(-self._reach(f), self._reach(f) + 1):
             j = k + i
-            up = self._switched(cycles - j, key, 2 * j, f)
-            down = self._switched(cycles - j - duty, key, 2 * j + 1, f)
+            up = self._switched(cycles - j, ch, 2 * n, 2 * j, f)
+            down = self._switched(cycles - j - duty, ch, 2 * n, 2 * j + 1, f)
             v += 2.0 * (up - down)
         return v
 
@@ -388,6 +387,28 @@ class ArbitraryWaveformGenerator(Component):
             peer = self.ports[ch].peer
             out[ch.upper()] = self.describe(ch) + (f" → {peer.path}" if peer else "")
         return out
+
+    def clock_error(self) -> float | None:
+        wired = any(self.ports[ch].peer and not self.is_static(ch) for ch in CHANNELS)
+        if not wired:
+            return None
+        return self.freq_error if self.trigger == "free" else 0.0
+
+    def report_warnings(self, net) -> list[str]:
+        """A warning if it runs free and yet never drifts against another clock."""
+        mine = self.clock_error()
+        if self.trigger != "free" or mine is None:
+            return []
+        still = [
+            c.name for c in self.setup if c is not self and c.clock_error() == mine
+        ]
+        if not still:
+            return []
+        return [
+            f"{self.name} runs free with a frequency error of {mine:g} ppm, so its clock"
+            f" stands still against {' and '.join(f"{name}'s" for name in still)}. Two"
+            " clocks on a bench drift apart: set its Frequency error."
+        ]
 
 
 Component.aliases["FunctionGenerator"] = "ArbitraryWaveformGenerator"
@@ -434,9 +455,6 @@ class DCPowerSupply(Component):
                 f"{self.name}: channel must be one of {CHANNELS}, not {channel!r}"
             )
         return channel
-
-    def start(self, rng: np.random.Generator) -> None:
-        """A DC supply has nothing to synchronize."""
 
     def is_static(self, channel: str) -> bool:
         self._check(channel)

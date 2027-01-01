@@ -730,6 +730,8 @@ class Experiment:
         self.begins = Fraction(0)
         """The lab time at which the block being recorded starts [s]."""
 
+        if seed is not None:
+            setup.history_seed = seed
         self.rng = np.random.default_rng(seed if seed is not None else setup.seed)
         self.lock = lock or threading.RLock()
         """Held by whoever reads or changes the bench."""

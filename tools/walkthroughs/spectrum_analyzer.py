@@ -64,7 +64,7 @@ def capture() -> dict:
     grid = (total + 2 * pad) * I.DECIMATE, dts, np.array([dts]), ahead
     t, width, _ = I._time_grid(t0, *grid)
     assert width == dts, "the page says one width for all"
-    fields = synthesize(net, {d}, t, dts, rng)
+    fields = synthesize(net, {d}, t, dts)
     popt = sum(np.abs(E) ** 2 for (p, _), E in fields[d].items() if p == "inp_plus")
     r = esa.input_impedance
     xfine = (
@@ -107,16 +107,14 @@ def capture() -> dict:
     sweeps = [
         e3.acquire(n3, np.random.default_rng(SEED + j)).level.tolist() for j in range(8)
     ]
-    singles = []
-    for j in range(8):
-        s4 = bench()
-        s4["ESA-1"].trace = "write"
-        singles.append(
-            s4["ESA-1"]
-            .acquire(trace(s4), np.random.default_rng(SEED + j))
-            .level.tolist()
-        )
+    s4 = bench()
+    e4, n4 = s4["ESA-1"], trace(s4)
+    e4.trace = "write"
+    singles = [
+        e4.acquire(n4, np.random.default_rng(SEED + j)).level.tolist() for j in range(8)
+    ]
     last = np.array(sweeps[-1])
+    held = np.median(np.max(singles, axis=0)) - np.median(last)
 
     nz = int(round(20e-6 / dts))  # 20 µs of the fine grid, from the first output sample
     return {
@@ -165,6 +163,7 @@ def capture() -> dict:
             "sig_std": float(np.std(v_ac)),
             "fine_rate": fs * I.DECIMATE,
             "median_dbm": float(np.median(last)),
+            "held_db": float(held),
             "peak_dbm": float(last.max()),
             "peak_hz": float(fd[int(np.argmax(last))]),
         },

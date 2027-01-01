@@ -3,9 +3,9 @@
 1. :func:`trace` follows light from every laser through connectors, fibers and
    components and records, for each detector, the list of paths (complex amplitude gain,
    delay, modulators).
-2. :func:`synthesize` turns those paths into complex fields on a time grid. Each laser's
-   phase noise is drawn once per call and shared by all its paths, so interference (e.g.
-   in a Mach–Zehnder or at Charlie's beam splitter) and its loss of visibility are
+2. :func:`synthesize` turns those paths into complex fields on a time grid. A laser's
+   phase at the moment the light left it is the same for all its paths, so interference
+   (e.g. in a Mach–Zehnder or at Charlie's beam splitter) and its loss of visibility are
    physical.
 3. :func:`report` gives the steady-state picture (mean powers, currents, open fiber
    ends, warnings) that the visualizer shows without running an acquisition.
@@ -233,7 +233,7 @@ class Averager:
         """Up to when it has looked [s]."""
 
         self.rng = np.random.default_rng(0)
-        """Its own: a reading repeats, and the instruments keep their random numbers."""
+        """For when it looks. Its own, so that a reading repeats."""
 
         self.seen: dict = defaultdict(deque)
         """(detector, input, wavelength) → for each stretch of light the sum of ``|E|²``
@@ -249,8 +249,6 @@ class Averager:
         """Look at the light until the averaging time, from the lab clock on, is over,
         or for ``net.wait`` seconds. New stretches take the place of the oldest."""
         detectors = [d for d in net.paths if not net.known(d)]
-        drives = driving_generators(net, detectors)
-        as_found = [(gen, dict(vars(gen))) for gen in drives]
         paths = sum(len(net.paths[d]) for d in detectors)
         bins = round(setup.averaging_time / setup.time_bin)
         looks = min(max(256, WORK // paths), math.ceil(bins / 16))
@@ -265,7 +263,6 @@ class Averager:
                 detectors,
                 LabTimes(self.at, t * setup.time_bin),
                 np.full(looks, LOOK),
-                self.rng,
                 noise_bin=looks * setup.time_bin,
             )
             for d, fields in light.items():
@@ -281,8 +278,6 @@ class Averager:
             self.at += Fraction(looks * setup.time_bin)
             if time.perf_counter() > stop:
                 break
-        for gen, state in as_found:  # looking at a meter does not touch a generator
-            vars(gen).update(state)
         sent, lasers, met = {}, {}, defaultdict(float)
         for key, seen in self.seen.items():
             d, port, wl = key
@@ -498,10 +493,8 @@ def synthesize(
     detectors,
     t: np.ndarray,
     dt: float,
-    rng: np.random.Generator,
     offsets: dict | None = None,
     noise_bin: float | None = None,
-    carry: dict | None = None,
 ) -> dict:
     """Complex fields [√W] per wavelength at each detector, bin-averaged over [t, t+dt);
     for a detector with several optical inputs (a balanced detector) keyed by
@@ -509,15 +502,12 @@ def synthesize(
     ``t`` holds lab times: an ordinary ``float64`` array or, to avoid its rounding late
     on the lab clock, :class:`~phoq.labtime.LabTimes`.
 
-    ``offsets`` shifts a detector's bins to [t + offset, t + offset + dt)
-    (a time tagger's channel delay). All detectors still share one phase walk per laser,
-    so their fields stay correlated.
+    Nothing is drawn here. A laser's phase and intensity noise and a generator's output
+    at a lab time are their own history (:mod:`phoq.history`). So the same bins hold the
+    same light in every call, and a long record can be computed in pieces.
 
-    A call is a record of its own: the generators that drive a modulator start, a
-    free-running one at a random point, and each laser gets a new phase walk. For a
-    record that takes several calls, pass one ``carry``, a dict that starts empty, to
-    all of them. It keeps what runs on from each to the next: the generators
-    (:func:`run_on`) and the phases.
+    ``offsets`` shifts a detector's bins to [t + offset, t + offset + dt)
+    (a time tagger's channel delay).
 
     ``noise_bin`` averages the lasers' intensity noise over bins of that length instead
     of ``dt``. White noise has no size without a bin, and clips in very short ones.
@@ -532,29 +522,25 @@ def synthesize(
     for d in detectors:
         for p in net.paths.get(d, []):
             by_source[p.source].append((d, p))
-    carry = {} if carry is None else carry
-    # in one order: each draws from rng, and one seed gives one record
-    for gen in sorted(driving_generators(net, detectors), key=lambda gen: gen.name):
-        run_on(gen, rng, carry)
     offsets = offsets or {}
     warming = _room_motion(net, detectors, t)
     for src, items in by_source.items():
-        # what the room adds to each path's delay over the record: 0 if it holds still
-        slide = (
-            0.0
-            if warming is None
-            else np.array([p.delay_per_kelvin for _, p in items])[:, None] * warming
-        )
-        delays = np.array([p.delay - offsets.get(d, 0.0) for d, p in items])
+        # paths that are equally late carry the same light, which is computed once
+        late = [(p.delay - offsets.get(d, 0.0), p.delay_per_kelvin) for d, p in items]
+        row = {way: k for k, way in enumerate(dict.fromkeys(late))}
+        delays, per_kelvin = np.array(list(row)).T
+        # what the room adds to each delay over the record: 0 if it holds still
+        slide = 0.0 if warming is None else per_kelvin[:, None] * warming
         # emission time at the start of a bin
         emit = t[None, :] - delays[:, None] - slide
         mid = emit + dt / 2  # …and at its center (pulse k sits at k/f)
-        field_ = src.envelope(emit, dt) * np.exp(1j * _phase(src, mid, rng, carry))
+        field_ = src.envelope(emit, dt) * np.exp(1j * src.phase(mid))
         # the laser's intensity noise above the shot noise limit, if any
-        noise = src.intensity_factor(emit, noise_bin or dt, rng)
+        noise = src.intensity_factor(emit, noise_bin or dt)
         if noise is not None:
             field_ = field_ * noise
-        for k, (d, p) in enumerate(items):
+        for (d, p), way in zip(items, late, strict=True):
+            k = row[way]
             f = p.amp * field_[k]
             if warming is not None:
                 # the carrier lags with the delay: 2πν per second of it
@@ -570,47 +556,6 @@ def synthesize(
             key = src.wavelength if len(d.inputs) == 1 else (p.port, src.wavelength)
             acc[key] = acc[key] + f if key in acc else f
     return out
-
-
-def _phase(src, t: LabTimes, rng, carry: dict) -> np.ndarray:
-    """The phase of ``src`` at the times ``t``. In a record that takes several calls it
-    goes on from where the last one left it."""
-    phase = np.broadcast_to(src.phase(t, rng), t.shape)
-    if src in carry:
-        end, was = carry[src]
-        left = end.since(t.start)
-        near = np.argmin(np.abs(t.after - left))
-        # The step from there to here has a random stream of its own, seeded by the old
-        # phase, so that it changes nothing where no two lasers interfere.
-        own = np.random.default_rng(int(np.float64(was).view(np.uint64)))
-        both = LabTimes(t.start, [left, t.after.flat[near]])
-        then, now = np.broadcast_to(src.phase(both, own), 2)
-        phase = phase + (was + now - then - phase.flat[near])
-    last = np.argmax(t.after)
-    carry[src] = LabTimes(t.start, t.after.flat[last]), phase.flat[last]
-    return phase
-
-
-def run_on(gen, rng, carry: dict) -> None:
-    """Start the generator ``gen`` for a record, or let it run on in one that ``carry``
-    comes from. Another instrument may have started it since, for a record of its own,
-    so what its ``start()`` set is kept in ``carry``."""
-    if gen not in carry:
-        before = dict(vars(gen))
-        gen.start(rng)
-        carry[gen] = {k: v for k, v in vars(gen).items() if before.get(k) is not v}
-    vars(gen).update(carry[gen])
-
-
-def driving_generators(net: Network, detectors) -> set:
-    """AWGs feeding a modulator on some path to ``detectors``."""
-    gens = set()
-    for d in detectors:
-        for p in net.paths.get(d, []):
-            for mod, _ in p.mods:
-                for src, _channel in mod.drivers():
-                    gens.add(src)
-    return gens
 
 
 def report(setup: Setup, net: Network | None = None) -> dict:

@@ -158,13 +158,16 @@ def streams(seed: Seed = 1):
     return ((*base, j) for j in itertools.count())
 
 
+def acquire(setup: Setup, sweeps: int, seed: Seed) -> list:
+    """The scope's sweeps, with the noise of ``seed``: the detector's and the LO's."""
+    setup.history_seed = seed
+    net, osc = trace(setup), setup["OSC-1"]
+    return [osc.acquire(net, _rng(seed, k)) for k in range(sweeps)]
+
+
 def record(setup: Setup, sweeps: int = SWEEPS, seed: Seed = 1) -> list[np.ndarray]:
     """ADC codes, one array per sweep (each sweep is an independent record)."""
-    net, osc = trace(setup), setup["OSC-1"]
-    return [
-        osc.acquire(net, _rng(seed, k)).codes("ch1").astype(float)
-        for k in range(sweeps)
-    ]
+    return [r.codes("ch1").astype(float) for r in acquire(setup, sweeps, seed)]
 
 
 def fit_range(setup: Setup, k: float = RANGE_SIGMA, seed: Seed = 0) -> float:
@@ -174,7 +177,7 @@ def fit_range(setup: Setup, k: float = RANGE_SIGMA, seed: Seed = 0) -> float:
     bits = osc.adc_bits
     osc.adc_bits = 0
     try:
-        v = osc.acquire(trace(setup), _rng(seed, 0))["ch1"].data
+        v = acquire(setup, 1, seed)[0]["ch1"].data
     finally:
         osc.adc_bits = bits
     osc.ch1_scale = k * float(v.std()) / 4
@@ -184,10 +187,10 @@ def fit_range(setup: Setup, k: float = RANGE_SIGMA, seed: Seed = 0) -> float:
 def ideal(setup: Setup, sweeps: int = SWEEPS, seed: Seed = 1) -> list[np.ndarray]:
     """The scope's samples before its ADC [V], one array per sweep
     (the streams of ``record``)."""
-    net, osc = trace(setup), setup["OSC-1"]
+    osc = setup["OSC-1"]
     bits, osc.adc_bits = osc.adc_bits, 0
     try:
-        return [osc.acquire(net, _rng(seed, k))["ch1"].data for k in range(sweeps)]
+        return [r["ch1"].data for r in acquire(setup, sweeps, seed)]
     finally:
         osc.adc_bits = bits
 

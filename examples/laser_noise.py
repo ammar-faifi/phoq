@@ -140,9 +140,9 @@ def noise_density(setup: Setup, seed: int = 1, sweeps: int = 1) -> float:
 
 
 def sweep(inputs: int, attenuations, dark: float) -> list[dict]:
-    rows = []
+    rows, s = [], build(inputs=inputs)
     for k, att in enumerate(attenuations):
-        s = build(att, inputs)
+        s["VOA-1"].attenuation_db = att
         ip, im = currents(s)
         total = noise_density(s, seed=10 + k)
         rows.append(

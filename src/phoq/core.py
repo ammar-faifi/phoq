@@ -23,13 +23,17 @@ import keyword
 import math
 import re
 import runpy
+import secrets
+import warnings
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from fractions import Fraction
 from functools import wraps
+from inspect import signature
 from pathlib import Path
 from typing import Any, ClassVar, NamedTuple
 
+from .history import History
 from .wiring import Arrows
 
 _MISSING = object()
@@ -492,6 +496,19 @@ class Component(Arrows):
         one text each (:func:`phoq.engine.report`)."""
         return []
 
+    def clock_error(self) -> float | None:
+        """How much faster than the lab clock the clock runs that times this part's
+        output [ppm]. None if its output needs no clock."""
+        return None
+
+    @property
+    def history(self) -> History:
+        """This part's random numbers, the same for everyone who looks at it
+        (:mod:`phoq.history`). The bench's seed and the part's name fix them. A part on
+        no bench has some of its own."""
+        seed = self.setup.history_seed if self.setup is not None else id(self)
+        return History(seed, self.name)
+
     @property
     def room_temperature(self) -> float:
         """The temperature this part sits at [°C]: the room's, as the setup's
@@ -603,6 +620,19 @@ class Recorder:
         self.restart()
 
 
+def _check_rng(part: Component) -> None:
+    """Warn about a part written for an earlier phoq, which passed a random generator to
+    these methods."""
+    for name in ("start", "phase", "intensity_factor"):
+        method = getattr(part, name, None)
+        if callable(method) and "rng" in signature(method).parameters:
+            warnings.warn(
+                f"{type(part).__name__}.{name}() takes an rng, which phoq no longer"
+                " passes. Draw from self.history instead (docs/engine.md, 1).",
+                stacklevel=3,
+            )
+
+
 def _free_port(comp: Component, names: tuple[str, ...], kind: str) -> Port | None:
     for n in names:
         p = comp.ports.get(n)
@@ -644,7 +674,6 @@ class Setup:
 
     def __init__(self, name: str = "experiment", *, seed: int | None = None):
         self.name = name
-        self.seed = seed
         self._values = {k: p.default for k, p in self.param_specs().items()}
         self.components: dict[str, Component] = {}
         self._listeners: list[Callable] = []
@@ -654,6 +683,8 @@ class Setup:
         self.changes = 0
         """How often anything in the setup has changed; see :func:`kept`."""
 
+        self._history_seed = None
+        self.seed = seed
         self._clock = 0.0
         """The lab clock's reading [s]; see ``clock``."""
 
@@ -691,6 +722,30 @@ class Setup:
     def _param_changed(self, name: str) -> None:
         self._notify("param", None, name)
 
+    @property
+    def seed(self) -> int | None:
+        """Makes a run repeat: the same noise, phases and clicks every time. None, the
+        default, draws new ones for every run."""
+        return self._seed
+
+    @seed.setter
+    def seed(self, seed: int | None) -> None:
+        self._seed = seed
+        self.history_seed = secrets.randbits(63) if seed is None else seed
+
+    @property
+    def history_seed(self) -> int:
+        """The seed in use for what the parts do at random (:mod:`phoq.history`):
+        ``seed`` or, without one, a number drawn for it. A seed given to a run takes its
+        place from then on."""
+        return self._history_seed
+
+    @history_seed.setter
+    def history_seed(self, seed: int) -> None:
+        if str(seed) != str(self._history_seed):
+            self.changes += 1  # what was measured before no longer holds
+        self._history_seed = seed
+
     def _own_values(self) -> dict[str, float]:
         """The settings that differ from their defaults."""
         specs = self.param_specs()
@@ -721,6 +776,7 @@ class Setup:
                         f"a setup has one {c.label.lower()}: {other.name} is already in"
                         f" {self.name!r}"
                     )
+            _check_rng(c)
             c.setup = self
             self.components[c.name] = c
             if getattr(c, "is_room", False):
@@ -953,14 +1009,15 @@ class Setup:
     # ---- running ---------------------------------------------------------------------
     def run(self, *instruments, seed: int | None = None):
         """Acquire every instrument (or the given ones), each from the lab clock on, also
-        if it has recorded beyond that: a run rewinds the bench first, and with a seed it
-        repeats. Returns :class:`~phoq.Results`."""
+        if it has recorded beyond that: a run rewinds the bench first. With a seed, this
+        one or the setup's, it repeats; without one every run draws new noise. Returns
+        :class:`~phoq.Results`."""
         from .runner import Runner
 
         self.rewind(self.clock)
-        return Runner(self, seed=seed if seed is not None else self.seed).run(
-            *instruments
-        )
+        if seed is None:
+            seed = secrets.randbits(63) if self.seed is None else self.seed
+        return Runner(self, seed=seed).run(*instruments)
 
     def serve(
         self,

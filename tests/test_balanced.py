@@ -184,14 +184,18 @@ def test_equal_inputs_leave_the_common_mode_residue(cmrr):
     assert entry["status"] == "Balanced"
 
 
-def rejection(freq: float, cords=(1.0, 1.0), cmrr=None, seed=1) -> float:
+def rejection(freq: float, cords=(1.0, 1.0), cmrr=None) -> float:
     """§3.6: the RF OUTPUT's response at ``freq`` from one input, over its response with
-    both inputs lit by the same modulated light (a common-mode signal) [dB]."""
+    both inputs lit by the same modulated light (a common-mode signal) [dB]. Means of 25
+    sweeps: in one the noise moves what is left of the signal by 0.08 dB."""
     single, both = (
         bench(freq=freq, cords=cords, cmrr=cmrr, minus=m, gain=1e3)
         for m in (False, True)
     )
-    a = [tone((r := scope(x, seed))["ch1"].data, r.t, freq) for x in (single, both)]
+    a = [
+        np.mean([tone((r := scope(x, k))["ch1"].data, r.t, freq) for k in range(25)])
+        for x in (single, both)
+    ]
     return 20 * math.log10(a[0] / a[1])
 
 

@@ -21,6 +21,7 @@ phase shifter. Check 4 also runs the photon counter, whose bins average the ligh
 `oversample` splits them finer than the pulses.
 """
 
+import itertools
 import math
 import sys
 from pathlib import Path
@@ -171,15 +172,15 @@ def steady(setup: Setup, detector: str):
     return lambda: report(setup)["detectors"][detector]["power"]
 
 
-def synthesized(setup: Setup, detector: str, dt: float, n: int, seed: int = 7):
-    """Energy reaching ``detector`` over one synthesized record of n bins of dt
-    (a new phase walk per call)."""
-    rng = np.random.default_rng(seed)
-    t = np.arange(n) * dt
+def synthesized(setup: Setup, detector: str, dt: float, n: int):
+    """Energy reaching ``detector`` over one synthesized record of n bins of dt. Each
+    call looks at the next one: the laser's phase has walked on."""
+    records = itertools.count()
 
     def energy():
         d = setup[detector]
-        fields = synthesize(trace(setup), [d], t, dt, rng)[d]
+        t = (next(records) * n + np.arange(n)) * dt
+        fields = synthesize(trace(setup), [d], t, dt)[d]
         return sum(float(np.sum(np.abs(E) ** 2)) for E in fields.values()) * dt
 
     return energy

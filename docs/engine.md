@@ -40,10 +40,11 @@ and implements whichever of these contracts apply:
 | Method | Who implements it | Called by |
 | --- | --- | --- |
 | `scatter(port, λ) → [Transfer]` | everything light passes through | `trace()` |
-| `envelope(t, dt)`, `phase(t, rng)`, `intensity_factor(t, dt, rng)` | `Laser` | `synthesize()` |
+| `envelope(t, dt)`, `phase(t)`, `intensity_factor(t, dt)` | `Laser` | `synthesize()` |
 | `overlap(tau)` | `Laser` | `coherence()`, for undriven light |
 | `factor(t_mod, t_emit)`, `is_static()`, `static_factor()`, `drivers()` | modulators, switch routes | `synthesize()`, `mean_powers()` |
-| `voltage(ch, t_mod, t_emit)`, `start(rng)`, `is_static(ch)` | generators, DC supply | modulators, instruments |
+| `voltage(ch, t_mod, t_emit)`, `is_static(ch)` | generators, DC supply | modulators, instruments |
+| `clock_error() → ppm` | parts whose output is timed by a clock: lasers that are not CW, generators | a free-running generator's warning |
 | `detect(fields, dt, rng, n)` | photodiode, balanced photodetector, single-photon detector | instruments |
 | `acquire(net, rng) → Result` | instruments | `Runner`, the lab server, `Experiment` |
 | `report_warnings(net) → [text]` | any part with something to warn about | `report()` |
@@ -51,8 +52,21 @@ and implements whichever of these contracts apply:
 What is a function of time here is asked for any moments, in any order: by the scope in bins of
 different lengths, by the power meter for single moments (section 8). A part has to work its answer
 out from the time alone, never from the sample before; `tests/test_power_meter.py` asks phoq's own
-parts that way. What a source draws in `start()` it has to keep in attributes: another instrument may
-start it in the middle of a record, and the record then puts them back (section 5).
+parts that way.
+
+What a part does at random it takes from `self.history`, so that everyone who asks for a moment gets
+the same answer. Each kind of random number has a name of your choice, here `what`:
+
+| Call | Gives |
+| --- | --- |
+| `uniform(what, k)`, `normal(what, k)` | one number for event `k`: a pulse's phase, an edge's time error, or without a `k` something drawn once |
+| `walk(what, t)` | where a random walk is at the lab times `t`, whose variance grows by 1 per second |
+| `white(what, t, dt)` | white noise averaged over the bins from `t` to `t + dt`, with the variance 1/`dt` |
+
+Section 4 says how they work. phoq no longer passes a random generator to a source, as it did up to
+version 0.8. A part whose `start()`, `phase()` or `intensity_factor()` still takes an `rng` gets a
+warning when it joins a bench. The name `history` is phoq's: a part of your own that stores something
+in `self.history` raises an `AttributeError`.
 
 The times a part is asked for are `LabTimes`. Your code can treat them as a NumPy array of times on
 the lab clock, in seconds. Section 5 says how far such numbers are rounded late on the clock, and how
@@ -100,14 +114,15 @@ walkthrough also steps through where the room's temperature enters a run: `_span
 `_mark_room()`'s two reference traces, `_room_motion()` over the record and the photodiode's
 `load_temperature`. Its last step finds the spool's drift in the scope's traces.
 
-`trace()` runs once per snapshot of the setup and depends only on the setup. Everything random
-happens afterward, in `synthesize()` and the detector and instrument models, so one `Network` can
-feed many acquisitions. Three callers drive the pipeline:
+`trace()` runs once per snapshot of the setup and depends only on the setup. Everything that moves
+or is random comes afterward, in `synthesize()` and the detector and instrument models, so one
+`Network` can feed many acquisitions. Three callers drive the pipeline:
 
 - **`Runner`** (headless): `run()` traces once and acquires every instrument on that snapshot,
-  together with `report()`; `acquire()`, `sweep()` and `average_spectrum()` build on it. One
-  `numpy` generator per runner, seeded by `Setup(seed=…)` or `Runner(seed=…)`, makes runs
-  repeatable. `Setup.run()` makes a new one each time, after rewinding the bench (section 7).
+  together with `report()`; `acquire()`, `sweep()` and `average_spectrum()` build on it. A seed,
+  `Setup(seed=…)` or `Runner(seed=…)`, makes runs repeatable. It fixes what the lasers and
+  generators do (section 4) and seeds the runner's one `numpy` generator, from which the detectors
+  draw. `Setup.run()` makes a new runner each time, after rewinding the bench (section 7).
 - **The lab server** (`phoq serve`): up to 15 times a second it traces, sends the `report`, and an
   oscilloscope frame per running scope. The frames keep a steady beat of 1/15 s; one that takes
   longer is followed by the next after 10 ms, in which edits get their turn. The lab's top bar shows
@@ -258,31 +273,62 @@ than $6\sqrt2\,\sigma$ from a pulse its erf is ±1 to the last bit, so it is com
 that: with short pulses, for a small part of the bins.
 
 **Phase noise.** $\varphi$ is a Wiener process: a uniform random start, plus independent Gaussian
-increments with $`\mathrm{Var}[\varphi(t+\tau)-\varphi(t)] = 2\pi\Delta\nu\,\tau`$, where $\Delta\nu$ is
-`linewidth`. That is white frequency noise and a Lorentzian line of full width $\Delta\nu$; the field
-correlation decays as $e^{-\pi\Delta\nu|\tau|}$, so the coherence time is $\tau_c = 1/\pi\Delta\nu$.
-(Measured on the code: 0.641 rad² at τ = 1 µs and 100 kHz, against 2πΔντ = 0.628.)
-`phase(t, rng)` evaluates **one** realization at an arbitrary set of times, including repeated ones:
-it sorts them, draws the increments between neighbors and puts the result back in place. This is
-what makes interference physical: two paths with delays $\tau_1$ and $\tau_2$ read the same random
-walk at $t-\tau_1$ and $t-\tau_2$. `detuning` adds $`2\pi\,\delta f\,t`$, which is how two lasers beat at
-a chosen offset. `phase_randomized` adds a fresh uniform phase per pulse slot, for weak-coherent-
-pulse sources.
+increments with $`\mathrm{Var}[\varphi(t+\tau)-\varphi(t)] = 2\pi\Delta\nu\,\tau`$, where
+$\Delta\nu$ is `linewidth`. That is white frequency noise and a Lorentzian line of full width
+$\Delta\nu$; the field correlation decays as $e^{-\pi\Delta\nu|\tau|}$, so the coherence time is
+$\tau_c = 1/\pi\Delta\nu$. (Measured on the code: 0.629 ± 0.001 rad² at τ = 1 µs and 100 kHz,
+against 2πΔντ = 0.628.) `phase(t)` reads this one walk at any lab times, in any order. This is what
+makes interference physical: two paths with delays $\tau_1$ and $\tau_2$ read it at $t-\tau_1$ and
+$t-\tau_2$. `detuning` adds $`2\pi\,\delta f\,t`$, which is how two lasers beat at a chosen offset.
+`phase_randomized` adds a uniform random phase of its own to each pulse, for weak-coherent-pulse
+sources.
 
-**Intensity noise.** `rin_db_hz` is the laser's relative intensity noise above the shot noise
-limit, the one-sided PSD $S$ of $\delta P/\bar P$, white. `intensity_factor(t, dt, rng)`
-multiplies the field by
-$\sqrt{1+\delta}$, where $\delta$ is drawn per bin of one grid of `dt`, with variance
-$S/2\Delta t$ (the PSD over the bin's bandwidth $1/2\Delta t$). Every path that leaves in the same
-bin reads the same $\delta$, as with the phase walk, so the noise is common to all of them and a
-balanced detector can cancel it. Shot noise is not part of it: it is drawn at detection (section 6),
-so a detector reads $`\mathrm{RIN} + 2h\nu/\eta P`$. `rin_db_hz` is the *excess RIN*, in the
-terms of Obarski and Hale
-([*How to measure relative intensity noise in lasers*](https://www.laserfocusworld.com/detectors-imaging/article/16548496/how-to-measure-relative-intensity-noise-in-lasers),
+**Intensity noise.** `rin_db_hz` is the laser's relative intensity noise above the shot noise limit,
+the one-sided PSD $S$ of $\delta P/\bar P$, white. `intensity_factor(t, dt)` multiplies the field by
+$\sqrt{1+\delta}$, where $\delta$ is this noise averaged over the bin, with variance $S/2\Delta t$
+(the PSD over the bin's bandwidth $1/2\Delta t$). Light that left the laser at the same time carries
+the same $\delta$, whichever path it takes, so the noise is common to all of them and a balanced
+detector can cancel it. Shot noise is not part of it: it is drawn at detection (section 6), so a
+detector reads $`\mathrm{RIN} + 2h\nu/\eta P`$. `rin_db_hz` is the *excess RIN*, in the terms of
+Obarski and Hale ([*How to measure relative intensity noise in
+lasers*](https://www.laserfocusworld.com/detectors-imaging/article/16548496/how-to-measure-relative-intensity-noise-in-lasers),
 Laser Focus World, 1999), which losses leave unchanged. $`2h\nu/\eta P`$ is the *shot-noise RIN*
 (their "Poisson RIN"), which every loss raises as 1/η. A detector measures their sum. At the
-default, −200 dBc/Hz, nothing is drawn.
-See [examples/laser_noise.md](../examples/laser_noise.md).
+default, −200 dBc/Hz, there is none. See [examples/laser_noise.md](../examples/laser_noise.md).
+
+**History.** What a laser or a generator does at random is fixed for all lab time. Each part has a
+`history` (`history.py`), which draws nothing in order and stores nothing. It computes a number when
+it is asked for, by a hash of the bench's seed (`Setup.history_seed`), the part's name, the kind of
+noise, and the number of the event or the lab time. So whoever looks at a moment sees the same
+there: two instruments, a protocol's time tagger on its copy of the bench, or the same scope again
+after `Setup.rewind()`.
+
+A pulse's random phase and an edge's time error are numbers per event. The phase's random walk is
+built by halving. It starts at 0 and is back there after 68 years. Halfway it is at a normal random
+number with the spread such a walk has there. In the middle of each half it is at the mean of that
+half's ends plus another normal number, which belongs to this half. So it goes on down to intervals
+of $2^{-50}$ s, about 1 fs, for every time that is asked for. White noise over a bin is how far
+another such walk gets in it, divided by the bin's width.
+
+Every look goes down that far, whatever else it asks for. So the walk depends on the lab time alone,
+and two moments 1 fs or more apart never share their last interval: from one to the other the walk
+goes a normal distance, whose variance is the time between them. (It falls short by 0.004 % for each
+day in between, as the walk comes back to 0 in the end.) That holds between the bins of two paths,
+between the pieces of a long record and between two instruments. A time tagger with one bin of 1 µs
+per pulse finds the same phase in a pulse as a scope with bins of 0.2 ns.
+
+`tests/test_history.py` checks this without statistics. The walk only adds up independent normal
+numbers. A look with one of them at 1 and all others at 0 shows how much that one counts in each
+value, and the squares of these weights add up to the variance.
+
+It has its price: 17 numbers of its own for each path and bin of 0.1 ns, 0.27 µs on an Apple M1. That
+is most of a sweep's time from 1 µs/div on.
+
+Intensity noise is an average over each instrument's own bins. Two scopes of 1 GHz or 200 MHz whose
+bins differ in width by a factor of 1.25 to 8 share 92 to 96 % of the noise power that they show.
+
+A changed `linewidth` or `rin_db_hz` applies to the whole history, so the phase jumps at the edit.
+So does another name of the part, or another seed.
 
 ## 5. `synthesize()`: paths on a time grid
 
@@ -365,51 +411,40 @@ decides the rest:
   detector (section 6); the analyzer keeps a sweep under 4 million
   samples after decimation, and the photon counter synthesizes a million bins at a time by default.
 
-`synthesize(net, detectors, t, dt, rng, offsets=None, noise_bin=None, carry=None)` returns, for each
+`synthesize(net, detectors, t, dt, offsets=None, noise_bin=None)` returns, for each
 requested detector, a dict wavelength → complex field array on the grid `t` (bin starts, with `dt`
 their width: one number, or one per bin), in √W; for a detector with several optical inputs (the
 balanced detector) the keys are (input port,
 wavelength), so each photodiode gets its own fields. `offsets` moves one
-detector's grid to `t + offset` (the time tagger's channel delays) while it keeps sharing the
-lasers' phase walks with the others:
+detector's grid to `t + offset` (the time tagger's channel delays):
 
-1. **Start the generators** that drive any modulator on those paths (`start(rng)`); a free-running
-   generator draws a random epoch here, and one with `jitter` a new realization of its edges' time
-   errors.
-2. **Group paths by laser.** For a laser with paths of delays $\tau_j$ to detectors with grid
+1. **Group paths by laser.** For a laser with paths of delays $\tau_j$ to detectors with grid
    offsets $o_j$, the emission times are `emit = t + oⱼ − τⱼ` (bin starts) and `mid = emit + dt/2`
    (bin centers).
-3. **One envelope and one phase call per laser**, over all its paths at once:
-   `envelope(emit, dt) · exp(i·phase(mid, rng))`. Every path of that laser shares the realization.
-4. **Per path**, multiply by `amp`, then by each modulator's factor at the moment the light passes
+2. **One envelope and one phase call per laser**, over all its paths at once:
+   `envelope(emit, dt) · exp(i·phase(mid))`. Paths that are equally late carry the same light, so
+   each delay is computed once.
+3. **Per path**, multiply by `amp`, then by each modulator's factor at the moment the light passes
    it: `mod.factor(t_mod = mid + at, t_emit = mid)`. The emission time is passed too, because a
    generator on the *aligned* time base indexes its pattern by emission time, so pattern symbol $k$
    meets pulse $k$ whatever the fiber delay to the modulator.
-5. **Sum the paths of one wavelength coherently.** Different wavelengths stay separate keys and
+4. **Sum the paths of one wavelength coherently.** Different wavelengths stay separate keys and
    add in power at the detector. Two lasers at the same wavelength interfere and beat at their
    `detuning` difference.
 
-**A record in several calls.** Some records take more than one call: a photon counter's in chunks, a
-slow click sweep in pieces, and a scope's sweep that searches for its edge in several stretches. Each
-is still one record, so what moves on the bench runs on. One `carry`, a dict that starts empty, goes
-with every call of the record and keeps:
-
-- **the generators:** started in the first call, they run on in the others (`run_on()`), even if
-  another instrument has started them since for a record of its own;
-- **the lasers' phases:** each walk goes on from where the last call left it (`_phase()`). The random
-  step in between comes from a stream of its own, so the clicks of a record in which no two lasers
-  interfere do not depend on it.
-
-The room needs no `carry`. The grid's times are lab times, and the room is what it is then
-(`_room_motion()`), whoever asks. A call without a `carry` is a record of its own, and so is each
-stretch of a power meter's looks.
+**A record in several calls.** Nothing is drawn here: the grid's times are lab times, and the
+lasers, the generators (section 4) and the room (`_room_motion()`) are then what they are, whoever
+asks. So a record may take several calls, as a photon counter's does in chunks, a slow click sweep
+in pieces, and a scope's sweep that searches for its edge in several stretches. The light is the
+same as in one call, to the last bit.
 
 **Why bin centers.** Phases and modulator voltages are evaluated at the bin center. Pulses and
 pattern symbols are centered on $k/f$; evaluating at bin starts would put many samples exactly on a
 symbol boundary, where rounding decides the symbol.
 
-**Cost.** Memory and time scale as (number of samples) × (number of paths of each laser), because
-the phase walk is evaluated on the union of all paths' emission times.
+**Cost.** Memory and time scale as (number of samples) × (number of different delays among the paths
+of each laser). Each delay has a phase walk to work out, which takes most of the time (section 4): a
+sweep at 1 µs/div takes 24 ms with two arms of the same length and 41 ms with any other.
 
 ## 6. Detectors
 
@@ -501,11 +536,11 @@ What the length of a bin decides:
   its center. A pattern needs bins of half a symbol or shorter. For a 1 GBd pattern behind a
   delay-line interferometer, sweeps in 1 ns bins read 4 % too low on average and scatter by 12 %. In
   0.5 ns bins they are right to 1 %.
-- **The time that a sweep takes.** A million bins take about 0.1 s: 0.1 s per sweep at 100 µs/div,
-  1 s at 1 ms/div. An edge trigger doubles that, since it searches as much signal again, and so does
+- **The time that a sweep takes.** A million bins take about 0.4 s: 0.4 s per sweep at 100 µs/div,
+  4 s at 1 ms/div. An edge trigger doubles that, since it searches as much signal again, and so does
   a photodiode on the same scope, since its light is computed along with the clicks'.
 
-A record has 20 million bins at most (`CLICK_BINS`), about 2 s of work. One that lasts more than
+A record has 20 million bins at most (`CLICK_BINS`), about 8 s of work. One that lasts more than
 20 ms, beyond 2 ms/div or below an RBW of 75 Hz, gets longer bins: 5 ns at 10 ms/div, 50 ns at
 100 ms/div. Then clicks are lost where the light is bright or
 fast: of 96 random benches at 100 ms/div, 22 were more than 5 % off, all but one too low, by up to
@@ -550,17 +585,18 @@ between the pieces of a long record or the stretches of a search for an edge and
 **When a record is taken.** The scope, the analyzer and the photon counter are `Recorder`s: a record
 starts at the lab clock (`Setup.clock`) or, if that is later, where that instrument's last record
 ended (`next_start()`, `recorded_until`). While it waits for a trigger it goes on at
-`recorded_until`, however far the lab clock is ahead (`waiting_since`). Pulses, patterns and the
-room are where they are at that time, so the records of one instrument follow one another, and two
-instruments that look at the same moment see the same pulses. Each result says when it was taken
-(`lab_time`, or `t0` for the counter). `Setup.rewind(t)` goes back to look again. A drive of your
-own that does something only near t = 0 does it once, at lab time 0. An instrument of your own
-becomes a `Recorder` by inheriting from it (`phoq.core`) and setting `recorded_until` at the end of
-its `acquire()`.
+`recorded_until`, however far the lab clock is ahead (`waiting_since`). Pulses, patterns, the
+lasers' phases and the room are where they are at that time, so the records of one instrument follow
+one another, and two instruments that look at the same moment see the same light. Each result says
+when it was taken (`lab_time`, or `t0` for the counter). `Setup.rewind(t)` goes back to look again.
+A drive of your own that does something only near t = 0 does it once, at lab time 0. An instrument
+of your own becomes a `Recorder` by inheriting from it (`phoq.core`) and setting `recorded_until` at
+the end of its `acquire()`.
 
-**Fresh randomness.** Each acquisition still draws its own: a new phase walk, new noise, new clicks.
-Two acquisitions are therefore independent, even if the second goes on where the first one ended.
-Only a single-photon detector's dead time carries over, on the photon counter and the scope.
+**Random numbers.** A laser and a generator have one history (section 4), and an acquisition is a
+window on it. Two instruments that record the same moment see the same phase and intensity noise.
+Detectors still draw their noise and clicks for each acquisition. Only a single-photon detector's
+dead time carries over, on the photon counter and the scope.
 
 ### Oscilloscope
 
@@ -598,17 +634,16 @@ Only a single-photon detector's dead time carries over, on the photon counter an
   from where the last one stopped, until one is triggered. `waiting_since` is the lab time at which
   the wait began, and all signal from there to `recorded_until` has been searched. `acquire()` goes
   from sweep to sweep for `net.timeout` seconds at most, then it raises a `TimeoutError`. The lab
-  does it for as long as each frame allows (section 6). The generators, the lasers' phases and the
-  detectors' dead times run on from sweep to sweep of a wait as they do from stretch to stretch
-  (sections 5 and 6), so the edge of a slow, free-running AWG comes when it is due. A change of the
-  bench starts the generators and phases anew.
+  does it for as long as each frame allows (section 6). The detectors' dead times run on from sweep
+  to sweep of a wait as they do from stretch to stretch (section 6). Generators and lasers run on by
+  themselves, so the edge of a slow, free-running AWG comes when it is due.
 - **H-pos.** `h_position` moves the record from the trigger instant, with *sync* and *edge*. With
   *edge*, every stretch searched is simulated as [before | searched | after], long enough to hold
   the record wherever `h_position` puts it, so the record belongs to the realization that triggered;
   that extra is left out of the search's count, and allowed up to another `EDGE_SEARCH` points.
   Further out, once the edge is found, the record is simulated as a stretch of its own from
-  `h_position` − 5 div after it. The generators, the lasers' phases and the room run on to it
-  (section 5), but its noise and clicks are new.
+  `h_position` − 5 div after it. The light is what it is at those lab times, but the detectors'
+  noise and clicks are new.
 - **Measurements.** Mean, extremes, peak-to-peak and RMS on every sample; frequency from hysteretic
   mid-level crossings, or from the FFT peak when the trace is coarsely sampled, if that peak makes
   two or more cycles in the record. A single pulse or edge reads none, as on a real scope; noise
@@ -624,7 +659,7 @@ Only a single-photon detector's dead time carries over, on the photon counter an
   a detector whose light arrives Δ before the others' lines up with them at +Δ. Channel N's bin $k$
   then holds the light that arrived at its bin time minus `chN_delay` (a grid offset in
   `synthesize`), and `compensate_delay` uses the earliest time stamp, path delay plus channel
-  delay. All channels are still synthesized in one call, so they share the phase walk.
+  delay. All channels still read one phase walk, each at its own times.
 - **Lab time.** Bins are numbered from the lab clock's zero, bin $k$ at $k$ over the bin rate, and
   `timestamps()` are lab times, less the delay that `compensate_delay` takes off. A record starts with
   the bin that `next_start()` falls in, and a protocol's block with the bin of the block's start. In
@@ -754,6 +789,8 @@ scope does, and knows nothing of lasers, modulators, pulses or patterns.
   "0 ± 871 µW", not zero.
 - **Slow changes.** The looks begin at the lab clock and go on through the averaging time, and so
   does a moving room. What is slower than the averaging time shows as it is now, as on a real meter.
+  A free-running generator with a frequency error of 0 stands still, so the meter reads the power at
+  that one place of its signal. With an error it drifts through, and the meter reads the mean.
 - **Kept until something changes.** The bench keeps the mean, and any change starts it again. The
   random moments are the same every time, so a sweep gives a smooth curve, whose points share one
   error. In the lab a frame looks for 10 ms (`LOOKING`) and goes on where the last one stopped. The
@@ -761,8 +798,7 @@ scope does, and knows nothing of lasers, modulators, pulses or patterns.
 
 On 500 random benches of one or two interferometers, with any mode and waveform, and with modulators
 before the interferometers and inside them, 918 readings were compared with a calculation that shares
-no code with the fields. They scatter about it by 0.99 times the error they claim, and by 1.09 times
-on 150 benches more with free-running generators.
+no code with the fields. They scatter about it by 0.99 times the error they claim.
 
 `mean_powers(detector, port)` counts only the light that arrives at one input.
 `report(setup, net)` builds on it:
@@ -779,7 +815,7 @@ on 150 benches more with free-running generators.
   per pulse); light entering an isolator's output outside its preset's isolation curve; a loaded
   pattern missing; open connectors emitting more than 1 µW; an open connector whose reflections
   reach a detector within −70 dB of its direct light (`STRAY_WARN`); angled connectors mated to flat
-  ones.
+  ones; a free-running generator whose clock never drifts against another one on the bench.
 
 ## 9. Conventions
 
@@ -790,7 +826,8 @@ on 150 benches more with free-running generators.
   $n_gL/c$ delay.
 - Time: a generator's pattern symbol $k$ and a laser's pulse $k$ are centered on $t = k/f$; the
   photon counter's bin $k$ is centered on pulse $k$.
-- Randomness: one `numpy.random.Generator` per runner or session; `Setup(seed=…)` makes a run
+- Randomness: lasers and generators take theirs from their `history` (section 4), detectors from the
+  one `numpy.random.Generator` of a runner or session. `Setup(seed=…)` fixes both and makes a run
   repeatable.
 
 ## 10. Current limitations
@@ -897,24 +934,22 @@ on 150 benches more with free-running generators.
 
 **Time and statistics**
 
-- Each acquisition draws a new laser phase walk: consecutive records are statistically independent,
-  not continuous in phase. A record in several calls (section 5) has one walk, with one exception:
-  where a laser's light takes paths of different length, its phase over the difference is drawn anew
-  at the end of each call.
+- Detectors draw their noise and clicks anew for every acquisition. So two instruments on one
+  detector see the same light at the same moment, but other noise and other clicks.
 - A mean power that has a formula (section 8) takes the room as it is at the lab clock. In a room
   that moves an interferometer by a fringe within the averaging time, a real power meter reads the
   mean.
 - The time grid's cost is samples × paths. Long records with many paths, or a narrow RBW over a wide
-  span, are slow. On a slow time base the scope takes about 40 ms per sweep for a photodiode at the
-  default 20 000 points, 0.3 s for all three outputs of a balanced detector, and ten times as long
-  at 200 000 points. A single-photon detector takes 0.1 s per million time bins (section 6): 1 s at
-  1 ms/div and about 2 s, the most, from 2 ms/div on. The analyzer widens the VBW (fewer
+  span, are slow. On a slow time base the scope takes about 0.1 s per sweep for a photodiode at the
+  default 20 000 points, 0.4 s for all three outputs of a balanced detector, and ten times as long
+  at 200 000 points. A single-photon detector takes 0.4 s per million time bins (section 6): 4 s at
+  1 ms/div and about 8 s, the most, from 2 ms/div on. The analyzer widens the VBW (fewer
   records) and then coarsens the RBW to stay under 4 million samples per sweep.
 - Mean powers that have no formula come from short looks at the light (section 8), where a real
   power meter collects all of it. Light that comes in moments rarer than about one look in 10 000
   reads with a large error. If such flashes sit on steady light of the same wavelength, the looks may
   miss them without a sign: half of a laser's light in 1 ns flashes every 5 ms reads as if it were not
-  there. More looks take longer in proportion: a script waits 0.02 to 0.3 s for the default 100 000,
-  and 3 s on a bench with 128 paths.
+  there. More looks take longer in proportion: for the default 100 000 a script waits 0.1 s behind a
+  modulator or an interferometer, and 1.4 s on a bench with 32 paths.
 - A drive or light source of your own that works a value out from the sample before, such as a filter,
   reads wrong on the power meter, and nothing shows it (section 1).
