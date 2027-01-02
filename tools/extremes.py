@@ -48,7 +48,7 @@ from scipy.constants import c as C
 from scipy.constants import e as Q
 from scipy.constants import h as H
 from scipy.constants import k as K_B
-from scipy.optimize import curve_fit, minimize_scalar
+from scipy.optimize import curve_fit
 from scipy.signal import lfilter
 from scipy.special import erfc, erfcx, jv, ndtr, ndtri, polygamma
 
@@ -555,21 +555,19 @@ def scope_pulses(pulse, rate, photodiode, scope, screen, sampling):
     some = np.random.default_rng(0).permutation(y.size)[:4000]
     near = np.argsort(np.abs((t - at + 0.5 / f) % (1 / f) - 0.5 / f))[:100]
 
-    def error(where, shift):
-        return math.sqrt(np.mean((y[where] - expected(t[where] + shift)) ** 2)) / top
-
-    # a scope's time zero is good to a part of its rise time
-    most, where = 2.5 * min(r.dt, 1 / (6 * scope)), np.append(some, near)
-    fit = minimize_scalar(
-        lambda s: error(where, s * most), bounds=(0, 1), method="bounded"
+    # where in a bin of the simulation light comes is not resolved: a sample may show
+    # what it would if all came up to half a bin sooner or later, and nothing else
+    half = min(r.dt, 1 / (6 * scope)) / 2
+    may = np.array([expected(t + s * half) for s in (-1, -0.5, 0, 0.5, 1)])
+    least, most = may.min(axis=0), may.max(axis=0)
+    error = (y - np.clip(y, least, most))[some] / top
+    yield absolute(
+        "whole trace, rms error / peak", 0, math.sqrt(np.mean(error**2)), 0.03
     )
-    shift = fit.x * most
-    yield absolute("whole trace, rms error / peak", 0, error(some, shift), 0.03)
-    highest = expected(t[near] + shift).max() / top
+    highest = np.clip(y[near].max(), least[near].max(), most[near].max()) / top
     yield absolute("highest sample / peak", highest, y[near].max() / top, 0.03)
-    want = expected(t[some] + shift)
     if screen != "one pulse":
-        mean, seen = want.mean() / top, y[some].mean() / top
+        mean, seen = expected(t[some]).mean() / top, y[some].mean() / top
         yield absolute("mean / peak", mean, seen, 0.02 * mean + 1e-4)
 
 
@@ -759,6 +757,45 @@ def scope_sync(pulse, rate, later):
     center = np.sum(late[here] * y[here]) / np.sum(y[here])
     allowed = 0.25 * pulse + 2.5 * r.dt + 7e-12  # 7 ps: the filters' own delay
     yield absolute("pulse from mid-screen", 0, center, allowed, "s")
+
+
+@grid(
+    "scope.time",
+    source=("light", "voltage"),
+    photodiode=(1e8, 1e9, 1e10, 1e11),
+    scope=(1e8, 1e9, 1e10),
+    timebase=(1e-8, 1e-6, 1e-4),
+)
+def scope_time(source, photodiode, scope, timebase):
+    """When a signal shows, by a sine against the lab clock: later by the time it takes
+    through the fiber and the filters, and by nothing else."""
+    if source == "voltage" and photodiode != 1e8:
+        return
+    f = uneven(0.05 * (min(photodiode, scope) if source == "light" else scope))
+    if f * 10 * timebase < 3:
+        return
+    osc = Oscilloscope(bandwidth=scope, timebase=timebase, trigger="free")
+    osc.sample_rate = min(5 * scope, 50e9)
+    late = 2 * math.atan(f / (1.554 * scope)) / (2 * math.pi * f)
+    if source == "light":
+        laser = Laser(mode="sine", rep_rate=f, mod_depth=1.0, linewidth=0)
+        laser.power_dbm = 0.0
+        Setup("time") << laser >> quiet(photodiode) >> osc.ch1
+        late += CORD_DELAY + math.atan(f / photodiode) / (2 * math.pi * f)
+    else:
+        awg = ArbitraryWaveformGenerator(ch1_shape="sine", ch1_freq=f, ch1_vpp=1.0)
+        Setup("time") << awg
+        awg.ch1 >> osc.ch1
+    r = read(osc)
+    x, y = 2 * math.pi * f * r.t, r["ch1"].data
+    parts = np.column_stack([np.sin(x), np.cos(x), np.ones_like(x)])
+    (a, b, _), *_ = np.linalg.lstsq(parts, y, rcond=None)
+    off = (math.atan2(-b, a) / (2 * math.pi * f) - late + 0.5 / f) % (1 / f) - 0.5 / f
+    noise = np.std(y - parts @ np.array([a, b, y.mean()]))
+    sigma = noise / math.hypot(a, b) / (2 * math.pi * f) * math.sqrt(2 / y.size)
+    # a bin is a sixth of 1/bandwidth, or longer far from a sample in a long record
+    bins = (0.05 if 60 * scope * timebase < 2e5 else 0.3) / (6 * scope)
+    yield absolute("time", 0.0, off * 1e12, bins * 1e12, "ps", sigma=sigma * 1e12)
 
 
 @grid(

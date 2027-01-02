@@ -275,13 +275,14 @@ def capture() -> dict:
     warm = ahead.size
     t, _, at_samples = I._time_grid(t0, n, dt, bins, ahead)
 
-    # synthesize(net, {PD-1}, t, dts)
+    # electrical_outputs(): synthesize(net, [PD-1], t, dts, {PD-1: -early})
+    early = pd.early_light(dts)
     # _room_motion(): the grid's times are lab times
     warming = room.temperatures_at(t) - net.room
     assert np.array_equal(warming, E._room_motion(net, [pd], t))
     assert warming[-1] > 0, "the page's text wants the room warming over the record"
     slide = np.array([path.delay_per_kelvin])[:, None] * warming
-    delays = np.array([path.delay])
+    delays = np.array([path.delay + early])
     emit = t[None, :] - delays[:, None] - slide
     mid = emit + dts / 2
     env = ld.envelope(emit, dts)
@@ -306,7 +307,7 @@ def capture() -> dict:
     assert np.array_equal(trans, im.transmission(volts))
     field = f0 * np.sqrt(trans)
     assert np.array_equal(field, f0 * mod.factor(t_mod, t_emit))
-    ref = E.synthesize(net, {pd}, t, dts)
+    ref = E.synthesize(net, {pd}, t, dts, {pd: -early})
     assert np.array_equal(
         ref[pd][ld.wavelength], field
     ), "replay differs from synthesize()"
@@ -341,7 +342,7 @@ def capture() -> dict:
     # the rest of OSC-1.acquire(): each input through the front end, one bin per sample;
     # CH2 reads FG-1's CH2 at the scope's own time
     ch1 = osc._front_end(out, dts)[at_samples]
-    ch2 = osc._front_end(fg.voltage("ch2", t), dts)[at_samples]
+    ch2 = osc._front_end(fg.voltage("ch2", t + dts / 2), dts)[at_samples]
     # a fresh copy's setup.run(): the first run the script's main block prints
     res = bench().run()["OSC-1"]
     assert not res.triggered
@@ -359,12 +360,13 @@ def capture() -> dict:
     a2, p2, _ = _sine(t_s, ch2, f_rf)
     # CH1 is inverted: its phase is CH2's plus π, less the lag
     lag = ((p2 - (p1 + math.pi)) / (2 * math.pi * f_rf)) % (1 / f_rf)
-    # the drive is read at each bin's center, CH2 at its bins' starts, and the aligned
-    # drive at the emission time plus the drift up to IM-1; the pole's group delay at
-    # 10 MHz is (1 − α)/α bins
-    pole_delay = (1 - alpha) / alpha * dts
+    # the drive and CH2 are both read at each bin's center, and the aligned drive at the
+    # emission time plus the drift up to IM-1; the pole is late by its time constant, of
+    # which its light makes up the part that the bins lose
+    pole_delay = (1 - alpha) / alpha * dts + early
     period = 1 / f_rf
-    behind = path.delay - drift_im - dts / 2 + pole_delay
+    assert math.isclose(pole_delay, 1 / (2 * math.pi * pd.bandwidth), rel_tol=1e-9)
+    behind = path.delay - drift_im + pole_delay
     periods = math.floor(behind / period)
     assert abs(lag - (behind - periods * period)) < LAG_TOLERANCE
 
@@ -425,6 +427,7 @@ def capture() -> dict:
             "im_amp": in_im.amp,
             "il_db": im.insertion_loss_db,
             "path_delay": path.delay,
+            "early": early,
             "path_gain": abs(path.amp) ** 2,
             "path_amp": abs(path.amp),
             "mod_at": at,

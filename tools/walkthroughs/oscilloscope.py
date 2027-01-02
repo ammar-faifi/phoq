@@ -21,6 +21,7 @@ REFS = {
     "_warm_up": "phoq.instruments:_warm_up",
     "_simulate": "phoq.instruments:Oscilloscope._simulate",
     "_time_grid": "phoq.instruments:_time_grid",
+    "electrical_outputs": "phoq.engine:electrical_outputs",
     "_front_end": "phoq.instruments:Oscilloscope._front_end",
     "two_poles": "phoq.detectors:two_poles",
     "_digitize": "phoq.instruments:Oscilloscope._digitize",
@@ -99,8 +100,9 @@ def capture() -> dict:
     ahead = I._warm_up(max(settle), dts)
     warm = ahead.size
     t_sim, width, at = I._time_grid(t0, total, dt, bins, ahead)
-    assert width == dts and at == slice(warm, None, k)
-    fields = synthesize(net, set(dets), t_sim, dts)
+    assert width == dts and at == slice(warm - 1, None, k)
+    early = pd.early_light(dts)
+    fields = synthesize(net, [pd], t_sim, dts, {pd: -early})
     popt = sum(np.abs(E) ** 2 for E in fields[pd].values())
     raw = pd.detect(fields[pd], dts, rng, t_sim.size)
     fe = osc._front_end(raw, dts)
@@ -203,6 +205,7 @@ def capture() -> dict:
             "alpha": alpha,
             "weight": weight,
             "theta": theta,
+            "early": early,
             "pd_bw": pd.bandwidth,
             "rep": ld.rep_rate,
             "fwhm": ld.pulse_width,

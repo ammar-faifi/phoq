@@ -514,7 +514,7 @@ in proportion to its intensity, bright light at its leading edge. The `timing_ji
 
 For an oscilloscope or a spectrum analyzer, `waveform()` turns the clicks into 1 V pulses at those
 times, `pulse_width` long (5 ns by default, 10 ns in the PDM-IR and SPCM-AQRH presets), with the
-output's `rise_time` on both edges. A pulse starts at the time bin that holds its click, moved by
+output's `rise_time` on both edges. A pulse starts in the middle of its click's time bin, moved by
 its jitter rounded to whole bins. It fills whole bins, and the bin after them holds what is left of
 the width as a fraction of 1 V: the pulse keeps its width and its area on any grid. Unless the width
 is a whole number of bins, the nulls of the pulse's spectrum, at multiples of 1/`pulse_width`, are

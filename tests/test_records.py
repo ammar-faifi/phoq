@@ -25,6 +25,7 @@ from phoq import (
     Setup,
     SinglePhotonDetector,
     SpectrumAnalyzer,
+    engine,
 )
 from phoq import instruments as ins
 from phoq.engine import synthesize, trace
@@ -191,14 +192,15 @@ def watched(s: Setup, monkeypatch) -> list:
     """What the instruments look at from now on: (lab times, the power there)."""
     seen = []
 
-    def spy(net, dets, t, dt, *args, **kwargs):
-        out = synthesize(net, dets, t, dt, *args, **kwargs)
+    def spy(net, dets, t, dt, offsets=None, *args):
+        out = synthesize(net, dets, t, dt, offsets, *args)
         for d in dets:
-            at = LabTimes.of(t) + dt / 2
+            at = LabTimes.of(t) + dt / 2 + (offsets or {}).get(d, 0.0)
             seen.append((at, np.abs(sum(out[d].values())) ** 2))
         return out
 
-    monkeypatch.setattr(ins, "synthesize", spy)
+    for module in (ins, engine):
+        monkeypatch.setattr(module, "synthesize", spy)
     return seen
 
 
@@ -217,7 +219,7 @@ def test_two_scopes_behind_one_laser_see_the_same_light(monkeypatch):
     assert np.array_equal(first, second) and np.ptp(first) > 0.5 * first.max()
     inside = (coarse.after > 0) & (coarse.after < 1e-6)
     near = np.searchsorted(t.after, coarse.after[inside])
-    assert near.size == 1000 and np.std(third[inside] - first[near]) < 0.03 * np.ptp(
+    assert near.size == 999 and np.std(third[inside] - first[near]) < 0.03 * np.ptp(
         first
     )
 

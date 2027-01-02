@@ -61,8 +61,9 @@ def capture() -> dict:
     began, warm = esa.next_start(), ahead.size
     assert began == 0, "the page says the sweep starts at 0"
     t0 = LabTimes(began, -pad / fs)
-    grid = (total + 2 * pad) * I.DECIMATE, dts, np.array([dts]), ahead
-    t, width, _ = I._time_grid(t0, *grid)
+    grid = (total + 2 * pad) * I.DECIMATE, dts, np.array([dts]), np.append(ahead, dts)
+    t, width, at = I._time_grid(t0 + dts, *grid)
+    assert at == slice(warm, None, 1), "the page says the warm-up is dropped"
     assert width == dts, "the page says one width for all"
     fields = synthesize(net, {d}, t, dts)
     popt = sum(np.abs(E) ** 2 for (p, _), E in fields[d].items() if p == "inp_plus")

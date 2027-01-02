@@ -558,6 +558,26 @@ def synthesize(
     return out
 
 
+def electrical_outputs(net: Network, ports, t, dt, rng: np.random.Generator) -> dict:
+    """What is at each of ``ports``, pairs of a part and one of its electrical outputs,
+    in the middle of the bins from ``t`` on, ``dt`` wide. An instrument with these ports
+    on its inputs gets this and knows nothing else of the parts.
+
+    A generator has a voltage at any moment. A detector filters the light bin by bin, so
+    it gets its light in the bins that its output there comes from (``early_light``).
+    All outputs of a detector share one noise realization."""
+    ports = list(ports)
+    detectors = list(dict.fromkeys(d for d, _ in ports if isinstance(d, _Detector)))
+    earlier = {d: -d.early_light(np.min(dt)) for d in detectors}
+    light = synthesize(net, detectors, t, dt, earlier)
+    seen = {d: d.detect(light[d], dt, rng, len(t)) for d in detectors}
+    out = {}
+    for d, port in ports:
+        x = seen[d] if d in seen else d.voltage(port, t + dt / 2)
+        out[d, port] = x[port] if isinstance(x, dict) else x
+    return out
+
+
 def report(setup: Setup, net: Network | None = None) -> dict:
     """Steady-state read-outs and warnings for every detector, fiber and open
     connector."""

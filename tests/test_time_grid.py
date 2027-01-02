@@ -234,11 +234,10 @@ def test_bins_between_two_samples():
             inputs | {"ch2": (slow, "rf"), "ch3": (slow, "mon_plus")}, n, dt
         )
         for bins in (few, many):
-            # the sample's own bin comes first, those just before the next sample last,
-            # and the oldest, cut short by the sample before, second
+            # the oldest comes first, cut short by the sample before
             assert bins.sum() == pytest.approx(dt, rel=1e-12)
-            assert np.allclose(bins[[0, -1, -2, -3, -4, -5]], 1e-9 / 6)
-            assert np.all(np.diff(bins[2:]) < 1e-20)
+            assert np.allclose(bins[-6:], 1e-9 / 6)
+            assert np.all(np.diff(bins[1:]) < 1e-20)
         assert few.size <= 10 and few.size <= many.size <= 40
     # 1 MHz remembers all of the 50 ns between two samples: ten equal bins take 5 ns
     slowest = osc._bins({"ch1": (slow, "mon_plus")}, 20_000, 50e-9)

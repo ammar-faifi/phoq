@@ -35,8 +35,32 @@ class _Detector(FiberConnectors, Component):
     def detail(self, port: str, age: float) -> float:
         """How finely the output ``port`` still shows the light that came in ``age``
         seconds ago: an oscilloscope may average it over bins as wide [s]. Infinite once
-        nothing of it shows any more."""
-        return math.inf
+        nothing of it shows any more, and always if it follows the light at once."""
+        raise NotImplementedError(
+            f"{type(self).__name__} has to define detail(port, age): math.inf if its"
+            " output follows the light without delay, else see _Detector.detail"
+        )
+
+    def early_light(self, dt: float) -> float:
+        """How much earlier than a bin of ``dt`` the light comes [s] that makes this
+        detector's output in the middle of that bin.
+
+        ``detect()`` works bin by bin, and part of a detector's delay gets lost in that.
+        Return what is lost, or its signals show early on the scope: the delay it should
+        have, minus the one that ``detect()`` gives it. For each pole that is
+        ``pole_early_light()``, half a bin at most. It is 0.0 for an output that follows
+        the light without delay.
+
+        A subclass inherits the answer. If its ``detect()`` adds a filter, it has to add
+        that filter's share, and nothing tells you if it does not.
+
+        To find the delay that ``detect()`` gives, put light into a single bin, not the
+        first, since a detector starts settled. Then take the mean of n·``dt`` over the
+        bins from there on, counted from 0, weighted by the output in each."""
+        raise NotImplementedError(
+            f"{type(self).__name__} has to define early_light(dt): 0.0 if its output"
+            " follows the light without delay, else see _Detector.early_light"
+        )
 
 
 class _Responsive:
@@ -117,6 +141,18 @@ def _pole_detail(bandwidth: float, age: float) -> float:
     return max(tau / 8, age / 3) if age < 4 * tau else math.inf
 
 
+def pole_early_light(bandwidth: float, dt: float) -> float:
+    """``early_light`` of an output behind one pole.
+
+    A slow pole's output in the middle of a bin comes from the light up to there, so its
+    light is half a bin early. A fast one's comes from the light of the whole bin, which
+    is hardly early at all. In between, light in the middle of its bin is delayed by the
+    pole's time constant on average, 1/w bins with w = ``dt`` in time constants, and
+    ``one_pole()`` itself accounts for 1/(e^w − 1) bins of that."""
+    w = 2 * math.pi * bandwidth * dt
+    return dt * (1 / w - math.exp(-w) / -math.expm1(-w))
+
+
 class Photodiode(_Responsive, _Detector):
     """Fiber-coupled PIN photodiode; its ``rf`` output carries the photocurrent [A].
 
@@ -184,6 +220,9 @@ class Photodiode(_Responsive, _Detector):
 
     def detail(self, port: str, age: float) -> float:
         return _pole_detail(self.bandwidth, age)
+
+    def early_light(self, dt: float) -> float:
+        return pole_early_light(self.bandwidth, dt)
 
     @property
     def load_temperature(self) -> float:
@@ -411,6 +450,11 @@ class BalancedPhotodetector(_Responsive, _Detector):
         return _pole_detail(
             self.bandwidth if port == "rf" else self.monitor_bandwidth, age
         )
+
+    def early_light(self, dt: float) -> float:
+        """That of RF OUTPUT. The slow MONITOR outputs would need it up to half a bin
+        earlier still, which is nothing against their own delay."""
+        return pole_early_light(self.bandwidth, dt)
 
     def output_impedance(self, port: str) -> float:
         return self.rf_impedance if port == "rf" else self.monitor_impedance
@@ -656,6 +700,10 @@ class SinglePhotonDetector(_Detector):
     def click_probability(self, nbar: np.ndarray, dt: float) -> np.ndarray:
         p_dark = -np.expm1(-self.dark_count_rate * dt)
         return 1 - (1 - p_dark) * np.exp(-self.efficiency * nbar)
+
+    def detail(self, port: str, age: float) -> float:
+        """Its clicks have time bins of their own (``Oscilloscope._click_bins``)."""
+        return math.inf
 
     def detect(
         self, fields, dt, rng, n: int, sub: int = 1, blind: int = 0
